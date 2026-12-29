@@ -31,6 +31,7 @@ import 'package:mai_an_lab/sync/friends_phone.dart';
 import 'package:mai_an_lab/sync/household_login_bridge.dart';
 import 'package:mai_an_lab/sync/link_cost.dart';
 import 'package:mai_an_lab/sync/mac_copy_hold.dart';
+import 'package:mai_an_lab/sync/now_share.dart';
 import 'package:mai_an_lab/sync/p2p_link.dart' show p2pPathLabel;
 import 'package:mai_an_lab/sync/remote_link.dart';
 import 'package:mai_an_lab/sync/sync_manager.dart';
@@ -66,6 +67,14 @@ class _Host implements SyncHost {
       manager.transferPromptClosed(prompt);
   @override
   TransferQueue? get queue => q;
+}
+
+/// A player that plays, and nothing more.
+class _Playing extends ChangeNotifier implements RemotePlayer {
+  @override
+  bool get playing => true;
+  @override
+  dynamic noSuchMethod(Invocation i) => null;
 }
 
 class _WakePlatform implements WakePlatform {
@@ -1525,6 +1534,127 @@ void main() {
         expect(m.isConnected, isTrue);
         m.stop();
         async.flushTimers();
+      });
+    });
+
+    group('music out of sight, over the internet', () {
+      late _FakeRemote remote;
+      CompanionSyncManager away(FakeAsync async, {bool streaming = false}) {
+        host.prefs['companion_paired_token'] = 'tok';
+        mac
+          ..uid = 'mac-uid'
+          ..host = '127.0.0.1'
+          ..port = 45555;
+        final m = make(async)
+          ..remote = remote = _FakeRemote(45555)
+          ..isPlaying = (() => true)
+          ..isStreaming = (() => streaming)
+          ..start();
+        async.flushMicrotasks();
+        expect(m.viaRemote(), isTrue);
+        async.elapse(const Duration(minutes: 5));
+        host.background = true;
+        m.handleAppBackground();
+        return m;
+      }
+
+      test('a song on the phone lets the link go after a minute; nothing is '
+          'sent until the app opens or a computer wakes it', () {
+        fakeAsync((async) {
+          final m = away(async);
+          async.elapse(const Duration(seconds: 50));
+          expect(remote.running, isTrue, reason: 'back in a moment: kept');
+          async.elapse(const Duration(seconds: 30));
+          expect(remote.running, isFalse);
+          expect(m.isConnected, isFalse);
+          expect(m.friendsStandIn, 'mac-uid', reason: 'friends rest too');
+          final pings = mac.pings;
+          for (var i = 0; i < 10; i++) {
+            async.elapse(const Duration(minutes: 4));
+            m.playbackChanged(); // the next song
+          }
+          expect(remote.running, isFalse);
+          expect(mac.pings, pings);
+          // The Companion is opened: the phone is woken.
+          var woken = true;
+          m
+            ..isReachable = (() => woken)
+            ..woken();
+          async.elapse(const Duration(seconds: 5));
+          expect(m.isConnected, isTrue);
+          woken = false;
+          m.wakeEnded();
+          async.elapse(const Duration(seconds: 90));
+          expect(remote.running, isFalse);
+          // So is the app.
+          host.background = false;
+          m.handleAppResume();
+          async.elapse(const Duration(seconds: 5));
+          expect(m.isConnected, isTrue);
+          expect(m.friendsStandIn, isNull);
+          m.stop();
+          async.flushTimers();
+        });
+      });
+
+      test('a song streamed from the computer keeps it', () {
+        fakeAsync((async) {
+          final m = away(async, streaming: true);
+          async.elapse(const Duration(minutes: 40));
+          expect(remote.running, isTrue);
+          expect(m.isConnected, isTrue);
+          m.stop();
+          async.flushTimers();
+        });
+      });
+
+      test('the computer using the phone keeps it', () {
+        fakeAsync((async) {
+          final m = away(async);
+          for (var i = 0; i < 20; i++) {
+            m.touch();
+            async.elapse(const Duration(seconds: 40));
+          }
+          expect(remote.running, isTrue);
+          async.elapse(const Duration(seconds: 40));
+          expect(remote.running, isFalse);
+          m.stop();
+          async.flushTimers();
+        });
+      });
+
+      test('a Companion page left open keeps it ten minutes', () {
+        fakeAsync((async) {
+          final m = away(async)..nowShare = NowShare(_Playing());
+          expect(m.macWatching, isTrue);
+          async.elapse(const Duration(minutes: 9));
+          expect(remote.running, isTrue);
+          async.elapse(const Duration(minutes: 2));
+          expect(remote.running, isFalse);
+          m.stop();
+          async.flushTimers();
+        });
+      });
+
+      test('home left with music on: not looked for without end', () {
+        fakeAsync((async) {
+          pair();
+          final m = make(async)
+            ..isPlaying = (() => true)
+            ..start();
+          async.flushMicrotasks();
+          host.background = true;
+          m.handleAppBackground();
+          async.elapse(const Duration(minutes: 20));
+          expect(m.isConnected, isTrue, reason: 'at home it stays');
+          mac.up = false;
+          async.elapse(const Duration(minutes: 7));
+          final pings = mac.pings;
+          async.elapse(const Duration(minutes: 30));
+          expect(mac.pings, pings);
+          m.stop();
+          async.flushTimers();
+        });
       });
     });
 

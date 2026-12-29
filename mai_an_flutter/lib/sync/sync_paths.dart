@@ -531,9 +531,11 @@ extension SyncWake on CompanionSyncManager {
   /// Whether something is still moving (transfers, sends, offload).
   bool get busyForWake => _transferring;
 
-  /// Whether music is playing here: a woken phone stays while it does, so
-  /// the computer that started it can still pause it.
-  bool get playingForWake => _nowShare?.player.playing ?? false;
+  /// Whether music playing here holds the link ([_musicHolds]): a woken
+  /// phone stays while it does, so the computer that started it can still
+  /// pause it.
+  bool get playingForWake =>
+      (_nowShare?.player.playing ?? false) && _musicHolds;
 
   /// Whether a Companion page is open on the computer now.
   bool get macWatching => isConnected && (_nowShare?.watched ?? false);

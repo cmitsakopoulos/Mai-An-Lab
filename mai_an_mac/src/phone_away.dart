@@ -69,8 +69,16 @@ class PhoneAway {
           'off',
           'Mai An is closed on the phone',
           'The phone can be reached while Mai An is open, while music '
-              'plays, or while Stay reachable is on (its Quick Settings '
-              'tile).',
+              'plays on the home network, or while Stay reachable is on (its '
+              'Quick Settings tile).',
+        );
+      case 'resting':
+        return (
+          'off',
+          'The phone is saving its battery',
+          'Music plays there away from home, and nothing needed the '
+              'connection. It comes back when you do something here for the '
+              'phone, or open Mai An on it.',
         );
       case 'reachable-off:timer':
         return (
@@ -101,7 +109,7 @@ class PhoneAway {
           'off',
           'Companion Sync on the phone paused',
           'It pauses after 15 minutes without use, and wakes when Mai An '
-              'opens or music plays.',
+              'opens or something here needs the phone.',
         );
       case 'sync-off':
         return (

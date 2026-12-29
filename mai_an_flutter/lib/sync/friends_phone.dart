@@ -197,9 +197,18 @@ class PhoneFriends extends ChangeNotifier {
   String? _secret;
   Future<Map<String, Object?>>? _ticking;
 
-  /// Starts the periodic upkeep.
+  /// Rounds left out of sight while a computer stands in ([standIn]).
+  int _rested = 0;
+  static const _restRounds = 4;
+
+  /// Starts the periodic upkeep: every fourth round while a computer
+  /// stands in, there being nothing to keep up here but the outbox.
   void begin({Duration every = const Duration(seconds: 15)}) {
-    _timer ??= Timer.periodic(every, (_) => unawaited(tick()));
+    _timer ??= Timer.periodic(every, (_) {
+      _rested = standIn?.call() == null ? 0 : _rested + 1;
+      if (_rested > 1 && _rested % _restRounds != 1) return;
+      unawaited(tick());
+    });
     unawaited(tick());
   }
 

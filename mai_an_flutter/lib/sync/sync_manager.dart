@@ -440,6 +440,10 @@ class CompanionSyncManager extends ChangeNotifier {
   /// link stays up in the background only then, or while [isReachable].
   bool Function()? isPlaying;
 
+  /// Whether the song playing here comes from a computer: the link is what
+  /// it plays through.
+  bool Function()? isStreaming;
+
   /// A handed-over queue plays on the computer while this phone is its remote.
   bool Function()? isControllingComputer;
 
@@ -1644,11 +1648,19 @@ class CompanionSyncManager extends ChangeNotifier {
   /// The computer that answers friends for this phone while the app is out
   /// of sight: the one it is linked to. Null on screen, or with no link.
   String? get friendsStandIn {
-    if (!host.inBackground || !isConnected) return null;
+    if (!host.inBackground) return null;
+    if (!isConnected) return _standIn;
     if (client?.linkBlocked != null) return null;
     final uid = currentComputer?.uid ?? '';
     return uid.isEmpty ? null : uid;
   }
+
+  /// The computer this phone let go of to rest: it still answers friends.
+  /// Without this the friends connection, as costly as the link, came up in
+  /// its place. Null once the link was lost any other way.
+  String? _standIn;
+
+  void _noteStandIn() => _standIn = friendsStandIn;
 
   /// This phone's party queue (PLAN_FRIENDS F5); null when not set up.
   PhoneParty? party;
@@ -1805,6 +1817,7 @@ class CompanionSyncManager extends ChangeNotifier {
 
   void _sleep({String why = 'idle'}) {
     isAsleep = true;
+    _noteStandIn();
     _stopListener();
     _stopLive('idle');
     _afterLive(() => isAsleep, () => remote?.stop());
@@ -1881,7 +1894,10 @@ class CompanionSyncManager extends ChangeNotifier {
   void _syncRemote() {
     final r = remote;
     if (r == null || _attending || !r.active) return;
-    if (viaRemote()) _setDisconnected('In the background');
+    if (viaRemote()) {
+      _noteStandIn();
+      _setDisconnected('In the background');
+    }
     // After the live link's goodbye, which may run through the tunnel.
     _afterLive(() => !_attending, r.stop);
   }
@@ -1899,7 +1915,7 @@ class CompanionSyncManager extends ChangeNotifier {
   /// The player started or stopped: in the background that decides whether
   /// the live link stays. Playback wakes a sync that went idle.
   void playbackChanged() {
-    if (_enabled && isAsleep && (_playing || _controllingComputer)) {
+    if (_enabled && isAsleep && (_musicHolds || _controllingComputer)) {
       unawaited(start());
       return;
     }
@@ -1913,17 +1929,65 @@ class CompanionSyncManager extends ChangeNotifier {
 
   bool get _reachable => isReachable?.call() ?? false;
 
-  /// Playing, reachable or transferring: a foreground service keeps the
-  /// process, and the link is kept in the background.
+  /// How long music alone holds a link over the internet once nothing uses
+  /// it, and how long while a Companion page is open.
+  static const letGoAfter = Duration(minutes: 1),
+      watchedFor = Duration(minutes: 10);
+
+  /// How long music keeps the phone looking for a computer it lost at home.
+  static const lookWhilePlaying = Duration(minutes: 5);
+
+  /// When the link last came up, and whether it was over the cable or the
+  /// home network.
+  Duration _upAt = Duration.zero;
+  bool _wasNear = true;
+
+  /// How long the link has gone unused: nothing asked for over it, and up
+  /// at least that long.
+  Duration get _unused {
+    final up = _clock.elapsed - _upAt;
+    return sinceUse < up ? sinceUse : up;
+  }
+
+  /// Whether the music playing here is reason enough to hold the link with
+  /// the app out of sight. On the home network it is: that costs little, and
+  /// the computer may be the remote control. Over the internet an open link
+  /// sends something every five seconds, so a phone on mobile data never
+  /// rests its radio: there it holds only while songs stream through it or
+  /// the computer uses it. Opening the Companion wakes the phone.
+  bool get _musicHolds {
+    if (!_playing) return false;
+    // An iPhone can't be woken, so there the link stays.
+    if (Platform.isIOS) return true;
+    if (isStreaming?.call() ?? false) return true;
+    if (isConnected) {
+      if (!viaRemote()) return true;
+      return _unused < (macWatching ? watchedFor : letGoAfter);
+    }
+    if (!_wasNear) return false;
+    final since = _net.lookingSince;
+    return since == null || _clock.elapsed - since < lookWhilePlaying;
+  }
+
+  /// Out of sight, the link goes once nothing needs it any more: music that
+  /// held it doesn't say when it stops doing so.
+  void _letGoIfUnused() {
+    if (!host.inBackground || _attending || _unused < letGoAfter) return;
+    if (_live != null) _syncLive(why: _playing ? 'resting' : 'background');
+    _syncRemote();
+  }
+
+  /// In use (as the user means it), reachable or transferring: a foreground
+  /// service keeps the process, and the link is kept in the background.
   bool get _keepUp =>
-      _playing ||
+      _musicHolds ||
       _controllingComputer ||
       _reachable ||
       _transferring ||
       (isMacCopying?.call() ?? false);
 
-  /// In the foreground, playing, or reachable: the Mac is looked for and
-  /// kept, not just polled.
+  /// On screen, or something holds the link ([_keepUp]): the Mac is looked
+  /// for and kept, not just polled.
   bool get _attending => !host.inBackground || _keepUp || _waiting > 0;
 
   /// Callers of [whenConnected] still waiting: a song asked for in the
@@ -1983,6 +2047,7 @@ class CompanionSyncManager extends ChangeNotifier {
   }
 
   void handleAppResume() {
+    _standIn = null;
     _lookAfresh();
     if (updater case final u?) unawaited(u.resumed());
     if (!_enabled) return;
@@ -2084,6 +2149,9 @@ class CompanionSyncManager extends ChangeNotifier {
     }
     client = c;
     isConnected = true;
+    _upAt = _clock.elapsed;
+    _wasNear = !viaRemote(c);
+    _standIn = null;
     lastError = '';
     searchDetail = null;
     trying = null;
@@ -3658,6 +3726,7 @@ class CompanionSyncManager extends ChangeNotifier {
       if (gen != _gen || !_enabled || isAsleep) break;
       // Before the background skip, so a pocketed phone stops too.
       if (await _maybeSleep()) break;
+      _letGoIfUnused();
       _watchRelay();
       // The live socket is the liveness witness: REST only now and then.
       if (_quietTick()) continue;

@@ -1390,6 +1390,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   // from the Mac's remote no longer cuts the remote off.
   var held = p.playing;
   sync.isPlaying = () => held;
+  sync.isStreaming = () => streamedSong(p.currentPath) != null;
   bool remoteInUse() =>
       computer.active &&
       (!syncHost.inBackground ||

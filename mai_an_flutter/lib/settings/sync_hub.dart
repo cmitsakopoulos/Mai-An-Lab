@@ -469,9 +469,9 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           : 'Finds your computer by itself: over USB, Wi-Fi or a hotspot at '
                 'home, and from anywhere when you are away. While Mai '
                 'An is open the link stays. In the background it stays while '
-                'music plays, something moves or Stay reachable is on; '
-                'otherwise it pauses after 15 minutes to save battery, and '
-                'opening Mai An brings it back.',
+                'something moves, a song streams or Stay reachable is on, '
+                'and at home while music plays. Otherwise it pauses to save '
+                'battery; opening Mai An, or the Companion, brings it back.',
       children: [
         SettingsAnchor(id: 'companion.sync', child: _statusTile()),
         ?_awayTile(),

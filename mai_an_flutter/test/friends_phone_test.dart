@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/friends.dart' show FriendActionRefused;
 import 'package:mai_an_lab/core/config_file.dart';
@@ -91,6 +92,38 @@ void main() {
       savePref: (k, v) async => prefs[k] = v,
       lib: lib ?? () => P2pLib.open([p2pTestLibrary]),
     );
+
+    test('with a computer standing in, the upkeep runs once a minute', () {
+      fakeAsync((async) {
+        var rounds = 0;
+        String? standIn;
+        final f = PhoneFriends(
+          repository: () {
+            rounds++;
+            return null;
+          },
+          logins: logins,
+          pref: (k) => prefs[k],
+          savePref: (k, v) async => prefs[k] = v,
+          lib: () => null,
+        )..standIn = () => standIn;
+        f.begin();
+        async.elapse(const Duration(minutes: 2));
+        expect(rounds, 9);
+        standIn = 'mac';
+        rounds = 0;
+        async.elapse(const Duration(seconds: 15));
+        expect(rounds, 1, reason: 'the endpoint rests at once');
+        async.elapse(const Duration(minutes: 4));
+        expect(rounds, 5);
+        standIn = null;
+        rounds = 0;
+        async.elapse(const Duration(minutes: 1));
+        expect(rounds, 4);
+        unawaited(f.stop());
+        async.flushMicrotasks();
+      });
+    });
 
     test('no link library: the page says so', () async {
       final f = make(lib: () => null);

@@ -640,6 +640,28 @@ Battery use is not measured.
 | FC5 | **The friends connection rests** when the app is out of sight and linked to a computer on the household's list (seen within a day) that answers friends. Not while listening along, or playing with a friend who may see it. It opens for something to send and rests again after 30 s. | `mai_an_core/lib/src/friends/runtime.dart`, `listen.dart`, `friends_phone.dart`, `lib/main.dart` | phones | shared Dart |
 | FC6 | **No more constant check for a direct path.** The tunnel waits to be told that its paths changed. | `maian_p2p/src/tunnel.rs` | all | new `MaianP2P.xcframework` |
 
+## Battery: music away from home (2026-12-29)
+
+**UNTESTED on devices; the battery itself is not measured yet.** A Pixel 8 went
+from 84 to 74% in 37 minutes on mobile data. The link journal: the songs were on
+the phone, nothing streamed, the screen was on for 19 of 42 minutes, and the
+tunnel to the computer was up nearly all the time because music played. An idle
+tunnel over the internet, measured on a computer with the real relays: 23 bursts
+and 84 KB sent a minute, never quiet for 5 s (iroh's keep-alive, which it does
+not let an app lengthen). A mobile radio needs about 10 s of quiet to rest. The
+player pages were counted too: 1 to 4 frames a second, so not the cause.
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| BA1 | **Music alone holds the link only at home** (cable, Wi-Fi). Over the internet it goes a minute after its last use (`letGoAfter`), ten with a Companion page open (`watchedFor`). A streamed song, a transfer, the computer's player, a wake and Stay reachable hold it as before. The computer wakes the phone when its page opens or someone acts there. | `mai_an_flutter/lib/sync/sync_manager.dart` (`_musicHolds`, `_letGoIfUnused`), `sync_paths.dart`, `lib/main.dart` | Android | unchanged: an iPhone can't be woken |
+| BA2 | **A computer lost while music plays** is looked for for 5 minutes, not without end. | `sync_manager.dart` (`lookWhilePlaying`) | Android | unchanged, as BA1 |
+| BA3 | **The friends connection stays at rest** when the phone lets the link go by itself. It used to come up in the link's place, with a relay connection of its own. Its upkeep runs once a minute then, not every 15 s. | `sync_manager.dart` (`friendsStandIn`), `friends_phone.dart` | phones | shared Dart |
+| BA4 | The Companion says "The phone is saving its battery" when it left for that. | `mai_an_mac/src/phone_away.dart` | all | n/a |
+
+**Needs a phone:** the same walk with local music and the screen off, then
+`adb shell dumpsys batterystats`; opening the Companion while the phone plays
+away from home; a friend's message sent meanwhile.
+
 ## Songs over a weak link (2026-12-24)
 
 **UNTESTED on devices.** A phone on mobile data was linked directly, yet no

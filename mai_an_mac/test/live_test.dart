@@ -539,6 +539,8 @@ void main() {
         'Mai An is closed on the phone',
       );
       expect(PhoneAway.describe('idle').$1, 'off');
+      expect(PhoneAway.describe('resting').$1, 'off');
+      expect(PhoneAway.describe('resting').$2, contains('battery'));
       expect(
         PhoneAway.describe('sync-off').$2,
         contains('Companion Sync is off'),
