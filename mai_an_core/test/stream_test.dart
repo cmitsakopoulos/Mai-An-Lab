@@ -734,6 +734,84 @@ void main() {
     );
   });
 
+  group('the rest of the song playing, in one go', () {
+    final file = bytesOf(1000000);
+    late FakeHolder mac;
+    RangeSource from(
+      FakeHolder h, {
+      Future<void> Function(int start)? before,
+      String device = 'mac',
+    }) => RangeSource(device, device, (start, length) async {
+      await before?.call(start);
+      return h.fetch(start, length);
+    });
+    Future<SongStream> open(List<RangeSource> sources, {String? sha}) =>
+        SongStream.open(
+          cache,
+          'k',
+          sources: sources,
+          chunk: 100000,
+          durationSeconds: 1000,
+          readAheadSeconds: 90,
+          sha: sha ?? shaOf(file),
+        );
+    setUp(() => mac = FakeHolder(file));
+
+    test('comes while it is played, no byte twice', () async {
+      final s = await open([
+        from(mac, before: (_) => Future<void>.delayed(Duration.zero)),
+      ]);
+      final rest = s.fetchRest();
+      expect(await collect(s.read(0, file.length)), file);
+      expect(await rest, isTrue);
+      expect(s.done, isTrue);
+      expect(s.fetched, file.length);
+    });
+
+    test('from where the player is on, then what is before', () async {
+      final s = await open([from(mac)]);
+      final read = StreamIterator(s.read(600000, file.length));
+      await read.moveNext();
+      mac.asked.clear();
+      expect(await s.fetchRest(), isTrue);
+      final starts = [for (final (at, _) in mac.asked) at];
+      final back = starts.indexWhere((at) => at < 600000);
+      expect(back, greaterThan(0));
+      expect(starts.skip(back).every((at) => at < 600000), isTrue);
+      await read.cancel();
+      expect(await collect(s.read(0, file.length)), file);
+    });
+
+    test('a part that fails ends it; the song plays on from the same '
+        'device', () async {
+      var down = false;
+      final other = FakeHolder(file);
+      final s = await open([
+        from(
+          mac,
+          before: (_) async {
+            if (down) throw const SocketException('gone');
+          },
+        ),
+        from(other, device: 'other'),
+      ]);
+      down = true;
+      expect(await s.fetchRest(), isFalse);
+      down = false;
+      expect(await collect(s.read(0, file.length)), file);
+      expect(other.asked, isEmpty);
+    });
+
+    test('stops when told, and says when the file is another one', () async {
+      final s = await open([from(mac)], sha: 'not this');
+      var bad = 0;
+      expect(await s.fetchRest(stop: () => true, onBad: () => bad++), isFalse);
+      expect(bad, 0);
+      expect(await s.fetchRest(onBad: () => bad++), isFalse);
+      expect(bad, 1);
+    });
+  });
+
   group('stream activity (D2.10)', () {
     test('records song, endpoints, rate over a sliding window and expiry', () {
       var now = 10000;

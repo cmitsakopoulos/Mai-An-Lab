@@ -484,9 +484,13 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 - **Music on the go uses less battery** (Android). Away from home, playing
   songs that are on the phone kept the connection to your computer open the
   whole time, and an open connection never lets the mobile radio rest. Now it
-  closes a minute after nothing needs it. It stays while a song streams,
-  something moves, the computer is in use with the phone, or Stay reachable is
-  on. Opening the Companion, or doing something there for the phone, wakes it.
+  closes a minute after nothing needs it. It stays while something moves, the
+  computer is in use with the phone, or Stay reachable is on. Opening the
+  Companion, or doing something there for the phone, wakes it.
+  Songs that stream from your computer come whole with Mai An off screen, the
+  one playing and the next, and the connection rests until the song changes.
+  Before, they trickled in as they played. A song you skip was fetched for
+  nothing; one over 60 MB still comes as it plays.
   The friends connection rests too, also with your computer off: on mobile data
   with Mai An off screen it looks in every 15 minutes, and at each new song if
   a friend may see what you play. With your computer off a friend's message can

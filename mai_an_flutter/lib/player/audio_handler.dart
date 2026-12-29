@@ -1085,6 +1085,14 @@ class AudioPlayerHandler extends BaseAudioHandler
   /// Fetches a streamed song ahead of its turn.
   void Function(String uid)? streamAhead;
 
+  /// The song after this one when it streams, else null.
+  String? get nextStreamed {
+    final next = _player.nextIndex, seq = _player.sequence;
+    if (next == null || next >= seq.length) return null;
+    final tag = seq[next].tag;
+    return tag is MediaItem ? streamedSong(tag.id) : null;
+  }
+
   String? _aheadUid;
   final _aheadSince = Stopwatch();
 

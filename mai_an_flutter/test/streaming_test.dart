@@ -540,6 +540,139 @@ void main() {
     },
   );
 
+  group('out of sight, over the internet: songs come in bursts', () {
+    final files = {'a': bytesOf(900000, 3), 'b': bytesOf(700000, 5)};
+    late Map<String, FakeHolder> holds;
+    late bool away, up;
+    late int links, bursts;
+    late Map<String, Object?> prefs;
+
+    SongStreamer make({bool slow = false, Map<String, String>? shas}) {
+      holds = {for (final e in files.entries) e.key: FakeHolder(e.value)};
+      away = up = true;
+      links = bursts = 0;
+      prefs = {StreamMode.pref: StreamMode.always.wire};
+      Future<({Uint8List bytes, int total})> get(SongCopy c, int s, int n) {
+        if (!up) throw const SocketException('gone');
+        return holds[c.path.split(RegExp('[/.]'))[2]]!.fetch(s, n);
+      }
+
+      return SongStreamer(
+          cache: cache,
+          copies: (uid) async => [
+            if (files.containsKey(uid))
+              copy(
+                file: uid.codeUnitAt(0),
+                device: 'mac',
+                sha: shas?[uid] ?? shaOf(files[uid]!),
+                path: '/m/$uid.flac',
+              ),
+          ],
+          devices: () => [
+            if (up)
+              StreamDevice(
+                uid: 'mac',
+                name: 'Studio Mac',
+                connected: true,
+                slow: slow,
+                fetch: get,
+                fetchConverted: (c, s, n, _) => get(c, s, n),
+              ),
+          ],
+          metered: () async => true,
+          pref: (k) => prefs[k],
+          savePref: (k, v) async => prefs[k] = v,
+        )
+        ..inBursts = (() => away)
+        ..onBurst = (() => bursts++)
+        ..burstLink = () async {
+          links++;
+          return up;
+        };
+    }
+
+    for (final slow in [false, true]) {
+      test('the song playing and the next come whole on mobile data, and the '
+          'next plays with no link${slow ? ', converted' : ''}', () async {
+        final st = make(slow: slow);
+        expect(st.needsLink('a', 'b'), isTrue);
+        final (_, playing) = await st.open('a');
+        expect(st.needsLink('a', 'b'), isTrue);
+        await st.prefetch('b');
+        expect(playing!.done, isTrue);
+        expect(bursts, greaterThanOrEqualTo(2));
+        expect(st.needsLink('a', 'b'), isFalse, reason: 'the link may rest');
+        up = false;
+        final (plan, next) = await st.open('b');
+        expect(plan.variant, slow ? isNotNull : isNull);
+        expect(await collect(next!.read(0, next.total)), files['b']);
+        // Gone back to the first: still here.
+        expect(st.needsLink('b', 'a'), isFalse);
+        final (_, again) = await st.open('a');
+        expect(again!.done, isTrue);
+      });
+    }
+
+    test('on screen, mobile data is left alone as before; leaving the app '
+        'fetches the rest', () async {
+      final st = make();
+      away = false;
+      final (_, playing) = await st.open('a');
+      await st.prefetch('b');
+      st.goOn('b');
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(holds['b']!.asked, isEmpty);
+      expect(playing!.done, isFalse);
+      away = true;
+      st
+        ..goOn('b')
+        ..goOn('b');
+      while (st.needsLink('a', 'b')) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(playing.fetched, files['a']!.length);
+      final got = holds['b']!.asked.fold(0, (n, r) => n + r.$2);
+      expect(got, lessThan(files['b']!.length * 2), reason: 'fetched once');
+    });
+
+    test('a link that drops is asked again; what came is kept', () async {
+      final st = make();
+      away = false;
+      await st.open('a');
+      away = true;
+      up = false;
+      await st.prefetch('b');
+      expect(links, 0, reason: 'the song playing comes first');
+      expect(st.needsLink('a', 'b'), isTrue);
+      up = true;
+      await st.prefetch('b');
+      expect(st.needsLink('a', 'b'), isFalse);
+    });
+
+    test('Wi-Fi only is kept to, and doesn\'t hold the link', () async {
+      final st = make();
+      await st.open('a');
+      prefs[StreamMode.pref] = StreamMode.wifi.wire;
+      expect(st.mode, StreamMode.wifi);
+      await st.prefetch('b');
+      expect(holds['b']!.asked, isEmpty);
+      expect(st.needsLink('a', 'b'), isFalse);
+    });
+
+    test('a next song that can\'t be had is not waited for', () async {
+      final st = make(shas: {'b': 'another file'});
+      await st.open('a');
+      await st.prefetch('gone');
+      expect(st.needsLink('a', 'gone'), isFalse);
+      await st.prefetch('b');
+      final asked = holds['b']!.asked.length;
+      expect(st.needsLink('a', 'b'), isFalse);
+      st.goOn('b');
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(holds['b']!.asked.length, asked, reason: 'not over and over');
+    });
+  });
+
   group('choosing what streams', () {
     final mac = StreamDevice(
       uid: 'mac',

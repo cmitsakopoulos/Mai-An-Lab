@@ -1608,6 +1608,43 @@ void main() {
         });
       });
 
+      test('streamed songs that are here let it rest at once; the next one '
+          'brings it back', () {
+        fakeAsync((async) {
+          final m = away(async);
+          var missing = true;
+          var told = 0;
+          m
+            ..isStreaming = (() => missing)
+            ..inBursts = (() => true)
+            ..onOutOfSight = (() => told++);
+          async.elapse(const Duration(minutes: 3));
+          expect(remote.running, isTrue, reason: 'songs are still to come');
+          expect(told, greaterThan(5));
+          missing = false;
+          m.songsHere();
+          async.elapse(const Duration(seconds: 12));
+          expect(remote.running, isFalse);
+          // The song changes: another one is needed.
+          missing = true;
+          m.playbackChanged();
+          bool? up;
+          unawaited(
+            m.whenConnected(const Duration(seconds: 30)).then((v) => up = v),
+          );
+          async.elapse(const Duration(seconds: 5));
+          expect(up, isTrue);
+          async.elapse(const Duration(minutes: 1));
+          expect(remote.running, isTrue);
+          missing = false;
+          m.songsHere();
+          async.elapse(const Duration(seconds: 12));
+          expect(remote.running, isFalse);
+          m.stop();
+          async.flushTimers();
+        });
+      });
+
       test('the computer using the phone keeps it', () {
         fakeAsync((async) {
           final m = away(async);

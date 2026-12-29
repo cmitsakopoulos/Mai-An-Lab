@@ -281,6 +281,7 @@ class SongStream {
   DateTime? demandAt;
 
   Future<void> _fillAhead(int at, int revision) async {
+    if (_restRuns > 0) return; // [fetchRest] brings it all
     final end = math.min(total, at + _aheadBytes);
     while (at < end && revision == _revision) {
       final held = _e.heldUntil(at);
@@ -362,6 +363,7 @@ class SongStream {
     final halts = _halts;
     while (at < end) {
       if (halts != _halts) throw const StreamDropped();
+      _readAt = at;
       final held = _e.heldUntil(at);
       final bytes = held == null
           ? await _readMissing(at, end, ahead)
@@ -380,6 +382,12 @@ class SongStream {
   }
 
   Future<Uint8List> _readMissing(int at, int end, bool ahead) async {
+    // On its way already: not asked for twice.
+    if (_restPart case final r? when r.start <= at && at < r.end) {
+      await r.here;
+      final held = _e.heldUntil(at);
+      if (held != null) return _e.read(at, math.min(held, end));
+    }
     final pending = ahead ? _covering(at) : null;
     final ready = pending == null ? null : await pending.bytes;
     if (pending != null && ready != null) {
@@ -407,6 +415,69 @@ class SongStream {
         _demandFetches--;
         demandAt = DateTime.now();
       }
+    }
+  }
+
+  /// Where the player reads.
+  int _readAt = 0;
+
+  /// The part [fetchRest] is fetching, and how many of it run.
+  ({int start, int end, Future<void> here})? _restPart;
+  int _restRuns = 0;
+
+  /// Fetches all that is missing of the song playing, in one go: from where
+  /// the player reads to the end, then what is left before. What the player
+  /// asks for goes first. A part that fails ends it, for the player's own
+  /// reads to deal with; true once the song is whole. [onBad]: all came, and
+  /// it isn't the file it should be.
+  Future<bool> fetchRest({
+    bool Function()? stop,
+    void Function()? onBad,
+  }) async {
+    _restRuns++;
+    try {
+      while (!_e.whole) {
+        if (stop?.call() ?? false) return false;
+        if (_demandFetches > 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          continue;
+        }
+        var at = math.min(_readAt, total);
+        for (int? h; at < total && (h = _e.heldUntil(at)) != null;) {
+          at = h!;
+        }
+        if (at >= total) {
+          at = 0;
+          for (int? h; (h = _e.heldUntil(at)) != null;) {
+            at = h!;
+          }
+        }
+        // Read ahead before this began: kept, not asked for again.
+        final had = _covering(at);
+        final done = Completer<void>();
+        final to = had?.end ?? _nextFetchEnd(at, total);
+        _restPart = (start: at, end: to, here: done.future);
+        try {
+          final bytes = had == null
+              ? (await _fetch(at, to - at, speculative: true)).bytes
+              : await had.bytes;
+          if (bytes == null) {
+            _ahead.remove(had);
+          } else {
+            await _e.write(had?.start ?? at, bytes);
+          }
+        } finally {
+          _restPart = null;
+          done.complete();
+        }
+      }
+      final ok = await _finishIfWhole();
+      if (!ok) onBad?.call();
+      return ok;
+    } catch (_) {
+      return false;
+    } finally {
+      _restRuns--;
     }
   }
 

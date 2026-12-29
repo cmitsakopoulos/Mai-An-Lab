@@ -1392,7 +1392,30 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   // from the Mac's remote no longer cuts the remote off.
   var held = p.playing;
   sync.isPlaying = () => held;
-  sync.isStreaming = () => streamedSong(p.currentPath) != null;
+  // Streamed songs out of sight, over the internet: the one playing and the
+  // next come here whole, and the link rests until the song changes. An
+  // iPhone can't be woken, so its link stays.
+  String? now() => streamedSong(p.currentPath);
+  String? next() => switch (p.backend) {
+    final AudioPlayerHandler h => h.nextStreamed,
+    _ => null,
+  };
+  sync
+    ..isStreaming = (() => streamer.needsLink(now(), next()))
+    ..inBursts = (() => !Platform.isIOS && (now() ?? next()) != null)
+    ..onOutOfSight = (() => streamer.goOn(next()));
+  streamer
+    ..inBursts = (() =>
+        !Platform.isIOS &&
+        syncHost.inBackground &&
+        (!sync.isConnected || sync.viaRemote()))
+    ..onBurst = sync.songsHere
+    ..burstLink = () async {
+      if (!await sync.whenConnected(const Duration(seconds: 30))) return false;
+      // A link starts on a relay, where songs come smaller than they may.
+      await sync.settleDirect(() => !syncHost.inBackground);
+      return sync.isConnected;
+    };
   bool remoteInUse() =>
       computer.active &&
       (!syncHost.inBackground ||

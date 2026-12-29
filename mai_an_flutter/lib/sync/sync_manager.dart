@@ -444,6 +444,14 @@ class CompanionSyncManager extends ChangeNotifier {
   /// it plays through.
   bool Function()? isStreaming;
 
+  /// Whether the songs playing come from a computer, in bursts: between two
+  /// the link goes after [letGoAfterSong].
+  bool Function()? inBursts;
+
+  /// Told now and then while the app is out of sight with the link up, and
+  /// when it goes there: songs still to come are fetched.
+  void Function()? onOutOfSight;
+
   /// A handed-over queue plays on the computer while this phone is its remote.
   bool Function()? isControllingComputer;
 
@@ -1887,6 +1895,7 @@ class CompanionSyncManager extends ChangeNotifier {
     _stopListener();
     _syncLive(why: 'background');
     _syncRemote();
+    onOutOfSight?.call();
   }
 
   /// Out of sight and silent: the remote tunnel goes (and with it a session
@@ -1932,7 +1941,24 @@ class CompanionSyncManager extends ChangeNotifier {
   /// How long music alone holds a link over the internet once nothing uses
   /// it, and how long while a Companion page is open.
   static const letGoAfter = Duration(minutes: 1),
-      watchedFor = Duration(minutes: 10);
+      watchedFor = Duration(minutes: 10),
+      letGoAfterSong = Duration(seconds: 10);
+
+  Duration get _restAfter =>
+      (inBursts?.call() ?? false) ? letGoAfterSong : letGoAfter;
+
+  Timer? _songsHere;
+
+  /// The songs fetched in a burst are here: the link goes soon, not at the
+  /// next heartbeat.
+  void songsHere() {
+    _songsHere?.cancel();
+    if (!host.inBackground) return;
+    _songsHere = Timer(
+      letGoAfterSong + const Duration(milliseconds: 500),
+      _letGoIfUnused,
+    );
+  }
 
   /// How long music keeps the phone looking for a computer it lost at home.
   static const lookWhilePlaying = Duration(minutes: 5);
@@ -1962,7 +1988,7 @@ class CompanionSyncManager extends ChangeNotifier {
     if (isStreaming?.call() ?? false) return true;
     if (isConnected) {
       if (!viaRemote()) return true;
-      return _unused < (macWatching ? watchedFor : letGoAfter);
+      return _unused < (macWatching ? watchedFor : _restAfter);
     }
     if (!_wasNear) return false;
     final since = _net.lookingSince;
@@ -1972,7 +1998,7 @@ class CompanionSyncManager extends ChangeNotifier {
   /// Out of sight, the link goes once nothing needs it any more: music that
   /// held it doesn't say when it stops doing so.
   void _letGoIfUnused() {
-    if (!host.inBackground || _attending || _unused < letGoAfter) return;
+    if (!host.inBackground || _attending || _unused < _restAfter) return;
     if (_live != null) _syncLive(why: _playing ? 'resting' : 'background');
     _syncRemote();
   }
@@ -3726,6 +3752,7 @@ class CompanionSyncManager extends ChangeNotifier {
       if (gen != _gen || !_enabled || isAsleep) break;
       // Before the background skip, so a pocketed phone stops too.
       if (await _maybeSleep()) break;
+      if (host.inBackground) onOutOfSight?.call();
       _letGoIfUnused();
       _watchRelay();
       // The live socket is the liveness witness: REST only now and then.

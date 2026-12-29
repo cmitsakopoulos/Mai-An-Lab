@@ -219,6 +219,7 @@ class SongStreamer extends ChangeNotifier {
   /// moves between a metered network and an unmetered one. Null: back to
   /// the setting.
   Future<void> pickQuality(FormatProfile? f) async {
+    _here.clear();
     await _savePref(StreamQuality.pickPref, f?.wire ?? '');
     await _savePref(_pickMeteredPref, f == null ? '' : '${_net.metered}');
     notifyListeners();
@@ -720,6 +721,15 @@ class SongStreamer extends ChangeNotifier {
       failed = e;
     }
     if (p?.localPath != null) return (plan: p!, cached: false);
+    // Brought here whole for a link at rest: it plays as it came. Without a
+    // link nothing else says which copy that was.
+    if (_here[uid] case final h?
+        when !original &&
+            pinned(uid) == null &&
+            (p == null || _inBursts || p.key == h.key)) {
+      if (await cache.finished(h.key) != null) return (plan: h, cached: true);
+      _here.remove(uid);
+    }
     // A copy already whole in the cache: the one chosen, else any other.
     final pin = pinned(uid);
     for (final c in [
@@ -826,6 +836,7 @@ class SongStreamer extends ChangeNotifier {
     _streams[key] = s;
     notifyListeners();
     unawaited(_trim());
+    if (_inBursts) unawaited(_bringPlaying());
     return (p, s);
   }
 
@@ -906,6 +917,7 @@ class SongStreamer extends ChangeNotifier {
   /// The song played before is no longer in use.
   void release(String key) {
     if (key == _playing || key == _ahead) return;
+    _noteHere(key);
     cache.busy.remove(key);
     _streams.remove(key)?.stopReadAhead();
   }
@@ -916,8 +928,113 @@ class SongStreamer extends ChangeNotifier {
     } catch (_) {}
   }
 
+  // ── In bursts, for a link that can rest (5.3) ──
+
+  /// Whether songs come here whole and in one go, the one playing and the
+  /// next, so that the link rests in between: out of sight, over the
+  /// internet. Trickling in as they play they would keep the mobile radio
+  /// on. Set by main.
+  bool Function()? inBursts;
+  bool get _inBursts => inBursts?.call() ?? false;
+
+  /// Brings the link back for a song fetched in a burst, true once it is up
+  /// and what it costs is known. Set by main.
+  Future<bool> Function()? burstLink;
+
+  /// The songs wanted are here: the link may rest. Set by main.
+  void Function()? onBurst;
+
+  /// A song longer than this (a mix) trickles in as it plays: skipped, it
+  /// would be too much mobile data for nothing.
+  static const burstMost = 60 << 20;
+
+  /// One came whole and didn't check out: not fetched so again and again.
+  String? _bad;
+
+  /// Whether the rest of the song playing is still to be brought here.
+  bool get _playingToCome {
+    final s = _streams[_playing];
+    return s != null && !s.done && s.total <= burstMost && _playing != _bad;
+  }
+
+  /// Songs whole on this phone, as they came.
+  final _here = <String, StreamPlan>{};
+
+  /// A next song that can't be had now, with the link up: not waited for.
+  String? _cant;
+
+  void _keepNote(String uid, StreamPlan p) {
+    _here
+      ..remove(uid)
+      ..[uid] = p;
+    if (_here.length > 50) _here.remove(_here.keys.first);
+  }
+
+  void _noteHere(String key) {
+    if (!(_streams[key]?.done ?? false)) return;
+    for (final e in _plans.entries) {
+      if (e.value.localPath == null && e.value.key == key) {
+        _keepNote(e.key, e.value);
+        return;
+      }
+    }
+  }
+
+  bool _isHere(String uid) {
+    if (_here.containsKey(uid)) return true;
+    final p = _plans[uid];
+    if (p == null) return false;
+    return p.localPath != null || (_streams[p.key]?.done ?? false);
+  }
+
+  /// Whether the song [playing] or the [next] one still has to come over
+  /// the link (each null when it doesn't stream).
+  bool needsLink(String? playing, String? next) {
+    if (mode == StreamMode.off) return false;
+    return playing != null && !_isHere(playing) ||
+        next != null && next != _cant && !_isHere(next);
+  }
+
+  /// Out of sight with the link up: fetches what is still missing of the
+  /// song playing and of [next].
+  void goOn(String? next) {
+    if (!_inBursts) return;
+    unawaited(_bringPlaying());
+    if (next != null && next != _cant && !_isHere(next) && _aheadNow != next) {
+      unawaited(prefetch(next));
+    }
+  }
+
+  String? _bringing;
+  Future<void> _brought = Future.value();
+
+  /// The rest of the song playing, now.
+  Future<void> _bringPlaying() {
+    if (!_playingToCome) return Future.value();
+    final key = _playing!, s = _streams[key]!;
+    if (_bringing == key) return _brought;
+    _bringing = key;
+    return _brought = () async {
+      try {
+        final whole = await s.fetchRest(
+          stop: () => key != _playing || !_inBursts,
+          onBad: () => _bad = key,
+        );
+        if (whole) {
+          _noteHere(key);
+          onBurst?.call();
+        }
+      } finally {
+        if (_bringing == key) _bringing = null;
+      }
+    }();
+  }
+
   String? _ahead;
   int _aheadRun = 0;
+
+  /// The song [prefetch] is at.
+  String? _aheadNow;
 
   /// How long the next song waits for the one playing over a slow link,
   /// and how often it looks (5.3 R4).
@@ -926,19 +1043,54 @@ class SongStreamer extends ChangeNotifier {
       aheadPoll = const Duration(seconds: 1);
 
   /// Fetches the song [uid] whole, ahead of its turn, when streaming is
-  /// allowed and the phone is not on mobile data. One at a time: a newer
-  /// call stops the one before.
+  /// allowed and the phone is not on mobile data, or gets its songs
+  /// [inBursts]. One at a time: a newer call stops the one before.
   Future<void> prefetch(String uid) async {
     final run = ++_aheadRun;
+    _aheadNow = uid;
+    try {
+      await _prefetch(uid, run);
+    } finally {
+      if (run == _aheadRun) _aheadNow = null;
+    }
+  }
+
+  Future<void> _prefetch(String uid, int run) async {
     final was = _ahead;
     _ahead = null;
     if (was != null && was != _playing) cache.busy.remove(was);
-    if (await whyNot() != null || await _metered()) return;
+    _cant = null;
+    final burst = _inBursts;
+    if (burst) {
+      if (_here[uid] case final h? when await cache.finished(h.key) != null) {
+        return;
+      }
+      _here.remove(uid);
+      // The song playing comes first, whole.
+      await _bringPlaying();
+      // Its part didn't come: tried again before this one, a little later
+      // ([goOn]).
+      if (run != _aheadRun || _inBursts && _playingToCome) return;
+      if (mode == StreamMode.wifi && await _metered()) {
+        _cant = uid;
+        return;
+      }
+      if (!(await burstLink?.call() ?? true) || run != _aheadRun) return;
+    }
+    if (await whyNot() != null || !burst && await _metered()) return;
     try {
       final p = await plan(uid);
-      if (p.localPath != null || run != _aheadRun) return;
+      if (run != _aheadRun) return;
+      if (p.localPath != null) {
+        _cant = uid; // On this phone: nothing to wait for.
+        return;
+      }
       final key = p.key;
-      if (await cache.finished(key) != null) return;
+      if (await cache.finished(key) != null) {
+        _keepNote(uid, p);
+        if (burst) onBurst?.call();
+        return;
+      }
       // Over a slow link (the relay) the song playing gets it first: the
       // next one waits until that is whole, or [aheadWait] (5.3 R4).
       final slowFrom = {
@@ -957,15 +1109,30 @@ class SongStreamer extends ChangeNotifier {
       _ahead = key;
       cache.busy.add(key);
       final s = await _openStream(p, ahead: true);
+      if (burst && s.total > burstMost) {
+        _cant = uid;
+        return;
+      }
       try {
-        await s.fill(stop: () => run != _aheadRun);
+        final whole = await s.fill(stop: () => run != _aheadRun);
         watch?.end(key);
+        if (whole) _keepNote(uid, p);
+        if (whole && burst) onBurst?.call();
+        if (!whole && run == _aheadRun) _cant = uid; // It didn't check out.
       } catch (e) {
         watch?.fail(key, e is StreamFailed ? e.message : '$e');
         rethrow;
       }
     } catch (e) {
       debugPrint('Fetching ahead failed: $e');
+      // No device has it, or one said no. A link that dropped is no answer:
+      // asked again ([goOn]).
+      if (run == _aheadRun &&
+          e is StreamFailed &&
+          !StreamNotNow.by(e) &&
+          (e.cause == null || e.cause is StreamFailed)) {
+        _cant = uid;
+      }
     } finally {
       if (run == _aheadRun) {
         final k = _ahead;
@@ -988,6 +1155,7 @@ class SongStreamer extends ChangeNotifier {
 
   Future<int> clear() async {
     final n = await cache.clear();
+    _here.clear();
     notifyListeners();
     return n;
   }
