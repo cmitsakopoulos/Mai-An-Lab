@@ -6,7 +6,7 @@ const uiEditJs = r'''
 import {app} from '/js/state.js';
 import {el, btn, icon, post, notify, nTracks, extCover, empty, SWATCHES} from '/js/core.js';
 import {openSheet} from '/js/components.js';
-import {coverArt, artistArt, coverUrl, placeholder, mosaic, picturesChanged} from '/js/covers.js';
+import {coverArt, artistArt, coverUrl, pictureOr, placeholder, mosaic, picturesChanged} from '/js/covers.js';
 
 const LABELS = {
   title: 'Title', name: 'Name', album: 'Album', album_artist: 'Album artist', artist: 'Artist', year: 'Year',
@@ -298,7 +298,7 @@ function pictureBox(kind, data, {id, color, touch, say}) {
   const art = el('div', {class: 'edit-art' + (artist ? ' round' : '')});
   const buttons = el('div', {class: 'edit-pic-btns'}), online = el('div', {class: 'edit-online', hidden: true}), whose = el('div', {hidden: true});
   const file = el('input', {type: 'file', accept: 'image/*', hidden: true, onchange: () => { const f = file.files && file.files[0]; file.value = ''; if (f) own(f); }});
-  const image = src => el('div', {class: 'cover' + (artist ? ' artist' : '')}, el('img', {src, alt: ''}));
+  const image = src => el('div', {class: 'cover' + (artist ? ' artist' : '')}, pictureOr(src, () => placeholder(seed)));
   const free = () => { if (next && next.jpeg) URL.revokeObjectURL(next.src); };
 
   const shown = () => next && next.src ? image(next.src)

@@ -12,7 +12,7 @@ import {
   qrPair, PAIR_BY_PIN, linked, movingItems, secHead, notify, extCover, openMenu,
 } from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
-import {coverArt, coverUrl, mosaic} from '/js/covers.js';
+import {coverArt, keptPicture, mosaic} from '/js/covers.js';
 import {renderListening} from '/js/pages/listening.js';
 import {morphKids, morphFill} from '/js/morph.js';
 import {addLocation} from '/js/library_files.js';
@@ -135,7 +135,7 @@ function factsCard(s) {
 }
 
 const factsArt = art => art.length ? el('div', {class: 'row', style: 'gap:8px;flex-wrap:wrap;margin-top:10px'},
-  ...art.map(a => el('img', {'data-key': a.hash, src: coverUrl(a.hash), alt: '', width: 48, height: 48, style: 'object-fit:cover;border-radius:' + (a.artist ? '50%' : '6px')}))) : null;
+  ...art.map(a => keptPicture(a.hash, a.artist))) : null;
 
 /// The first songs being looked up: how far, and what they brought so far.
 function factsFirst(f) {

@@ -598,6 +598,20 @@ void main() {
       expect(uiCss, contains('min-height:54px'));
     },
   );
+
+  test('a picture that is missing never shows as a broken one', () {
+    for (final MapEntry(key: module, value: js) in uiModules.entries) {
+      for (final m in "el('img'".allMatches(js)) {
+        final near = js.substring(m.start, (m.start + 260).clamp(0, js.length));
+        expect(
+          near.contains('onerror') || near.contains("'error'"),
+          isTrue,
+          reason: '$module makes a picture with nothing to show in its place',
+        );
+      }
+    }
+    expect(uiModules['/js/player.js'], contains('pictureOr(coverUrl(n.art)'));
+  });
 }
 
 /// The code of [js] without its comments, strings and patterns; what a

@@ -8,7 +8,7 @@ import {
   get, post, compact, mmss, agoMs, pillMenu, setPill, pick,
 } from '/js/core.js';
 import {confirmPrompt, openSheet, hasOpenOverlay} from '/js/components.js';
-import {coverArt, coverUrl, placeholder, forgetAllCovers} from '/js/covers.js';
+import {coverArt, forgetAllCovers, keptPicture} from '/js/covers.js';
 import {editForm, fieldName} from '/js/edit.js';
 import {canPlay} from '/js/macplayer.js';
 import {morphKids} from '/js/morph.js';
@@ -225,11 +225,6 @@ export function foundText(d) {
   return seen || (d.ids ? 'only IDs, for ' + plural(d.ids, 'song') : '');
 }
 
-/// A picture the library keeps, by its key.
-function thumb(key, round) {
-  return el('img', {src: coverUrl(key), alt: '', loading: 'lazy', width: 48, height: 48, style: 'object-fit:cover;flex:none;border-radius:' + (round ? '50%' : '6px')});
-}
-
 /// "A, B and 12 more": the first of [names].
 const someOf = names => names.slice(0, 2).join(', ') + (names.length > 2 ? ' and ' + compact(names.length - 2) + ' more' : '');
 
@@ -291,7 +286,7 @@ export function openFacts() {
     const top = sheet.bodyEl.scrollTop;
     sheet.setBody(any ? [
       art.length ? part('pictures', pictures, someOf(art.map(a => a.title || a.artist)), () => [
-        ...art.map(a => el('div', {class: 'item'}, thumb(a.hash, !a.title),
+        ...art.map(a => el('div', {class: 'item'}, keptPicture(a.hash, !a.title),
           el('div', {class: 't'}, el('b', {}, a.title || a.artist), el('small', {}, a.title ? a.artist : 'Artist')),
           undoBtn(a.uid, 'pictures'))),
         newest(art.length, (d.covers || 0) + (d.pictures || 0)),

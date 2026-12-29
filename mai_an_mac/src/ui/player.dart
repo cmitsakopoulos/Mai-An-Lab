@@ -7,6 +7,7 @@ import {
 } from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
 import {confirmAction, hasOpenOverlay} from '/js/components.js';
+import {coverUrl, pictureOr} from '/js/covers.js';
 import {openSong} from '/js/song.js';
 import {sendToFriend} from '/js/friends.js';
 import {openEdit} from '/js/edit.js';
@@ -100,7 +101,7 @@ export function renderMini(s) {
       img.alt = '';
       img.onload = () => { if (npArt === want) fill('miniArt', img); };
       img.onerror = () => { if (npArt === want) fill('miniArt', icon('note')); };
-      img.src = '/api/now/art?key=' + encodeURIComponent(want);
+      img.src = coverUrl(want);
     }
   }
   miniPlaying(n.playing);
@@ -878,7 +879,7 @@ export function drawNP() {
     badges.push(badge('Auto-Play · ' + n.autoplayGenre, 'acc'));
   }
   const lnk = (text, k) => text ? el('span', {class: 'lnk', title: 'Show in the Library', onclick: () => { closeQueue(); app.setFilter(k, text); }}, text) : null;
-  fill('np', el('div', {class: 'np-art'}, n.art ? el('img', {src: '/api/now/art?key=' + encodeURIComponent(n.art), alt: ''}) : icon('note')),
+  fill('np', el('div', {class: 'np-art'}, n.art ? pictureOr(coverUrl(n.art), () => icon('note')) : icon('note')),
     el('div', {class: 'np-t'}, el('b', {}, n.title || 'Unknown'), el('div', {class: 'small mute'}, lnk(n.artist, 'artist'), n.artist && n.album ? ' · ' : null, lnk(n.album, 'album')),
       n.mac ? el('div', {class: 'tiny mute', style: 'margin-top:4px'}, fromSays(n)) : null,
       badges.length ? el('div', {class: 'btns', style: 'margin-top:6px'}, badges) : null));

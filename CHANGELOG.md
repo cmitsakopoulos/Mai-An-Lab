@@ -702,6 +702,9 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **No broken picture in Now playing** (Companion). A song without a cover
+  shows the note there too, and the small pictures on Home, in Metadata and in
+  Edit show a stand-in when one is missing.
 - **A server you can rely on** (Companion). An unplugged drive no longer looks
   like an empty library: its songs stay listed, and nothing is written in its
   place. Songs stop coming before the disk is full and go on once there is room;

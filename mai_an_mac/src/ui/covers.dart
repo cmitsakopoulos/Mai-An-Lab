@@ -134,6 +134,22 @@ function img(key, onFail) {
   return i;
 }
 
+/// The picture at [src], or [instead]'s node where it can't be loaded: never
+/// the browser's broken picture.
+export function pictureOr(src, instead, attrs = {}) {
+  const i = el('img', {alt: '', ...attrs, src});
+  i.addEventListener('error', () => i.replaceWith(instead()), {once: true});
+  return i;
+}
+
+/// A small picture the library keeps, by its key; an artist's is [round].
+export function keptPicture(key, round) {
+  const size = 'width:48px;height:48px;border-radius:' + (round ? '50%' : '6px');
+  return pictureOr(coverUrl(key),
+    () => el('div', {class: 'cover', 'data-key': key, style: size}, placeholder('', {glyph: round ? 'user' : 'note'})),
+    {'data-key': key, loading: 'lazy', style: size + ';object-fit:cover;flex:none'});
+}
+
 /// A cover tile for the album [path] belongs to. [seed] names the album for
 /// the placeholder (e.g. album + artist). [size] in px, or null for CSS.
 /// [lazy] false asks at once (a sheet's tile, which is always in view).
