@@ -7,6 +7,7 @@ import 'entities.dart';
 import 'fingerprint.dart';
 import 'py_text.dart';
 import 'schema.dart';
+import 'write_tx.dart';
 
 /// The song catalogue (4.0): the song is the unit, files are its children.
 ///
@@ -300,14 +301,13 @@ class Catalogue {
   }
 
   T _tx<T>(T Function() body) {
-    db.execute('SAVEPOINT catalogue');
+    final tx = WriteTx(db);
     try {
       final r = body();
-      db.execute('RELEASE catalogue');
+      tx.commit();
       return r;
     } catch (_) {
-      db.execute('ROLLBACK TO catalogue');
-      db.execute('RELEASE catalogue');
+      tx.rollback();
       rethrow;
     }
   }
@@ -1679,6 +1679,77 @@ class Catalogue {
       }
     });
     return (merged: merged, reviews: reviews);
+  }
+
+  /// Whether a song without a file on [device] is, as far as anyone can tell
+  /// yet, one [device] already holds under another entry: two devices that
+  /// each scanned the same recording are two songs until the matching has
+  /// joined them. By the rules of [matchAcrossDevices], a sure match and an
+  /// unsure one alike (that one waits in To review). Not so for a pair the
+  /// matching looked at and left alone, or that was told apart.
+  ///
+  /// [also] are songs [device] is about to get: one of them counts as held.
+  bool Function(int songId) twinOn(String device, {Set<int> also = const {}}) {
+    if (!normalised) return (_) => false;
+    final holders = <int, Set<String>>{};
+    for (final r in db.select(
+      'SELECT DISTINCT f.song_id AS s, COALESCE(l.device, l.uid) AS d '
+      'FROM files f JOIN locations l ON l.id = f.location_id '
+      'WHERE f.song_id IS NOT NULL',
+    )) {
+      (holders[r['s'] as int] ??= {}).add(r['d'] as String);
+    }
+    final open = <(int, int)>{}, closed = <(int, int)>{};
+    for (final r in db.select(
+      'SELECT f.song_id AS a, r.song_id AS b, r.state FROM match_review r '
+      'JOIN files f ON f.id = r.file_id '
+      'WHERE f.song_id IS NOT NULL AND r.song_id IS NOT NULL',
+    )) {
+      final a = r['a'] as int, b = r['b'] as int;
+      (r['state'] == 'open' ? open : closed).addAll([(a, b), (b, a)]);
+    }
+    final looked = {
+      if (db
+          .select("SELECT 1 FROM sqlite_master WHERE name = 'match_checked'")
+          .isNotEmpty)
+        for (final r in db.select(
+          'SELECT s.id FROM songs s JOIN match_checked m ON m.uid = s.uid',
+        ))
+          r['id'] as int,
+    };
+    return (id) {
+      final mine = holders[id];
+      if (mine == null) return false;
+      bool held(int c) =>
+          also.contains(c) || (holders[c]?.contains(device) ?? false);
+      if (open.any((p) => p.$1 == id && held(p.$2))) return true;
+      final s = song(id);
+      if (s == null) return false;
+      final fp = db.select(
+        'SELECT fingerprint FROM files WHERE song_id = ? '
+        "AND fingerprint IS NOT NULL AND fingerprint != '' LIMIT 1",
+        [id],
+      );
+      final m = _match(
+        {
+          'artist': s['artist'],
+          'title': s['title'],
+          'album': s['album'],
+          'isrc': s['isrc'],
+        },
+        FileFacts(
+          duration: (s['duration'] as num?)?.toDouble(),
+          fingerprint: fp.isEmpty ? null : fp.first['fingerprint'] as String,
+        ),
+        allow: (c) =>
+            c != id &&
+            held(c) &&
+            !closed.contains((id, c)) &&
+            !(looked.contains(id) && looked.contains(c)) &&
+            holders[c]!.intersection(mine).isEmpty,
+      );
+      return m.sure != null || m.maybe != null;
+    };
   }
 
   /// Not the same song after all: the review closes.

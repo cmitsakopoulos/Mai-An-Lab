@@ -29,6 +29,12 @@ enum KeepMode {
 /// file of, that another device does hold (so they can come): song uids,
 /// oldest added first. [device] is this device's catalogue id; [keep] the
 /// songs marked to keep here.
+///
+/// Under [KeepMode.all], a song that looks like one this device already
+/// holds waits until the two are joined or told apart ([Catalogue.twinOn]):
+/// its file would be a second copy of the same recording, and with both
+/// files on both devices nothing would ever join them. A song marked by
+/// hand comes as asked.
 List<String> wantedHere(
   Catalogue cat, {
   required String device,
@@ -46,11 +52,19 @@ List<String> wantedHere(
       'WHERE f.song_id = s.id AND COALESCE(l.device, l.uid) != ?)';
   final out = <String>[];
   if (mode == KeepMode.all) {
-    for (final r in cat.db.select(
-      'SELECT s.uid FROM songs s WHERE NOT $here AND $there '
-      'ORDER BY s.created, s.id LIMIT ?',
-      [device, device, limit],
-    )) {
+    final rows = cat.db.select(
+      'SELECT s.id, s.uid FROM songs s WHERE NOT $here AND $there '
+      'ORDER BY s.created, s.id',
+      [device, device],
+    );
+    if (rows.isEmpty) return out;
+    final coming = <int>{};
+    final twin = cat.twinOn(device, also: coming);
+    for (final r in rows) {
+      if (out.length >= limit) break;
+      final id = r['id'] as int;
+      if (twin(id)) continue;
+      coming.add(id);
       out.add(r['uid'] as String);
     }
     return out;

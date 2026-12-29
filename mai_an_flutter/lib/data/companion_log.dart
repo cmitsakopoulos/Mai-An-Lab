@@ -19,7 +19,7 @@ void dropCompanionLog(Database db) {
       .map((r) => r['name'] as String)
       .toList();
   if (has.isEmpty) return;
-  db.execute('BEGIN');
+  db.execute('BEGIN IMMEDIATE');
   try {
     for (final t in has.where((n) => n.startsWith('trg_cc_'))) {
       db.execute('DROP TRIGGER IF EXISTS $t');

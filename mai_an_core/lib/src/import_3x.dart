@@ -62,7 +62,7 @@ ImportResult importPhoneLibrary(
     db.execute('VACUUM INTO ?', [backupTo]);
   }
 
-  db.execute('BEGIN');
+  db.execute('BEGIN IMMEDIATE');
   try {
     final loc = locationUid == null
         ? cat.selfLocation(kind: 'phone', name: name)

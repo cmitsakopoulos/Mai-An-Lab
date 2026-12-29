@@ -28,7 +28,7 @@ void migrateLibrary(Database db) {
   db.execute('PRAGMA foreign_keys = ON');
   db.execute('PRAGMA cache_size = -65536'); // 64 MB page cache
 
-  db.execute('BEGIN');
+  db.execute('BEGIN IMMEDIATE');
   try {
     // get_connection()
     _migratePlaylists(db);

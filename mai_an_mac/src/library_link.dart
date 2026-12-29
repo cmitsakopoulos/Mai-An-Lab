@@ -1140,7 +1140,7 @@ class LibraryLink {
   Map<String, Object?> _edit(String kind, Map<String, Object?> body) {
     final db = _cat.db;
     var id = 0;
-    db.execute('BEGIN');
+    db.execute('BEGIN IMMEDIATE');
     try {
       switch (kind) {
         case 'create':

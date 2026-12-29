@@ -80,7 +80,7 @@ void inTransactionWithoutKeys(Database db, void Function() body) {
   final fk = db.select('PRAGMA foreign_keys').first.values.first;
   db.execute('PRAGMA foreign_keys = OFF');
   try {
-    db.execute('BEGIN');
+    db.execute('BEGIN IMMEDIATE');
     try {
       body();
       final bad = db.select('PRAGMA foreign_key_check');

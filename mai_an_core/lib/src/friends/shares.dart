@@ -7,6 +7,7 @@ import 'cells.dart';
 import 'match.dart';
 import 'protocol.dart';
 import 'store.dart';
+import '../write_tx.dart';
 
 /// Most rows a shared playlist sends; past this the friend sees the first
 /// ones and a note that the list was cut.
@@ -507,7 +508,7 @@ class FriendShares {
     var applied = 0, dropped = 0;
     final pid = p['id'] as int;
     final db = _cat.db;
-    db.execute('SAVEPOINT friend_offer');
+    final tx = WriteTx(db);
     try {
       for (final raw in rawOps) {
         final op = ShareOp.fromJson(raw);
@@ -557,10 +558,9 @@ class FriendShares {
           });
         }
       }
-      db.execute('RELEASE friend_offer');
+      tx.commit();
     } catch (_) {
-      db.execute('ROLLBACK TO friend_offer');
-      db.execute('RELEASE friend_offer');
+      tx.rollback();
       rethrow;
     }
     return (applied: applied, dropped: dropped);
@@ -829,7 +829,7 @@ class FriendShares {
     }
     final db = _cat.db;
     final uid = _cat.newUid();
-    db.execute('SAVEPOINT friend_save');
+    final tx = WriteTx(db);
     try {
       db.execute(
         'INSERT INTO playlists (uid, name, color, smart, created) '
@@ -854,10 +854,9 @@ class FriendShares {
         }
       }
       if (c['state'] == 'ended') _cells.write(FriendEntity.copy, key, null);
-      db.execute('RELEASE friend_save');
+      tx.commit();
     } catch (_) {
-      db.execute('ROLLBACK TO friend_save');
-      db.execute('RELEASE friend_save');
+      tx.rollback();
       rethrow;
     }
     return uid;

@@ -52,6 +52,76 @@ void main() {
     expect(wantedHere(b.cat, device: b.uid, mode: KeepMode.all), isEmpty);
   });
 
+  group('the same recording on two devices', () {
+    const post = {'title': 'Isobel', 'artist': 'Björk', 'album': 'Post'};
+    List<String> wants(Dev d) =>
+        wantedHere(d.cat, device: d.uid, mode: KeepMode.all);
+
+    test('is not fetched while the two are still to be joined', () {
+      a.addSong('/m/i.flac', post, seconds: 200);
+      a.addSong('/m/j.flac', {'title': 'Jóga', 'artist': 'Björk'});
+      b.addSong('/p/i.m4a', post, seconds: 201);
+      settle([a, b]);
+      expect(wants(b), hasLength(1), reason: 'only Jóga');
+      expect(wants(a), isEmpty);
+      expect(b.cat.matchAcrossDevices(), (merged: 1, reviews: 0));
+      settle([a, b]);
+      expect(wants(b), hasLength(1));
+      expect(wants(a), isEmpty);
+    });
+
+    test('an unsure one waits for the answer, then comes', () {
+      a.addSong('/m/i.flac', post, seconds: 200);
+      b.addSong('/p/i.m4a', {...post, 'album': 'Greatest Hits'}, seconds: 204);
+      settle([a, b]);
+      expect(wants(a), isEmpty);
+      expect(b.cat.matchAcrossDevices(), (merged: 0, reviews: 1));
+      settle([a, b]);
+      expect(wants(a), isEmpty, reason: 'waits in To review');
+      expect(wants(b), isEmpty);
+      a.cat.keepApart(
+        a.db.select('SELECT id FROM match_review').single['id'] as int,
+      );
+      settle([a, b]);
+      expect(wants(a), hasLength(1), reason: 'two songs after all');
+      expect(wants(b), hasLength(1));
+    });
+
+    test('a pair the matching left alone comes: nothing would ask again', () {
+      a.addSong('/m/i.flac', post, seconds: 200);
+      final other = b.addSong('/p/k.m4a', {
+        'title': 'Unravel',
+        'artist': 'Björk',
+        'album': 'Post',
+      }, seconds: 201);
+      settle([a, b]);
+      expect(b.cat.matchAcrossDevices(), (merged: 0, reviews: 0));
+      b.setNow(3000);
+      b.cat.editSong(other, {'title': 'Isobel'}, author: 'me');
+      expect(wants(b), hasLength(1));
+    });
+
+    test('a third device takes one of the two, not both', () {
+      final c = Dev('c', seed: 3);
+      addTearDown(c.close);
+      a.addSong('/m/i.flac', post, seconds: 200);
+      b.addSong('/p/i.m4a', post, seconds: 201);
+      settle([a, b, c]);
+      expect(wants(c), hasLength(1));
+    });
+
+    test('one marked by hand comes as asked', () {
+      final i = a.addSong('/m/i.flac', post, seconds: 200);
+      b.addSong('/p/i.m4a', post, seconds: 201);
+      settle([a, b]);
+      final u = a.uidOf(i);
+      expect(
+        wantedHere(b.cat, device: b.uid, mode: KeepMode.picked, keep: {u}),
+        [u],
+      );
+    });
+  });
+
   test('parse', () {
     expect(KeepMode.parse('all'), KeepMode.all);
     expect(KeepMode.parse('picked'), KeepMode.picked);

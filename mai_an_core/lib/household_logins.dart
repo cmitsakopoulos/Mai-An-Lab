@@ -27,6 +27,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'provider_credentials.dart';
 import 'src/catalogue.dart';
 import 'src/sync.dart' show SyncEngine;
+import 'src/write_tx.dart';
 
 final _aes = DartAesGcm.with256bits();
 
@@ -270,7 +271,7 @@ class HouseholdLogins {
 
   void _setCell(String source, String value) {
     final engine = catalogue.sync! as SyncEngine;
-    _db.execute('SAVEPOINT household_login');
+    final tx = WriteTx(_db);
     try {
       final clock = engine.clock();
       _db.execute("UPDATE sync_state SET v = v + 1 WHERE k = 'seq'");
@@ -283,10 +284,9 @@ class HouseholdLogins {
         "SELECT ?,v,?,?,'',?,? FROM sync_state WHERE k = 'seq'",
         [engine.deviceUid, entity, source, jsonEncode(value), clock],
       );
-      _db.execute('RELEASE household_login');
+      tx.commit();
     } catch (_) {
-      _db.execute('ROLLBACK TO household_login');
-      _db.execute('RELEASE household_login');
+      tx.rollback();
       rethrow;
     }
   }

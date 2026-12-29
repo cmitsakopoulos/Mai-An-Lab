@@ -10,6 +10,7 @@ import 'entities.dart';
 import 'lyrics.dart';
 import 'safe_path.dart';
 import 'sync_schema.dart';
+import 'write_tx.dart';
 
 export 'sync_schema.dart'
     show
@@ -93,7 +94,7 @@ String? renewSyncDevice(Database db) {
   final r = db.select("SELECT v FROM sync_state WHERE k = 'device'");
   if (r.isEmpty) return null;
   final old = '${r.first['v']}';
-  db.execute('BEGIN');
+  db.execute('BEGIN IMMEDIATE');
   try {
     final uid =
         db.select('SELECT lower(hex(randomblob(16))) AS u').first['u']
@@ -183,7 +184,7 @@ class SyncEngine implements SyncHooks {
     final e = SyncEngine._(cat, uid);
     installSyncTriggers(db);
     if (state('backfilled') == null) {
-      db.execute('BEGIN');
+      db.execute('BEGIN IMMEDIATE');
       try {
         e._backfill();
         db.execute(
@@ -205,7 +206,7 @@ class SyncEngine implements SyncHooks {
     if (state('download_jobs_read') == null) {
       // An older build may already have accepted and relayed these cells.
       // Rebuild their projection without publishing any of them as our own.
-      db.execute('SAVEPOINT sync_download_jobs');
+      final tx = WriteTx(db);
       try {
         e.quiet(() {
           for (final r in db.select(
@@ -215,17 +216,16 @@ class SyncEngine implements SyncHooks {
           }
         });
         init('download_jobs_read', 1);
-        db.execute('RELEASE sync_download_jobs');
+        tx.commit();
       } catch (_) {
-        db.execute('ROLLBACK TO sync_download_jobs');
-        db.execute('RELEASE sync_download_jobs');
+        tx.rollback();
         rethrow;
       }
     }
     if (state('device_keep_format_read') == null) {
       // 5.2 C7: an older build may already have accepted and relayed device
       // keep_format cells before the column existed.
-      db.execute('SAVEPOINT sync_device_keep_format');
+      final tx = WriteTx(db);
       try {
         e.quiet(() {
           for (final r in db.select(
@@ -237,17 +237,16 @@ class SyncEngine implements SyncHooks {
           }
         });
         init('device_keep_format_read', 1);
-        db.execute('RELEASE sync_device_keep_format');
+        tx.commit();
       } catch (_) {
-        db.execute('ROLLBACK TO sync_device_keep_format');
-        db.execute('RELEASE sync_device_keep_format');
+        tx.rollback();
         rethrow;
       }
     }
     if (state('artwork_read') == null) {
       // 5.3: an older build kept artists' pictures, where covers came from and
       // which facts were found online without reading them.
-      db.execute('SAVEPOINT sync_artwork');
+      final tx = WriteTx(db);
       try {
         e.quiet(() {
           for (final r in db.select(
@@ -266,10 +265,9 @@ class SyncEngine implements SyncHooks {
           }
         });
         init('artwork_read', 1);
-        db.execute('RELEASE sync_artwork');
+        tx.commit();
       } catch (_) {
-        db.execute('ROLLBACK TO sync_artwork');
-        db.execute('RELEASE sync_artwork');
+        tx.rollback();
         rethrow;
       }
     }
@@ -279,7 +277,7 @@ class SyncEngine implements SyncHooks {
     }
     if (state('artist_found_read') == null) {
       // Likewise which facts of an artist were found online.
-      db.execute('SAVEPOINT sync_artist_found');
+      final tx = WriteTx(db);
       try {
         e.quiet(() {
           for (final r in db.select(
@@ -290,16 +288,15 @@ class SyncEngine implements SyncHooks {
           }
         });
         init('artist_found_read', 1);
-        db.execute('RELEASE sync_artist_found');
+        tx.commit();
       } catch (_) {
-        db.execute('ROLLBACK TO sync_artist_found');
-        db.execute('RELEASE sync_artist_found');
+        tx.rollback();
         rethrow;
       }
     }
     if (state('device_gone_read') == null) {
       // An older build may already have relayed that a device was forgotten.
-      db.execute('SAVEPOINT sync_device_gone');
+      final tx = WriteTx(db);
       try {
         e.quiet(() {
           for (final uid in [for (final d in e.goneDevices()) d.uid]) {
@@ -307,17 +304,16 @@ class SyncEngine implements SyncHooks {
           }
         });
         init('device_gone_read', 1);
-        db.execute('RELEASE sync_device_gone');
+        tx.commit();
       } catch (_) {
-        db.execute('ROLLBACK TO sync_device_gone');
-        db.execute('RELEASE sync_device_gone');
+        tx.rollback();
         rethrow;
       }
     }
     cat.sync = e;
     if (state('edits_read') == null) {
       // 5.3: likewise a playlist's cover, and songs by one act of their album.
-      db.execute('SAVEPOINT sync_edits');
+      final tx = WriteTx(db);
       try {
         e.quiet(() {
           for (final r in db.select(
@@ -334,17 +330,16 @@ class SyncEngine implements SyncHooks {
           }
         });
         init('edits_read', 1);
-        db.execute('RELEASE sync_edits');
+        tx.commit();
       } catch (_) {
-        db.execute('ROLLBACK TO sync_edits');
-        db.execute('RELEASE sync_edits');
+        tx.rollback();
         rethrow;
       }
     }
     if (state('credits_read') == null) {
       // 5.3: a song is by everyone its credit names (credits.dart), and an
       // older build may have relayed how joint names come apart.
-      db.execute('SAVEPOINT sync_credits');
+      final tx = WriteTx(db);
       try {
         e.quiet(() {
           for (final r in db.select(
@@ -356,10 +351,9 @@ class SyncEngine implements SyncHooks {
         });
         cat.entities.linkAll();
         init('credits_read', 1);
-        db.execute('RELEASE sync_credits');
+        tx.commit();
       } catch (_) {
-        db.execute('ROLLBACK TO sync_credits');
-        db.execute('RELEASE sync_credits');
+        tx.rollback();
         rethrow;
       }
     }
@@ -483,7 +477,7 @@ class SyncEngine implements SyncHooks {
   /// device's own are skipped; a row older than what is kept is only
   /// counted as seen. What a row points at but has not arrived waits.
   void apply(List<SyncRow> rows) {
-    db.execute('SAVEPOINT sync_apply');
+    final tx = WriteTx(db);
     try {
       _set('applying', 1);
       final dirty = <String, Set<String>>{};
@@ -533,10 +527,9 @@ class SyncEngine implements SyncHooks {
       _materialize(dirty);
       _keepUnplaced();
       _set('applying', 0);
-      db.execute('RELEASE sync_apply');
+      tx.commit();
     } catch (_) {
-      db.execute('ROLLBACK TO sync_apply');
-      db.execute('RELEASE sync_apply');
+      tx.rollback();
       rethrow;
     } finally {
       _arriving.clear();
@@ -611,7 +604,7 @@ class SyncEngine implements SyncHooks {
   /// Takes the small copies out of a log from before [kThumbHere], where the
   /// cover's row has it too. Numbers and clocks stay: nothing is sent again.
   void _thumbsOnce() {
-    db.execute('SAVEPOINT sync_thumbs');
+    final tx = WriteTx(db);
     try {
       const here =
           'AND EXISTS (SELECT 1 FROM artwork a WHERE a.hash = sync_log.key '
@@ -628,10 +621,9 @@ class SyncEngine implements SyncHooks {
       db.execute(
         "INSERT OR REPLACE INTO sync_state (k, v) VALUES ('thumbs_once', 1)",
       );
-      db.execute('RELEASE sync_thumbs');
+      tx.commit();
     } catch (_) {
-      db.execute('ROLLBACK TO sync_thumbs');
-      db.execute('RELEASE sync_thumbs');
+      tx.rollback();
       rethrow;
     }
   }
@@ -993,7 +985,7 @@ class SyncEngine implements SyncHooks {
         db.select('SELECT 1 FROM devices WHERE uid = ?', [uid]).isEmpty) {
       return false;
     }
-    db.execute('SAVEPOINT sync_gone');
+    final tx = WriteTx(db);
     try {
       _logDevice(uid, goneField, '$gone');
       quiet(
@@ -1001,10 +993,9 @@ class SyncEngine implements SyncHooks {
           'device': {uid},
         }),
       );
-      db.execute('RELEASE sync_gone');
+      tx.commit();
     } catch (_) {
-      db.execute('ROLLBACK TO sync_gone');
-      db.execute('RELEASE sync_gone');
+      tx.rollback();
       rethrow;
     }
     return true;
@@ -1013,13 +1004,12 @@ class SyncEngine implements SyncHooks {
   /// Writes [field] of this device's own record in the log alone: something
   /// no column holds (`Introductions`).
   void logOwnField(String field, String? value) {
-    db.execute('SAVEPOINT sync_own');
+    final tx = WriteTx(db);
     try {
       _logDevice(deviceUid, field, value);
-      db.execute('RELEASE sync_own');
+      tx.commit();
     } catch (_) {
-      db.execute('ROLLBACK TO sync_own');
-      db.execute('RELEASE sync_own');
+      tx.rollback();
       rethrow;
     }
   }

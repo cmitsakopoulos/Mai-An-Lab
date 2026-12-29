@@ -11,6 +11,7 @@ import 'engine.dart';
 import 'judge.dart';
 import 'offers.dart';
 import 'sources.dart';
+import '../write_tx.dart';
 
 /// Filling in what the matcher proved (5.3), the same on the phone and the
 /// Companion. Only blanks are filled, each as an edit by [kFillAuthor], so it
@@ -271,12 +272,12 @@ List<SongQuery> songsToFill(
 int applyFill(Catalogue cat, FillPlan p, {DateTime? now}) {
   final db = cat.db;
   _ensureLookups(db);
-  db.execute('SAVEPOINT fill');
+  final tx = WriteTx(db);
   try {
     final q = songsToMatch(db, all: true, id: p.id).firstOrNull;
     final s = cat.song(p.id);
     if (q == null || s == null || lookupKey(q) != p.key) {
-      db.execute('RELEASE fill');
+      tx.commit();
       return 0;
     }
     bool blank(String f) => '${s[f] ?? ''}'.trim().isEmpty;
@@ -322,11 +323,10 @@ int applyFill(Catalogue cat, FillPlan p, {DateTime? now}) {
         p.verdict == Verdict.later ? 1 : 0,
       ],
     );
-    db.execute('RELEASE fill');
+    tx.commit();
     return fills.length + got;
   } catch (_) {
-    db.execute('ROLLBACK TO fill');
-    db.execute('RELEASE fill');
+    tx.rollback();
     rethrow;
   }
 }
@@ -463,7 +463,7 @@ int undoFills(Catalogue cat, {String? uid, String? of}) {
           : 0);
   if ((of ?? 'songs') != 'songs') return art;
   final songs = <int>{};
-  cat.db.execute('SAVEPOINT unfill');
+  final tx = WriteTx(cat.db);
   try {
     for (final r in cat.db.select(
       'SELECT DISTINCT r.song_id, r.rev FROM song_revisions r '
@@ -476,10 +476,9 @@ int undoFills(Catalogue cat, {String? uid, String? of}) {
       cat.revert(r['song_id'] as int, r['rev'] as int);
       songs.add(r['song_id'] as int);
     }
-    cat.db.execute('RELEASE unfill');
+    tx.commit();
   } catch (_) {
-    cat.db.execute('ROLLBACK TO unfill');
-    cat.db.execute('RELEASE unfill');
+    tx.rollback();
     rethrow;
   }
   return songs.length + art;

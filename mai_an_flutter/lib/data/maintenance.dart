@@ -64,7 +64,7 @@ void wipeDatabaseJob(Database db) => _maintain(
 /// main.py `clear_dsp_features`: every track's analysis and coordinates,
 /// and the acoustic edges; no foreign-key toggle and no VACUUM there.
 void clearDspFeaturesJob(Database db) {
-  db.execute('BEGIN');
+  db.execute('BEGIN IMMEDIATE');
   try {
     db.execute('DELETE FROM song_features');
     db.execute('DELETE FROM song_pca');
@@ -83,7 +83,7 @@ void _maintain(
 }) {
   db.execute('PRAGMA foreign_keys = OFF');
   try {
-    db.execute('BEGIN');
+    db.execute('BEGIN IMMEDIATE');
     try {
       for (final sql in statements) {
         db.execute(sql);

@@ -207,7 +207,7 @@ void catalogueReadImportsJob(
   List<String> paths,
   List<ScannedTrack> read,
 ) => _guard('read imports', () {
-  db.execute('BEGIN');
+  db.execute('BEGIN IMMEDIATE');
   try {
     catalogueScanned(db, read);
     final cat = catalogueOf(db);

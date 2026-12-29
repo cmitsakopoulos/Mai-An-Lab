@@ -167,7 +167,7 @@ LocationScanResult scanLocation(
   final ready = <(String, Map<String, Object?>, FileFacts, String?)>[];
   void flush() {
     if (ready.isEmpty) return;
-    db.execute('BEGIN');
+    db.execute('BEGIN IMMEDIATE');
     try {
       for (final (rel, tags, facts, uid) in ready) {
         if (rehome.remove(rel)) cat.releaseFile(locationId, rel);
@@ -277,7 +277,7 @@ LocationScanResult scanLocation(
   }
   if (unignore.isNotEmpty) cat.unignore(locationId, unignore);
   if (!stopped) {
-    db.execute('BEGIN');
+    db.execute('BEGIN IMMEDIATE');
     try {
       for (final p in known.keys) {
         if (disk.containsKey(p) || unseen(p)) continue;

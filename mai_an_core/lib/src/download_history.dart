@@ -4,6 +4,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'catalogue.dart';
 import 'sync.dart' show SyncEngine;
+import 'write_tx.dart';
 
 /// Outcome of a completed download recorded in household history.
 /// Cancelled downloads are never recorded.
@@ -194,14 +195,13 @@ class DownloadHistory {
   /// Inserts or updates [record] and prunes anything beyond [maxRecords].
   void record(DownloadRecord record) {
     if (isPrivate(record.id)) return;
-    _db.execute('SAVEPOINT download_history_record');
+    final tx = WriteTx(_db);
     try {
       _writeCell(record.id, jsonEncode(record.toJson()));
       _pruneOverCap();
-      _db.execute('RELEASE download_history_record');
+      tx.commit();
     } catch (_) {
-      _db.execute('ROLLBACK TO download_history_record');
-      _db.execute('RELEASE download_history_record');
+      tx.rollback();
       rethrow;
     }
   }
@@ -209,13 +209,12 @@ class DownloadHistory {
   /// Removes a single record for the entire household.
   void remove(String id) {
     if (id.startsWith('local-history/')) return;
-    _db.execute('SAVEPOINT download_history_remove');
+    final tx = WriteTx(_db);
     try {
       _writeCell(id, null);
-      _db.execute('RELEASE download_history_remove');
+      tx.commit();
     } catch (_) {
-      _db.execute('ROLLBACK TO download_history_remove');
-      _db.execute('RELEASE download_history_remove');
+      tx.rollback();
       rethrow;
     }
   }
@@ -224,15 +223,14 @@ class DownloadHistory {
   void clear() {
     final live = list();
     if (live.isEmpty) return;
-    _db.execute('SAVEPOINT download_history_clear');
+    final tx = WriteTx(_db);
     try {
       for (final rec in live) {
         _writeCell(rec.id, null);
       }
-      _db.execute('RELEASE download_history_clear');
+      tx.commit();
     } catch (_) {
-      _db.execute('ROLLBACK TO download_history_clear');
-      _db.execute('RELEASE download_history_clear');
+      tx.rollback();
       rethrow;
     }
   }

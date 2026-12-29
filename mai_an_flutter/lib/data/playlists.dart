@@ -312,7 +312,7 @@ DbJob<void> reorderPlaylistJob(int playlistId, List<String> paths) =>
     });
 
 void _transaction(Database db, void Function() body) {
-  db.execute('BEGIN');
+  db.execute('BEGIN IMMEDIATE');
   try {
     body();
     db.execute('COMMIT');

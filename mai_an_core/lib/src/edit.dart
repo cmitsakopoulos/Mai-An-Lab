@@ -12,6 +12,7 @@ import 'credits.dart';
 import 'entities.dart';
 import 'song_match/art.dart';
 import 'song_match/artists.dart';
+import 'write_tx.dart';
 
 /// What can be edited.
 enum EditKind { song, album, artist, playlist }
@@ -132,14 +133,13 @@ class Edits {
   });
 
   T _tx<T>(T Function() body) {
-    _db.execute('SAVEPOINT edit');
+    final tx = WriteTx(_db);
     try {
       final r = body();
-      _db.execute('RELEASE edit');
+      tx.commit();
       return r;
     } catch (_) {
-      _db.execute('ROLLBACK TO edit');
-      _db.execute('RELEASE edit');
+      tx.rollback();
       rethrow;
     }
   }

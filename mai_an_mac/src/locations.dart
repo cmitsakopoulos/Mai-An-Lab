@@ -599,7 +599,7 @@ class MacLocations {
     _later.remove(id)?.cancel();
     _hints.remove(id);
     final db = _cat.db;
-    db.execute('BEGIN');
+    db.execute('BEGIN IMMEDIATE');
     try {
       final songs = {
         for (final r in db.select(

@@ -11,6 +11,7 @@ import '../entities.dart';
 import '../household.dart' show DeviceCan, DeviceRecord;
 import 'artists.dart';
 import 'sources.dart' show ArtistWant, SourceUnavailable;
+import '../write_tx.dart';
 
 /// Covers and artists' pictures in the library (5.3), the same on the phone
 /// and the Companion. A small copy of each is kept in `artwork` and synced,
@@ -693,14 +694,13 @@ int applyArt(
 // ── Rows ──
 
 T _tx<T>(Database db, T Function() body) {
-  db.execute('SAVEPOINT art');
+  final tx = WriteTx(db);
   try {
     final r = body();
-    db.execute('RELEASE art');
+    tx.commit();
     return r;
   } catch (_) {
-    db.execute('ROLLBACK TO art');
-    db.execute('RELEASE art');
+    tx.rollback();
     rethrow;
   }
 }

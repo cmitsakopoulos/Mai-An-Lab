@@ -6,6 +6,7 @@ import 'catalogue.dart';
 import 'formats.dart';
 import 'search_result.dart';
 import 'sync.dart' show SyncEngine;
+import 'write_tx.dart';
 
 enum DownloadJobPhase {
   queued('queued'),
@@ -196,7 +197,7 @@ class DownloadJobs {
   // One independently synced cell per preference or handover. Storing
   // these in the log lets older household members relay them as well.
   void _setCell(String entity, String key, String value) {
-    _db.execute('SAVEPOINT download_cell');
+    final tx = WriteTx(_db);
     try {
       final clock = (_catalogue.sync! as SyncEngine).clock();
       _db.execute("UPDATE sync_state SET v = v + 1 WHERE k = 'seq'");
@@ -209,10 +210,9 @@ class DownloadJobs {
         "SELECT ?,v,?,?,'',?,? FROM sync_state WHERE k = 'seq'",
         [_device, entity, key, jsonEncode(value), clock],
       );
-      _db.execute('RELEASE download_cell');
+      tx.commit();
     } catch (_) {
-      _db.execute('ROLLBACK TO download_cell');
-      _db.execute('RELEASE download_cell');
+      tx.rollback();
       rethrow;
     }
   }

@@ -34,7 +34,7 @@ String? genreName(Object? g) => g is Map
     : (g == null ? 'None' : pyStr(g));
 
 void _transaction(Database db, void Function() body) {
-  db.execute('BEGIN');
+  db.execute('BEGIN IMMEDIATE');
   try {
     body();
     db.execute('COMMIT');

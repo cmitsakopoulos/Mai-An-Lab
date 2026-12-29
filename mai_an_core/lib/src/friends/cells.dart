@@ -4,6 +4,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import '../catalogue.dart';
 import '../sync.dart' show SyncEngine;
+import '../write_tx.dart';
 
 /// One household-only cell in the catalogue's sync log: an entity and key
 /// with `field = ''`, newest change wins (the pattern of 5.2 logins and
@@ -80,7 +81,7 @@ class FriendCells {
       return false;
     }
     final text = value == null ? '' : jsonEncode(value);
-    db.execute('SAVEPOINT friend_cell');
+    final tx = WriteTx(db);
     try {
       final clock = _engine.clock();
       db.execute("UPDATE sync_state SET v = v + 1 WHERE k = 'seq'");
@@ -93,10 +94,9 @@ class FriendCells {
         "SELECT ?,v,?,?,'',?,? FROM sync_state WHERE k = 'seq'",
         [deviceUid, entity, key, jsonEncode(text), clock],
       );
-      db.execute('RELEASE friend_cell');
+      tx.commit();
     } catch (_) {
-      db.execute('ROLLBACK TO friend_cell');
-      db.execute('RELEASE friend_cell');
+      tx.rollback();
       rethrow;
     }
     return true;
