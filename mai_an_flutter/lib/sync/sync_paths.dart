@@ -91,6 +91,12 @@ extension SyncPaths on CompanionSyncManager {
         (t == 'vpn' && _net.net?['under'] == 'cell');
   }
 
+  /// Whether this phone's own friends connection should spare the mobile
+  /// radio: the app is out of sight, away from Wi-Fi, and Stay reachable is
+  /// off. An iPhone keeps none in the background anyway.
+  bool get friendsSpare =>
+      !Platform.isIOS && host.inBackground && _noLan && !_reachable;
+
   Future<String?> _hotspot() => _hotspotIp(_net.net?['iface'] as String?);
 
   /// Whether a computer's home address may answer from here. Through a VPN

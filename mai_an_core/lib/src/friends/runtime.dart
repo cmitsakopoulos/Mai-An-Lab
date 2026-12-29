@@ -283,7 +283,10 @@ class FriendsRuntime {
       }
       _rosterSeen = version ?? _rosterSeen;
       final wasRunning = running;
-      if (standIn != null && _toSend(deliverNow)) _need();
+      if ((standIn != null || sparing) &&
+          (_toSend(deliverNow) || _visitDue())) {
+        _need();
+      }
       await _applyEndpoint();
       if (_endpoint == null) return null;
       final justStarted = !wasRunning && running;
@@ -556,19 +559,61 @@ class FriendsRuntime {
   /// to send.
   String? standIn;
 
+  /// A phone out of sight on mobile data: an open endpoint never lets its
+  /// radio rest. It rests with no computer standing in too, and while music
+  /// plays that friends may see: it opens for what there is to send (each
+  /// song that starts, when they see it), and for a visit every
+  /// [visitEveryMs], when they hear that it is here and send what they hold.
+  /// A listen-along keeps it up.
+  bool get sparing => listen.sparing;
+  set sparing(bool v) => listen.sparing = v;
+
+  /// How often a [sparing] phone that nothing answers for looks in.
+  static const visitEveryMs = 15 * 60 * 1000;
+
+  /// When the endpoint last went to rest, or was last due a visit.
+  int _restedAt = 0;
+
+  bool _visitDue() {
+    if (!sparing || running || _answered) return false;
+    if (store.nowMs - _restedAt < visitEveryMs) return false;
+    _restedAt = store.nowMs;
+    return true;
+  }
+
   /// How long an endpoint opened for a send stays up after the last one.
   static const restAfterMs = 30 * 1000;
   int _neededAt = 0;
 
+  /// Closes the endpoint when its time is up, rather than at the host's
+  /// next round.
+  Timer? _restTimer;
+
+  void _restLater() {
+    _restTimer?.cancel();
+    _restTimer = null;
+    if (_closed || _endpoint == null || !_mayRest) return;
+    final left = restAfterMs - (store.nowMs - _neededAt);
+    _restTimer = Timer(
+      Duration(milliseconds: left.clamp(0, restAfterMs) + 200),
+      () => unawaited(tick()),
+    );
+  }
+
   /// Something is about to be sent: the endpoint may not rest yet.
   void _need() => _neededAt = store.nowMs;
 
-  bool get _resting =>
-      standIn != null &&
-      !service.addWindowOpen &&
-      !listen.live &&
-      store.nowMs - _neededAt >= restAfterMs &&
-      _standsIn(standIn!);
+  bool get _resting => _mayRest && store.nowMs - _neededAt >= restAfterMs;
+
+  bool get _mayRest {
+    if (service.addWindowOpen || listen.following || listen.leading) {
+      return false;
+    }
+    return sparing || !listen.live && _answered;
+  }
+
+  /// Whether a computer answers friends for this phone now.
+  bool get _answered => standIn != null && _standsIn(standIn!);
 
   /// Whether household device [uid] is a computer that runs friends: it is
   /// on the roster and its endpoint was up within the last day. (That it is
@@ -586,9 +631,8 @@ class FriendsRuntime {
   bool _toSend(bool deliverNow) {
     if (_rosterToPush) return true;
     if (!store.messages(outgoing: true).any((m) => m.waiting)) return false;
-    return deliverNow ||
-        store.nowMs - _lastDeliver >= deliverEvery.inMilliseconds ||
-        _handshakeDue();
+    final every = sparing ? visitEveryMs : deliverEvery.inMilliseconds;
+    return deliverNow || store.nowMs - _lastDeliver >= every || _handshakeDue();
   }
 
   Future<void>? _applying;
@@ -603,6 +647,7 @@ class FriendsRuntime {
     try {
       await _applyEndpointNow();
     } finally {
+      _restLater();
       _applying = null;
       done.complete();
     }
@@ -626,6 +671,7 @@ class FriendsRuntime {
     if (live != null && (!_wanted || relayOnly != _endpointRelayOnly)) {
       _endpoint = null;
       _gateSent = null;
+      _restedAt = store.nowMs;
       await live.stop();
     }
     if (_wanted && _endpoint == null) {
@@ -1424,6 +1470,7 @@ class FriendsRuntime {
   Future<void> close() async {
     _closed = true;
     _ticker?.cancel();
+    _restTimer?.cancel();
     for (final l in _lanes.values) {
       l.slow?.cancel();
     }

@@ -229,6 +229,10 @@ class FriendListen {
   final bool plays;
   final void Function(String)? log;
 
+  /// Friends hear what plays when it changes, no more than that: one who is
+  /// away isn't tried again and again ([FriendsRuntime.sparing]).
+  bool sparing = false;
+
   /// Something changed that the host's player should act on now: report.
   void Function()? onWake;
 
@@ -364,7 +368,7 @@ class FriendListen {
       );
     } on FriendUnreachable {
       // Best effort: the next change or heartbeat tries again.
-      _told.remove(f.identity);
+      if (!sparing) _told.remove(f.identity);
     } catch (e) {
       log?.call('friends: now playing: $e');
     }
@@ -580,7 +584,12 @@ class FriendListen {
     if (reply == null) {
       // An answer still on its way would leave them with a listener who isn't.
       unawaited(_tell(f, device, {'op': 'leave'}));
-      throw StateError('${f.name} can\'t be reached right now');
+      // Their phone may be resting: it is there when a song starts.
+      final plays = store.cells.read(FriendEntity.now, f.identity)?['playing'];
+      throw StateError(
+        '${f.name} can\'t be reached right now'
+        '${plays == true ? '. Try again when their next song starts' : ''}',
+      );
     }
     if (reply.type != FriendType.ok) {
       throw StateError(switch (reply.body['reason']) {

@@ -484,11 +484,14 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 - **Music on the go uses less battery** (Android). Away from home, playing
   songs that are on the phone kept the connection to your computer open the
   whole time, and an open connection never lets the mobile radio rest. Now it
-  closes a minute after nothing needs it, and the friends connection rests with
-  it. It stays while a song streams, something moves, the computer is in use
-  with the phone, or Stay reachable is on. Opening the Companion, or doing
-  something there for the phone, wakes it.
-  *(Untested on devices.)*
+  closes a minute after nothing needs it. It stays while a song streams,
+  something moves, the computer is in use with the phone, or Stay reachable is
+  on. Opening the Companion, or doing something there for the phone, wakes it.
+  The friends connection rests too, also with your computer off: on mobile data
+  with Mai An off screen it looks in every 15 minutes, and at each new song if
+  a friend may see what you play. With your computer off a friend's message can
+  take that long, and a friend can join you just after a song starts. Listening
+  along keeps it open. *(Untested on devices.)*
 - **Playlists are calmer** (phone). A playlist's page says its name once, with
   Play and Shuffle beside a smaller cover, and nothing is explained twice. Its
   menu is the app's own dropdown, grouped, and the same one when you hold a

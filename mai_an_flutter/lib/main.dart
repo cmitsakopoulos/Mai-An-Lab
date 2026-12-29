@@ -626,7 +626,9 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     ready: loaded,
   );
   sync.friends = friends;
-  friends.standIn = () => sync.friendsStandIn;
+  friends
+    ..standIn = (() => sync.friendsStandIn)
+    ..sparing = (() => sync.friendsSpare);
   // Party queue (PLAN_FRIENDS F5): guests in the room add songs here.
   sync.party = PhoneParty(
     repository: () => sync.librarySync?.repository(),

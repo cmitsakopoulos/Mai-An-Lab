@@ -64,6 +64,10 @@ class PhoneFriends extends ChangeNotifier {
   /// endpoint rests ([FriendsRuntime.standIn]): set by the app shell.
   String? Function()? standIn;
 
+  /// Whether this phone's friend endpoint should spare the mobile radio
+  /// ([FriendsRuntime.sparing]): set by the app shell.
+  bool Function()? sparing;
+
   /// Plays song [uid] (a friend's song card), from [startMs] when given;
   /// set by the app shell, which has the player.
   Future<void> Function(String uid, int? startMs)? playSong;
@@ -197,15 +201,16 @@ class PhoneFriends extends ChangeNotifier {
   String? _secret;
   Future<Map<String, Object?>>? _ticking;
 
-  /// Rounds left out of sight while a computer stands in ([standIn]).
+  /// Rounds since the endpoint may rest ([standIn], [sparing]).
   int _rested = 0;
   static const _restRounds = 4;
 
-  /// Starts the periodic upkeep: every fourth round while a computer
-  /// stands in, there being nothing to keep up here but the outbox.
+  /// Starts the periodic upkeep: every fourth round while the endpoint may
+  /// rest, there being nothing to keep up here but the outbox.
   void begin({Duration every = const Duration(seconds: 15)}) {
     _timer ??= Timer.periodic(every, (_) {
-      _rested = standIn?.call() == null ? 0 : _rested + 1;
+      final rests = standIn?.call() != null || (sparing?.call() ?? false);
+      _rested = rests ? _rested + 1 : 0;
       if (_rested > 1 && _rested % _restRounds != 1) return;
       unawaited(tick());
     });
@@ -348,7 +353,11 @@ class PhoneFriends extends ChangeNotifier {
         relay?.call(),
         lib!.path,
         action,
-        jsonEncode({...body, 'stand_in': ?standIn?.call()}),
+        jsonEncode({
+          ...body,
+          'stand_in': ?standIn?.call(),
+          if (sparing?.call() ?? false) 'sparing': true,
+        }),
         _newsPort(),
       ),
     );
@@ -859,6 +868,7 @@ Future<Map<String, Object?>> _run(
   final shown = w.shown;
   final args = (jsonDecode(body) as Map).cast<String, Object?>();
   rt.standIn = args.remove('stand_in') as String?;
+  rt.sparing = args.remove('sparing') == true;
   switch (action) {
     // None of these waits for a friend to answer: what comes of it is told
     // as it happens ([_WorkerFriends.changed]).

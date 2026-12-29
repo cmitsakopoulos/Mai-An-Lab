@@ -657,10 +657,12 @@ player pages were counted too: 1 to 4 frames a second, so not the cause.
 | BA2 | **A computer lost while music plays** is looked for for 5 minutes, not without end. | `sync_manager.dart` (`lookWhilePlaying`) | Android | unchanged, as BA1 |
 | BA3 | **The friends connection stays at rest** when the phone lets the link go by itself. It used to come up in the link's place, with a relay connection of its own. Its upkeep runs once a minute then, not every 15 s. | `sync_manager.dart` (`friendsStandIn`), `friends_phone.dart` | phones | shared Dart |
 | BA4 | The Companion says "The phone is saving its battery" when it left for that. | `mai_an_mac/src/phone_away.dart` | all | n/a |
+| BA5 | **On mobile data and out of sight the friends connection always rests**, also with no computer to stand in for the phone (BA3 left it up when the computer was off) and while music plays that friends may see (`FriendListen.live` kept it up for the whole playback, computer or not). It opens for 30 s at each song that starts, when a friend sees what plays, for anything to send, and for a visit every 15 min (`visitEveryMs`). A listen-along, an open invitation and Stay reachable keep it up; on Wi-Fi nothing changes. A friend who is away isn't dialled again before the next song or 5 min. The price: a friend's message can wait up to 15 min, and joining works in the half minute after a song starts, which the refusal now says. | `mai_an_core/lib/src/friends/runtime.dart` (`sparing`), `listen.dart`, `friends_phone.dart`, `sync_paths.dart` (`friendsSpare`) | Android | unchanged: never `friendsSpare` |
 
 **Needs a phone:** the same walk with local music and the screen off, then
 `adb shell dumpsys batterystats`; opening the Companion while the phone plays
-away from home; a friend's message sent meanwhile.
+away from home; a friend's message sent meanwhile, with the computer off; a
+friend joining just after a song starts.
 
 ## Songs over a weak link (2026-12-24)
 

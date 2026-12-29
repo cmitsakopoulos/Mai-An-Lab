@@ -93,20 +93,24 @@ void main() {
       lib: lib ?? () => P2pLib.open([p2pTestLibrary]),
     );
 
-    test('with a computer standing in, the upkeep runs once a minute', () {
+    test('while it may rest, the upkeep runs once a minute', () {
       fakeAsync((async) {
         var rounds = 0;
         String? standIn;
-        final f = PhoneFriends(
-          repository: () {
-            rounds++;
-            return null;
-          },
-          logins: logins,
-          pref: (k) => prefs[k],
-          savePref: (k, v) async => prefs[k] = v,
-          lib: () => null,
-        )..standIn = () => standIn;
+        var spare = false;
+        final f =
+            PhoneFriends(
+                repository: () {
+                  rounds++;
+                  return null;
+                },
+                logins: logins,
+                pref: (k) => prefs[k],
+                savePref: (k, v) async => prefs[k] = v,
+                lib: () => null,
+              )
+              ..standIn = (() => standIn)
+              ..sparing = (() => spare);
         f.begin();
         async.elapse(const Duration(minutes: 2));
         expect(rounds, 9);
@@ -119,6 +123,11 @@ void main() {
         standIn = null;
         rounds = 0;
         async.elapse(const Duration(minutes: 1));
+        expect(rounds, 4);
+        // On mobile data and out of sight, too.
+        spare = true;
+        rounds = 0;
+        async.elapse(const Duration(minutes: 4));
         expect(rounds, 4);
         unawaited(f.stop());
         async.flushMicrotasks();

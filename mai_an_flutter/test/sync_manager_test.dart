@@ -2007,6 +2007,28 @@ void main() {
         async.flushTimers();
       });
     });
+
+    test('the friends connection spares mobile data, not Wi-Fi', () {
+      fakeAsync((async) {
+        var reachable = false;
+        final m = make(async)..isReachable = () => reachable;
+        bool on(String transport, {String? under}) {
+          m.networkChanged({'transport': transport, 'under': ?under});
+          return m.friendsSpare;
+        }
+
+        expect(on('cell'), isFalse, reason: 'on screen');
+        host.background = true;
+        expect(on('cell'), isTrue);
+        expect(on('vpn', under: 'cell'), isTrue);
+        expect(on('wifi'), isFalse);
+        expect(on('vpn', under: 'wifi'), isFalse);
+        reachable = true;
+        expect(on('cell'), isFalse, reason: 'Stay reachable');
+        m.stop();
+        async.flushTimers();
+      });
+    });
   });
 
   group('Find computer and manual connect', () {

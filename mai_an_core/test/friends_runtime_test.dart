@@ -1043,6 +1043,7 @@ void main() {
       FriendCap.songCard,
       FriendCap.nowPlaying,
       FriendCap.listenAlong,
+      FriendCap.message,
     ];
 
     Future<void> flush() async {
@@ -1102,6 +1103,130 @@ void main() {
           : -1;
       return (x, y);
     }
+
+    group('a phone out of sight on mobile data', () {
+      const linger = FriendsRuntime.restAfterMs;
+      const visit = FriendsRuntime.visitEveryMs;
+
+      /// A round of the phone's upkeep, [ms] later.
+      Future<void> round(RtDev d, int ms) async {
+        later(ms);
+        await d.rt.tick();
+        await flush();
+      }
+
+      test('rests while music friends see plays; each song opens it', () async {
+        final (ap, bp) = await friends();
+        final (x, _) = song(ap, bp, 'Tune');
+        final (y, _) = song(ap, bp, 'Next');
+        ap.rt.sparing = true;
+        ap.rt.listen.report(
+          PlayerNow(songUid: uidOf(ap.dev, x), posMs: 0, playing: true),
+        );
+        await flush();
+        expect(ap.rt.running, isTrue);
+        await round(ap, linger);
+        expect(ap.rt.running, isFalse);
+        final starts = net.starts;
+        for (var i = 0; i < 4; i++) {
+          await round(ap, 60 * 1000);
+        }
+        expect(net.starts, starts);
+
+        ap.rt.listen.report(
+          PlayerNow(songUid: uidOf(ap.dev, y), posMs: 0, playing: true),
+        );
+        await flush();
+        expect(ap.rt.running, isTrue);
+        final now = (bp.rt.toJson()['now']! as List).single as Map;
+        expect((now['song']! as Map)['title'], 'Next');
+        await round(ap, linger);
+        expect(ap.rt.running, isFalse);
+
+        // On screen, or on Wi-Fi: up at once, and it stays.
+        ap.rt.sparing = false;
+        await round(ap, 0);
+        expect(ap.rt.running, isTrue);
+        await round(ap, 10 * linger);
+        expect(ap.rt.running, isTrue);
+      });
+
+      test('looks in every 15 minutes, and gets what waited', () async {
+        final (ap, bp) = await friends();
+        ap.rt.sparing = true;
+        await round(ap, linger);
+        expect(ap.rt.running, isFalse);
+        final to = bp.store.friends.single.identity;
+        expect(await bp.rt.sendText(to, 'Hello'), isFalse);
+        bool came() => ap.store
+            .messages(outgoing: false)
+            .any((m) => m.type == FriendType.message);
+        for (var t = 60 * 1000; t < visit; t += 60 * 1000) {
+          await round(ap, 60 * 1000);
+          expect(ap.rt.running, isFalse);
+        }
+        expect(came(), isFalse);
+        await round(ap, 60 * 1000);
+        expect(ap.rt.running, isTrue);
+        await flush();
+        expect(came(), isTrue);
+        await round(ap, linger);
+        expect(ap.rt.running, isFalse);
+      });
+
+      test('a listen-along keeps it up', () async {
+        final (ap, bp) = await friends();
+        final (x, _) = song(ap, bp, 'Tune');
+        ap.rt.sparing = true;
+        ap.rt.listen.report(
+          PlayerNow(songUid: uidOf(ap.dev, x), posMs: 0, playing: true),
+        );
+        await flush();
+        final ana = bp.store.friends.single.identity;
+        // Resting: Ben is told when to try again.
+        await round(ap, linger);
+        await expectLater(
+          bp.rt.listen.join(ana),
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              contains('next song starts'),
+            ),
+          ),
+        );
+        await round(ap, visit);
+        expect(ap.rt.running, isTrue);
+        await bp.rt.listen.join(ana);
+        expect(ap.rt.listen.leading, isTrue);
+        await round(ap, linger + 5000);
+        expect(ap.rt.running, isTrue);
+        await bp.rt.listen.leave();
+        await flush();
+        await round(ap, linger);
+        expect(ap.rt.running, isFalse);
+      });
+
+      test('a friend who is away is not dialled every round', () async {
+        final (ap, bp) = await friends();
+        final (x, _) = song(ap, bp, 'Tune');
+        await round(ap, 0);
+        net.up.remove(bp.rt.deviceKey);
+        ap.rt.sparing = true;
+        ap.rt.listen.report(
+          PlayerNow(songUid: uidOf(ap.dev, x), posMs: 0, playing: true),
+        );
+        await flush();
+        await round(ap, linger);
+        expect(ap.rt.running, isFalse);
+        final dials = net.dials[bp.rt.deviceKey];
+        for (var i = 0; i < 10; i++) {
+          await round(ap, 60 * 1000);
+          expect(ap.rt.running, isFalse);
+        }
+        expect(net.dials[bp.rt.deviceKey], dials);
+      });
+    });
 
     test('now playing: only with the grant, matched, cleared', () async {
       final (ap, bp) = await friends();
