@@ -11,7 +11,7 @@ enum SyncChoice {
   independent(
     'independent',
     'Independent',
-    'What you add here and the songs you mark. The rest is grey and streams.',
+    'What you add here and the songs you mark. The rest streams.',
   );
 
   const SyncChoice(this.wire, this.label, this.line);

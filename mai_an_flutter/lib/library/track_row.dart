@@ -5,7 +5,8 @@ import '../ui/media_row.dart';
 import '../ui/tokens.dart';
 
 /// library.py `_track_row`: format badge, title, "artist · album", duration,
-/// drawn by the shared [MediaRow].
+/// drawn by the shared [MediaRow]. A song this phone streams is a row like any
+/// other, with a cloud for its badge.
 class TrackRow extends StatelessWidget {
   const TrackRow({
     super.key,
@@ -50,7 +51,7 @@ class TrackRow extends StatelessWidget {
   /// button, or how far a song on its way here is.
   final Widget? trailing;
 
-  /// A song this phone lacks isn't dimmed: it is on its way, or just came.
+  /// A song that can't play now isn't dimmed: it is on its way, or just came.
   final bool bright;
 
   /// The subtitle rules of `_track_row`: "Unknown" and a value equal to the
@@ -68,27 +69,18 @@ class TrackRow extends StatelessWidget {
     return (t.artist.isNotEmpty && t.artist != 'Unknown') ? t.artist : '';
   }
 
-  /// A song this phone lacks: its artist and where it is held.
-  static String greySubtitle(Track t) {
+  /// A song by its artist and where it is held.
+  static String placeSubtitle(Track t) {
     final artist = t.artist.isNotEmpty && t.artist != 'Unknown' ? t.artist : '';
     return [if (artist.isNotEmpty) artist, ?t.place].join('  ·  ');
   }
 
   @override
   Widget build(BuildContext context) {
-    final grey = !track.onPhone;
+    final far = !track.onPhone && !track.canGet;
     final Widget? end;
     if (trailing case final t?) {
       end = t;
-    } else if (grey && track.canGet) {
-      end = Padding(
-        padding: EdgeInsets.only(left: 12),
-        child: Icon(
-          Icons.cloud_download_outlined,
-          size: 20,
-          color: context.tones.dim,
-        ),
-      );
     } else if (track.duration > 0) {
       final accent = Theme.of(context).colorScheme.primary;
       end = Padding(
@@ -108,11 +100,12 @@ class TrackRow extends StatelessWidget {
     return MediaRow(
       badge: track.formatBadge,
       title: track.title,
-      subtitle: grey ? greySubtitle(track) : subtitle(track, inAlbum: inAlbum),
+      subtitle: far ? placeSubtitle(track) : subtitle(track, inAlbum: inAlbum),
       playing: playing,
       moves: moves,
       depth: depth,
-      dimmed: grey && !bright,
+      cloud: track.onPhone ? null : track.canGet,
+      dimmed: far && !bright,
       selected: selected,
       trailing: end,
       onTap: onTap,

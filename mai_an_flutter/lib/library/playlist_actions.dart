@@ -21,6 +21,7 @@ import 'browse_view.dart' show playlistAccent;
 import 'edit_sheet.dart';
 import 'library_dialogs.dart';
 import 'm3u.dart';
+import 'play_songs.dart';
 import 'playlist_cover.dart';
 import 'playlist_page.dart';
 import 'playlist_sheets.dart';
@@ -74,44 +75,43 @@ class PlaylistActions {
     final say = _sayer(context);
     await browse.refreshIfLive(p);
     final tracks = await browse.playlistTracks(p.id);
-    final grey = await browse.playlistGrey(p.id);
     if (tracks.isEmpty) {
-      say(
-        grey.isEmpty
-            ? '${p.displayName} is empty.'
-            : 'None of ${p.displayName} is on this phone yet. '
-                  'Open it to download its songs.',
-      );
+      say('${p.displayName} is empty.');
       return;
     }
-    playTracks(say, tracks, shuffle: shuffle);
-    if (grey.isNotEmpty) say(notOnPhone(grey.length));
+    await playTracks(say, tracks, shuffle: shuffle);
   }
-
-  /// "3 songs are not on this phone, so they are skipped."
-  static String notOnPhone(int n) =>
-      '$n ${n == 1 ? 'song is' : 'songs are'} not on this phone, '
-      'so ${n == 1 ? 'it is' : 'they are'} skipped.';
 
   /// [tracks] as the queue, from [from] (else the first). Library shuffle
   /// (which would play the whole library) is turned off first: this plays
   /// the playlist, in its order or shuffled once here.
-  void playTracks(
+  Future<void> playTracks(
     void Function(String) say,
     List<Track> tracks, {
     bool shuffle = false,
     Track? from,
-  }) {
+  }) async {
     final p = player.value;
     if (p == null) {
       say('The player is still starting.');
       return;
     }
-    final list = [...tracks];
+    final list = [...await playableNow(sync, p, tracks, from: from)];
+    if (from == null && list.length < tracks.length) {
+      say(leftOut(tracks.length - list.length));
+    }
+    if (list.isEmpty) return;
     if (shuffle) list.shuffle(math.Random());
     if (p.shuffle) p.disableShuffleOrder();
     unawaited(
-      p.playTrack(from ?? list.first, context: list, source: 'playlist'),
+      playSong(
+        sync,
+        p,
+        from ?? list.first,
+        context: list,
+        source: 'playlist',
+        say: say,
+      ),
     );
     haptics?.trigger('swipe_queue');
   }
@@ -200,7 +200,11 @@ class PlaylistActions {
       context,
       kind: kind,
       seed: seed,
-      suggested: _playingTrack(),
+      suggested: switch (_playingTrack()) {
+        // Only a song here is analysed.
+        final t? when t.onPhone => t,
+        _ => null,
+      },
       preview: (rule) async {
         final repo = browse.library.repository;
         if (repo == null) return const <Track>[];
@@ -327,7 +331,7 @@ class PlaylistActions {
       _sayer(context)('Only songs in your library can go in a playlist.');
       return;
     }
-    await addPaths(context, [t.path]);
+    await addPaths(context, [t.playPath]);
   }
 
   /// Whether the queue has anything [saveQueue] would keep.
@@ -492,11 +496,15 @@ class PlaylistActions {
     return false;
   }
 
+  /// Every song of the library, here or streamed.
+  Iterable<Track> get _library =>
+      browse.library.allTracks.followedBy(browse.library.grey);
+
   Track? _playingTrack() {
     final row = player.value?.nowPlaying;
     if (row == null || row.path.isEmpty) return null;
-    for (final t in browse.library.allTracks) {
-      if (t.path == row.path) return t;
+    for (final t in _library) {
+      if (t.playPath == row.path) return t;
     }
     return null;
   }
@@ -505,7 +513,7 @@ class PlaylistActions {
   List<String> _queuePaths() {
     final p = player.value;
     if (p == null || p.queue.isEmpty) return const [];
-    final known = {for (final t in browse.library.allTracks) t.path};
+    final known = {for (final t in _library) t.playPath};
     final q = p.queue;
     final seen = <String>{};
     return [

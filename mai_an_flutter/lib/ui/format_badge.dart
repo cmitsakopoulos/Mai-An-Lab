@@ -49,6 +49,7 @@ class FormatBadge extends StatelessWidget {
     this.moves = true,
     this.compact = false,
     this.tone,
+    this.cloud,
   });
 
   final String label;
@@ -61,25 +62,40 @@ class FormatBadge extends StatelessWidget {
   final bool compact;
   final FormatBadgeTone? tone;
 
+  /// The song is not on this phone: a cloud in place of the letters, crossed
+  /// out (false) when nothing connected has it. [compact] keeps the letters
+  /// next to it.
+  final bool? cloud;
+
   @override
   Widget build(BuildContext context) {
-    final color = context.decor(switch (tone) {
-      FormatBadgeTone.hiRes when context.tones.isLight => const Color(
-        0xFF165D96,
-      ),
-      FormatBadgeTone.lossless when context.tones.isLight => const Color(
-        0xFF426518,
-      ),
-      FormatBadgeTone.lossy when context.tones.isLight => const Color(
-        0xFF8B450A,
-      ),
-      FormatBadgeTone.hiRes => const Color(0xFFBF5AF2),
-      FormatBadgeTone.lossless => const Color(0xFF32D2F2),
-      FormatBadgeTone.lossy => const Color(0xFFFF9F0A),
-      null => formatBadgeColor(label),
-    });
+    final color = cloud != null && !compact
+        ? (cloud! ? context.palette.accent : context.tones.dim)
+        : context.decor(switch (tone) {
+            FormatBadgeTone.hiRes when context.tones.isLight => const Color(
+              0xFF165D96,
+            ),
+            FormatBadgeTone.lossless when context.tones.isLight => const Color(
+              0xFF426518,
+            ),
+            FormatBadgeTone.lossy when context.tones.isLight => const Color(
+              0xFF8B450A,
+            ),
+            FormatBadgeTone.hiRes => const Color(0xFFBF5AF2),
+            FormatBadgeTone.lossless => const Color(0xFF32D2F2),
+            FormatBadgeTone.lossy => const Color(0xFFFF9F0A),
+            null => formatBadgeColor(label),
+          });
     final plays = highlighted && !compact;
-    final letters = Text(
+    final sky = cloud == null
+        ? null
+        : Icon(
+            cloud! ? Icons.cloud_rounded : Icons.cloud_off_rounded,
+            size: compact ? 11 : 15,
+            color: plays ? context.tones.text : color,
+            semanticLabel: cloud! ? 'Streams' : 'Not connected',
+          );
+    final word = Text(
       label,
       maxLines: 1,
       overflow: TextOverflow.clip,
@@ -91,6 +107,14 @@ class FormatBadge extends StatelessWidget {
         color: plays ? context.tones.text : color,
       ),
     );
+    final Widget letters = sky == null
+        ? word
+        : !compact
+        ? sky
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [sky, const SizedBox(width: 4), word],
+          );
     return Container(
       width: compact ? null : 42,
       height: compact ? null : 21,

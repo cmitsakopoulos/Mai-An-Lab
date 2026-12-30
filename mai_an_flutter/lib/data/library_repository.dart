@@ -35,6 +35,7 @@ import '../core/py_text.dart';
 import '../stations/station.dart';
 import 'assistant_queries.dart';
 import 'browse_queries.dart';
+import '../stream/stream_path.dart';
 import 'catalogue_sync.dart';
 import 'companion_log.dart';
 import '../sync/companion_client.dart' show FeatureRow;
@@ -134,6 +135,11 @@ class Track {
 
   /// A Mac that is reachable holds the song, so it can be downloaded.
   final bool canGet;
+
+  /// What the queue and a playlist know the song by: its file here, else the
+  /// song streamed ([streamPath]). Empty when it has neither.
+  String get playPath =>
+      path.isNotEmpty || (songUid ?? '').isEmpty ? path : streamPath(songUid!);
 
   /// ui/widgets.py `fmt_time`: whole seconds, truncated.
   String get durationLabel {
@@ -614,8 +620,9 @@ class LibraryRepository {
   Future<List<Track>> greyTracks() => _db.run(greyTracksJob);
 
   /// A playlist's songs this phone has no file of, in its order.
-  Future<List<Track>> greyInPlaylist(int playlistId) =>
-      _db.run(greyInPlaylistJob(playlistId));
+  /// The songs of [genre] this phone has no file of.
+  Future<List<Track>> greyInGenre(String genre) =>
+      _db.run(greyInGenreJob(genre));
 
   /// The stations' coordinate and artist graphs. The rows come from the DB
   /// isolate; the graph is built on a one-off isolate so a library read
@@ -850,6 +857,10 @@ class LibraryRepository {
       _db.run(allPlaylistsJob(sortMode));
   Future<List<Track>> tracksInPlaylist(int playlistId) =>
       _db.run(tracksInPlaylistJob(playlistId));
+
+  /// [tracksInPlaylist] with the songs other devices hold, in its order.
+  Future<List<Track>> songsInPlaylist(int playlistId) =>
+      _db.run(songsInPlaylistJob(playlistId));
   Future<int> createPlaylist(String name) {
     if (!writable) throw StateError('library opened read-only');
     return _db.run(createPlaylistJob(name));

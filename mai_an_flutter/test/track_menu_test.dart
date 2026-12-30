@@ -48,7 +48,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    for (final q in ['Select', 'Play Next', 'Queue', 'Radio', 'Playlist']) {
+    for (final q in ['Play next', 'Queue', 'Playlist', 'Radio', 'Select']) {
       expect(find.text(q), findsOneWidget, reason: q);
     }
     expect(find.text('Delete from library'), findsOneWidget);
@@ -76,7 +76,7 @@ void main() {
     await tester.tap(find.text('Remove from this device'));
     await tester.pumpAndSettle();
     expect(ran, ['remove']);
-    expect(find.text('Play Next'), findsNothing); // the sheet closed
+    expect(find.text('Play next'), findsNothing); // the sheet closed
   });
 
   testWidgets('a group with one entry is a plain row; a quick button runs', (
@@ -104,10 +104,90 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Share'), findsNothing);
     expect(find.text('Send to Studio'), findsOneWidget);
-    // Kept: the folded line says so.
-    expect(find.text('Always kept'), findsOneWidget);
-    await tester.tap(find.text('Play Next'));
+    expect(find.text('Stop always keeping'), findsOneWidget);
+    // What can't be done isn't there.
+    for (final no in [
+      'Select',
+      'Remove from this device',
+      'Delete from library',
+    ]) {
+      expect(find.text(no), findsNothing, reason: no);
+    }
+    await tester.tap(find.text('Play next'));
     await tester.pumpAndSettle();
     expect(ran, ['next']);
+  });
+
+  testWidgets('a song that streams: the same menu, with Download', (
+    tester,
+  ) async {
+    final ran = <String>[];
+    final ctx = await pump(tester);
+    Future<void> menu({bool canGet = true, bool downloading = false}) async {
+      showTrackMenu(
+        ctx,
+        Track(
+          id: -1,
+          path: '',
+          songUid: 'u1',
+          title: 'A Song',
+          artist: 'An Artist',
+          album: 'An Album',
+          duration: 200,
+          format: 'flac',
+          onPhone: false,
+          canGet: canGet,
+          place: 'On Studio · Music',
+        ),
+        (
+          select: () => ran.add('select'),
+          playNext: () => ran.add('next'),
+          addToQueue: () => ran.add('queue'),
+          startRadio: null,
+          addToPlaylist: () => ran.add('playlist'),
+          removeFromDevice: null,
+          deleteFromLibrary: () => ran.add('delete'),
+        ),
+        download: canGet ? () => ran.add('download') : null,
+        downloading: downloading,
+        note: canGet ? null : 'It is on a drive that is not connected.',
+        edit: () => ran.add('edit'),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await menu();
+    for (final q in [
+      'Play next',
+      'Queue',
+      'Playlist',
+      'Download',
+      'Select',
+      'Edit',
+      'Delete from library',
+      'On Studio · Music',
+    ]) {
+      expect(find.text(q), findsOneWidget, reason: q);
+    }
+    expect(find.text('Radio'), findsNothing);
+    expect(find.text('On this phone'), findsNothing);
+    await tester.tap(find.text('Download'));
+    await tester.pumpAndSettle();
+    expect(ran, ['download']);
+
+    await menu(downloading: true);
+    expect(find.text('Cancel'), findsOneWidget);
+    await tester.tap(find.text('Edit'));
+    await tester.pumpAndSettle();
+    expect(ran, ['download', 'edit']);
+
+    await menu(canGet: false);
+    expect(
+      find.text('It is on a drive that is not connected.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Download'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(ran, ['download', 'edit']);
   });
 }

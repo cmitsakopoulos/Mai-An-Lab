@@ -818,9 +818,10 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   Widget _streamSettings(SongStreamer st, StreamQuality q) => SettingsSection(
     header: 'Streaming',
     info:
-        'A song this phone hasn\'t got can play from the computer that '
-        'has it: tap a grey song, then Play. It plays as it arrives and '
-        'is kept here so the next play needs no network. The '
+        'Songs this phone hasn\'t got can play from the computer that '
+        'has it: those have a cloud, and a tap plays them. They play as they '
+        'arrive and '
+        'are kept here so the next play needs no network. The '
         'household\'s server is asked first when it has the song, else '
         'the device with the best copy; set one to always be used under Devices '
         'to prefer it.\n\n'

@@ -327,10 +327,32 @@ class BrowseController extends ChangeNotifier {
     ))?.where(a.has),
   ];
 
-  /// A genre's tracks, newest first (`get_tracks_by_genre`): what its play
-  /// button queues.
-  Future<List<Track>> genreTracks(String genre) async =>
-      await library.repository?.tracksByGenre(genre) ?? const [];
+  /// [albumTracks] with the album's songs this phone streams, in order.
+  Future<List<Track>> albumSongs(AlbumRow a) async =>
+      _inOrder([...await albumTracks(a), ...library.greyOfAlbum(a)]);
+
+  /// Stable: a file here before a streamed song of the same number.
+  static List<Track> _inOrder(List<Track> songs) {
+    if (songs.every((t) => t.onPhone)) return songs;
+    int no(Track t) => t.trackNum ?? 1 << 30;
+    final at = {for (final (i, t) in songs.indexed) t: i};
+    return songs..sort((a, b) {
+      final c = no(a).compareTo(no(b));
+      return c != 0 ? c : at[a]!.compareTo(at[b]!);
+    });
+  }
+
+  /// A genre's songs, here and streamed, newest first
+  /// (`get_tracks_by_genre`): what its play button queues.
+  Future<List<Track>> genreTracks(String genre) async {
+    final repo = library.repository;
+    if (repo == null) return const [];
+    final here = await repo.tracksByGenre(genre);
+    final away = await repo.greyInGenre(genre);
+    if (away.isEmpty) return here;
+    return [...here, ...away]
+      ..sort((a, b) => (b.addedDate ?? 0).compareTo(a.addedDate ?? 0));
+  }
 
   // ── internals ───────────────────────────────────────────────────────────
 
@@ -524,22 +546,10 @@ class BrowseController extends ChangeNotifier {
             AlbumNode('${n.key}/al\u0001${a.id}', d, a),
         ];
       case AlbumNode(:final album):
-        final tracks = await albumTracks(album);
-        // The album's songs this phone lacks sit among its tracks, in order,
-        // grey; what plays is only the files here.
-        final shown = [...tracks, ...library.greyOfAlbum(album)];
-        if (shown.length > tracks.length) {
-          int no(Track t) => t.trackNum ?? 1 << 30;
-          // Stable: files here before a grey song of the same number.
-          final order = {for (var i = 0; i < shown.length; i++) shown[i]: i};
-          shown.sort((a, b) {
-            final c = no(a).compareTo(no(b));
-            return c != 0 ? c : order[a]!.compareTo(order[b]!);
-          });
-        }
+        final songs = await albumSongs(album);
         return [
-          for (final t in shown)
-            TrackNode('${n.key}/t\u0001${t.id}', d, t, tracks),
+          for (final t in songs)
+            TrackNode('${n.key}/t\u0001${t.id}', d, t, songs),
         ];
       case TrackNode() || PlaylistNode():
         return const [];
@@ -581,13 +591,9 @@ class BrowseController extends ChangeNotifier {
   Future<PlaylistRow?> playlist(int id) async =>
       library.repository?.playlist(id);
 
-  /// The playlist's tracks still in the library, in order.
+  /// The playlist's songs still in the library, here and streamed, in order.
   Future<List<Track>> playlistTracks(int id) async =>
-      await library.repository?.tracksInPlaylist(id) ?? const [];
-
-  /// The playlist's songs held on another device but not on this phone.
-  Future<List<Track>> playlistGrey(int id) async =>
-      await library.repository?.greyInPlaylist(id) ?? const [];
+      await library.repository?.songsInPlaylist(id) ?? const [];
 
   /// The playlist's rows whose file has left the library.
   Future<List<String>> missingPaths(int id) async =>
@@ -655,7 +661,7 @@ class BrowseController extends ChangeNotifier {
   }) async {
     final tracks = [...await playlistTracks(id)];
     if (by != PlaylistOrder.reverse) tracks.sort(by.compare);
-    final order = [for (final t in tracks) t.path];
+    final order = [for (final t in tracks) t.playPath];
     return reorderPlaylist(
       id,
       by == PlaylistOrder.reverse || reverse ? order.reversed.toList() : order,
@@ -750,7 +756,7 @@ class BrowseController extends ChangeNotifier {
     if (repo == null) return (0, 'The library is not open.');
     try {
       final have = [
-        ...[for (final t in await playlistTracks(id)) t.path],
+        ...[for (final t in await playlistTracks(id)) t.playPath],
         ...await missingPaths(id),
       ];
       final more = await smart.extendWalk(
@@ -773,7 +779,11 @@ class BrowseController extends ChangeNotifier {
   /// Write the playlist as an `.m3u8` into [dir]. Returns the file path.
   Future<(String?, String?)> exportM3u(PlaylistRow p, String dir) async {
     try {
-      final tracks = await playlistTracks(p.id);
+      // A file is what an M3U lists.
+      final tracks = [
+        for (final t in await playlistTracks(p.id))
+          if (t.onPhone) t,
+      ];
       final path = await writeM3u(dir, p.displayName, tracks);
       return (path, null);
     } catch (e) {

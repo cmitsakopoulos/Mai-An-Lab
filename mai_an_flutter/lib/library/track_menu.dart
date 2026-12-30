@@ -9,10 +9,12 @@ import '../ui/expandable_tile.dart' show ExpandChevron, QuietPress;
 import '../ui/format_badge.dart';
 import '../ui/reveal.dart';
 import '../ui/tokens.dart';
+import 'song_cover.dart';
 import 'track_row.dart';
 import '../ui/frost.dart';
 
-/// What the long-press menu can do; a null action is shown disabled.
+/// What the long-press menu can do; what is null is left out, or for a quick
+/// button shown disabled.
 typedef TrackMenuActions = ({
   VoidCallback? select,
   VoidCallback? playNext,
@@ -31,13 +33,17 @@ typedef InPlaylistActions = ({
   VoidCallback? remove,
 });
 
-/// The long-press menu: the track card, a row of quick buttons (Select,
-/// Play Next, Queue, Radio, Playlist), then two groups that fold open,
-/// Share (to a computer or a friend) and On this phone (keep, convert,
+/// The long-press menu, the same for every song wherever its file is: the
+/// track card, four quick buttons (Play next, Queue, Playlist, and Radio, or
+/// for a song this phone streams Download), then Select, two groups that fold
+/// open, Share (to a computer or a friend) and On this phone (keep, convert,
 /// redownload, remove), Edit, and Delete from library on its own at the end. A
 /// group with one entry shows it as a plain row. On a playlist's page
 /// ([inPlaylist]) the end is Remove from this playlist, and what only the
 /// Library does is left out. Each action runs after the sheet has closed.
+///
+/// [note] says under a song that can't play now why. [downloading]: it is on
+/// its way, and [download] cancels that.
 Future<void> showTrackMenu(
   BuildContext context,
   Track t,
@@ -53,6 +59,9 @@ Future<void> showTrackMenu(
   VoidCallback? edit,
   VoidCallback? playlistFrom,
   InPlaylistActions? inPlaylist,
+  VoidCallback? download,
+  bool downloading = false,
+  String? note,
 }) async {
   final picked = await showFrostedSheet<VoidCallback>(
     context: context,
@@ -102,7 +111,7 @@ Future<void> showTrackMenu(
             redownload,
             iconColor: dim,
           ),
-        if (inPlaylist == null || a.removeFromDevice != null)
+        if (a.removeFromDevice != null)
           _MenuEntry(
             Icons.phonelink_erase_rounded,
             'Remove from this device',
@@ -116,17 +125,11 @@ Future<void> showTrackMenu(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
           child: _TrackMenuBody(
-            card: TrackMenuCard(track: t),
+            card: TrackMenuCard(track: t, note: note),
             quick: [
               _QuickAction(
-                Icons.checklist_rounded,
-                'Select',
-                close(a.select),
-                tooltip: 'Select several tracks',
-              ),
-              _QuickAction(
-                Icons.queue_music_rounded,
-                'Play Next',
+                Icons.queue_play_next_rounded,
+                'Play next',
                 close(a.playNext),
               ),
               _QuickAction(
@@ -136,20 +139,34 @@ Future<void> showTrackMenu(
                 tooltip: 'Add to Queue',
               ),
               _QuickAction(
-                Icons.all_inclusive_rounded,
-                'Radio',
-                close(a.startRadio),
-                tooltip: 'Start Radio: similar tracks play on',
-              ),
-              _QuickAction(
                 Icons.playlist_add_rounded,
                 'Playlist',
                 close(a.addToPlaylist),
                 tooltip: 'Add to Playlist',
                 color: CategoryPalette.of(context).playlist,
               ),
+              if (t.onPhone)
+                _QuickAction(
+                  Icons.all_inclusive_rounded,
+                  'Radio',
+                  close(a.startRadio),
+                  tooltip: 'Start Radio: similar tracks play on',
+                )
+              else
+                _QuickAction(
+                  downloading ? Icons.close_rounded : Icons.download_rounded,
+                  downloading ? 'Cancel' : 'Download',
+                  close(download),
+                  tooltip: downloading
+                      ? 'Cancel the download'
+                      : 'Download to this phone',
+                ),
             ],
             groups: [
+              if (a.select != null)
+                _MenuGroup(Icons.checklist_rounded, 'Select', [
+                  _MenuEntry(Icons.checklist_rounded, 'Select', a.select),
+                ]),
               if (inPlaylist case final p?
                   when p.top != null || p.bottom != null)
                 _MenuGroup(Icons.swap_vert_rounded, 'Move', [
@@ -183,12 +200,7 @@ Future<void> showTrackMenu(
                 ),
               if (edit != null)
                 _MenuGroup(Icons.edit_rounded, 'Edit', [
-                  _MenuEntry(
-                    Icons.edit_rounded,
-                    'Edit',
-                    edit,
-                    subtitle: 'Title, artists, album, cover and more',
-                  ),
+                  _MenuEntry(Icons.edit_rounded, 'Edit', edit),
                 ]),
             ],
             close: close,
@@ -201,6 +213,7 @@ Future<void> showTrackMenu(
                 titleColor: red,
                 onTap: close(p.remove),
               ),
+              null when a.deleteFromLibrary == null => null,
               null => MenuRow(
                 icon: Icons.delete_outline_rounded,
                 title: 'Delete from library',
@@ -410,8 +423,11 @@ class _QuickButton extends StatelessWidget {
 /// library.py `_build_context_menu_track_card`: art, title, "artist ·
 /// album", and the format, duration and bitrate badges.
 class TrackMenuCard extends StatelessWidget {
-  const TrackMenuCard({super.key, required this.track});
+  const TrackMenuCard({super.key, required this.track, this.note});
   final Track track;
+
+  /// Why it can't play now.
+  final String? note;
 
   @override
   Widget build(BuildContext context) {
@@ -426,17 +442,26 @@ class TrackMenuCard extends StatelessWidget {
               border: Border.all(color: context.tones.edge),
               borderRadius: BorderRadius.circular(10),
             ),
-            child: FutureBuilder<String?>(
-              future: sidecarCover(t.path),
-              builder: (context, snap) => Artwork(
-                path: snap.data,
-                size: 54,
-                radius: 10,
-                placeholder: Icons.music_note_rounded,
-                placeholderSize: 26,
-                cacheWidth: 162,
-              ),
-            ),
+            // A streamed song has the small cover the library keeps.
+            child: !t.onPhone
+                ? SongCover(
+                    path: t.playPath,
+                    artist: t.artist,
+                    album: t.album,
+                    size: 54,
+                    radius: 10,
+                  )
+                : FutureBuilder<String?>(
+                    future: sidecarCover(t.path),
+                    builder: (context, snap) => Artwork(
+                      path: snap.data,
+                      size: 54,
+                      radius: 10,
+                      placeholder: Icons.music_note_rounded,
+                      placeholderSize: 26,
+                      cacheWidth: 162,
+                    ),
+                  ),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -467,7 +492,11 @@ class TrackMenuCard extends StatelessWidget {
                   spacing: 8,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    FormatBadge(label: t.formatBadge, compact: true),
+                    FormatBadge(
+                      label: t.formatBadge,
+                      compact: true,
+                      cloud: t.onPhone ? null : t.canGet,
+                    ),
                     if (t.duration > 0)
                       Text(
                         t.durationLabel,
@@ -487,6 +516,22 @@ class TrackMenuCard extends StatelessWidget {
                       ),
                   ],
                 ),
+                if (t.place case final place?) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    place,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: context.tones.dim, fontSize: 12),
+                  ),
+                ],
+                if (note case final note?) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    note,
+                    style: TextStyle(color: context.warning, fontSize: 12),
+                  ),
+                ],
               ],
             ),
           ),

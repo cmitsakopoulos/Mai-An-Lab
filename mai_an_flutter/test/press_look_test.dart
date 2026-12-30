@@ -230,7 +230,6 @@ void main() {
           selection: selection,
           onPlay: () {},
           onMenu: () {},
-          onGrey: () {},
         ),
       ),
     );

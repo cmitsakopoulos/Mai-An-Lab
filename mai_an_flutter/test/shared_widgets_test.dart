@@ -153,7 +153,7 @@ void main() {
     expect(tester.hasRunningAnimations, isFalse);
   });
 
-  testWidgets('TrackRow is a MediaRow: duration, grey, selection', (
+  testWidgets('TrackRow is a MediaRow: duration, cloud, selection', (
     tester,
   ) async {
     await tester.pumpWidget(host(const TrackRow(track: _track)));
@@ -162,7 +162,8 @@ void main() {
     expect(find.text('Sine  ·  Tones'), findsOneWidget);
     expect(tester.getSize(find.byType(MediaRow)).height, lessThanOrEqualTo(64));
 
-    const grey = Track(
+    // One this phone streams: the same row, with a cloud for its format.
+    Track far({bool canGet = true}) => Track(
       id: 2,
       path: '',
       title: 'Far',
@@ -171,16 +172,25 @@ void main() {
       duration: 10,
       format: 'flac',
       onPhone: false,
-      canGet: true,
+      canGet: canGet,
       place: 'on Server',
     );
-    await tester.pumpWidget(host(const TrackRow(track: grey)));
-    expect(find.byIcon(Icons.cloud_download_outlined), findsOneWidget);
+    double opacity() =>
+        tester.widget<AnimatedOpacity>(find.byType(AnimatedOpacity)).opacity;
+    await tester.pumpWidget(host(TrackRow(track: far())));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.cloud_rounded), findsOneWidget);
+    expect(find.text('FLAC'), findsNothing);
+    expect(find.text('0:10'), findsOneWidget);
+    expect(find.text('Sine  ·  Tones'), findsOneWidget);
+    expect(opacity(), 1);
+
+    // Nothing connected has it: dimmed, and where it is.
+    await tester.pumpWidget(host(TrackRow(track: far(canGet: false))));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.cloud_off_rounded), findsOneWidget);
     expect(find.text('Sine  ·  on Server'), findsOneWidget);
-    expect(
-      tester.widget<AnimatedOpacity>(find.byType(AnimatedOpacity)).opacity,
-      0.55,
-    );
+    expect(opacity(), 0.55);
 
     await tester.pumpWidget(
       host(TrackRow(track: _track, selected: true, onTap: () {})),

@@ -91,7 +91,6 @@ void main() {
             onTrackMenu: (_) {},
             onAlbumMenu: (_) {},
             onArtistMenu: (_) {},
-            onGreyTrack: (_) {},
             onPlayGenre: (_) {},
           ),
         ),

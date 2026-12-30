@@ -364,14 +364,16 @@ class PlayerController extends ChangeNotifier {
   }) async {
     final remote = computer;
     if (generalView && queue.isNotEmpty) {
-      final existing = queue.entries.indexWhere((t) => t.path == target.path);
+      final existing = queue.entries.indexWhere(
+        (t) => t.path == target.playPath,
+      );
       if (existing >= 0) {
         if (remote != null && remote.active) {
           await selectQueueRow(existing);
           return;
         }
         playTrackAt(existing);
-        _userChose(target.path);
+        _userChose(target.playPath);
         return;
       }
     }
@@ -380,7 +382,7 @@ class PlayerController extends ChangeNotifier {
       final lib = [
         for (final t in await libraryTracks()) QueueEntry.fromTrack(t),
       ];
-      var idx = lib.indexWhere((t) => t.path == target.path);
+      var idx = lib.indexWhere((t) => t.path == target.playPath);
       if (idx < 0) {
         lib.insert(0, QueueEntry.fromTrack(target));
         idx = 0;
@@ -391,7 +393,7 @@ class PlayerController extends ChangeNotifier {
     final items = [
       for (final t in context) QueueEntry.fromTrack(t, source: source),
     ];
-    final idx = items.indexWhere((t) => t.path == target.path);
+    final idx = items.indexWhere((t) => t.path == target.playPath);
     if (items.isEmpty) {
       _messages.add('No playable media found.');
       return;
@@ -411,7 +413,7 @@ class PlayerController extends ChangeNotifier {
       );
     }
     _setQueue(items, idx);
-    _userChose(target.path);
+    _userChose(target.playPath);
   }
 
   /// `autoplay.on_user_chose`, after the track-change hook has run.
@@ -941,7 +943,7 @@ class PlayerController extends ChangeNotifier {
   int playBlock(List<Track> tracks, {required bool replace}) {
     final rows = [
       for (final t in tracks)
-        if (t.path.isNotEmpty) QueueEntry.fromTrack(t),
+        if (t.playPath.isNotEmpty) QueueEntry.fromTrack(t),
     ];
     if (rows.isEmpty) return 0;
     if (replace && queue.shuffle) disableShuffleOrder();
@@ -974,13 +976,7 @@ class PlayerController extends ChangeNotifier {
   bool playStreamed(Track t, {bool next = false}) {
     final uid = t.songUid;
     if (uid == null || uid.isEmpty) return false;
-    final row = QueueEntry({
-      'path': streamPath(uid),
-      'track_title': t.title,
-      'artist_name': t.artist,
-      'album_title': t.album,
-      if (t.duration > 0) 'duration': t.duration,
-    });
+    final row = QueueEntry.fromTrack(t).withTags({'path': streamPath(uid)});
     if (next) {
       _apply(queue.queueNext(row));
       return true;

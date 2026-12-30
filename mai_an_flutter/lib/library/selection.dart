@@ -22,6 +22,9 @@ class SelectionController extends ChangeNotifier {
   int get count => _picked.length;
   bool contains(String key) => _picked.containsKey(key);
 
+  /// Every song in the selection, in the order they were picked.
+  List<Track> get all => List.of(_picked.values);
+
   /// The files in the selection, in the order they were picked.
   List<Track> get tracks => [
     for (final t in _picked.values)

@@ -14,7 +14,7 @@ import '../ui/tokens.dart';
 import 'grey_actions.dart';
 import 'track_row.dart';
 
-/// At the end of a song this phone lacks: a cloud to download it, a ring that
+/// At the end of a song this phone lacks: an arrow to download it, a ring that
 /// fills while it comes, a tick when it is here, and Try again when it
 /// couldn't be fetched. Its height is the row's.
 class ComingButton extends StatelessWidget {
@@ -47,8 +47,8 @@ class ComingButton extends StatelessWidget {
       null => (
         'Download',
         Icon(
-          Icons.cloud_download_outlined,
-          key: const ValueKey('cloud'),
+          Icons.download_rounded,
+          key: const ValueKey('get'),
           size: 20,
           color: context.tones.dim,
         ),
@@ -556,7 +556,7 @@ class ComingRow extends StatelessWidget {
           look: RowLook.search,
           badge: track.formatBadge,
           title: track.title,
-          subtitle: coming.failed[uid] ?? TrackRow.greySubtitle(track),
+          subtitle: coming.failed[uid] ?? TrackRow.placeSubtitle(track),
           trailing: ComingButton(
             state: state,
             part: state == ComingState.now ? coming.part : null,
@@ -568,7 +568,7 @@ class ComingRow extends StatelessWidget {
   );
 }
 
-/// Downloads all of an album at once: a cloud while songs of it are missing,
+/// Downloads all of an album at once: an arrow while songs of it are missing,
 /// a ring that fills as they come (a tap cancels), a tick when the last one
 /// is here. Gone when there is nothing to do.
 class ComingAll extends StatelessWidget {

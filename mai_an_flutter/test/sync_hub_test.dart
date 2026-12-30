@@ -596,7 +596,7 @@ void main() {
     expect(m.keepHere.choice, SyncChoice.independent);
     expect(
       find.text(
-        'What you add here and the songs you mark. The rest is grey and '
+        'What you add here and the songs you mark. The rest '
         'streams. None marked yet.',
       ),
       findsOneWidget,

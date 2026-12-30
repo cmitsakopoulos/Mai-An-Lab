@@ -14,7 +14,7 @@ enum RowLook { library, search }
 /// One list row as the Library draws it (library.py `_track_row`): a
 /// format badge (or a checkbox while selecting), a title, one subtitle
 /// line and a trailing slot. The playing row is drawn in the accent, with
-/// dancing bars in its badge; a row for something not on this phone is dimmed. Kept light:
+/// dancing bars in its badge; a row for something that can't play now is dimmed. Kept light:
 /// one InkWell, one Row.
 ///
 /// Shared since 5.2 R4: [TrackRow] builds it from a library track, and
@@ -28,6 +28,7 @@ class MediaRow extends StatelessWidget {
     required this.subtitle,
     this.badgeHighlighted,
     this.badgeTone,
+    this.cloud,
     this.playing = false,
     this.moves = true,
     this.depth = 0,
@@ -66,6 +67,9 @@ class MediaRow extends StatelessWidget {
   /// Draws the badge in the accent; defaults to [playing].
   final bool? badgeHighlighted;
   final FormatBadgeTone? badgeTone;
+
+  /// [FormatBadge.cloud]: a song this phone streams.
+  final bool? cloud;
   final String title;
   final String subtitle;
   final bool playing;
@@ -103,7 +107,9 @@ class MediaRow extends StatelessWidget {
           child: Row(
             children: [
               AnimatedSwitcher(
-                duration: Tokens.motionFast,
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : Tokens.motionFast,
                 child: switch (selected) {
                   final ticked? => SizedBox(
                     // The switcher drops the old child at once without keys.
@@ -115,8 +121,10 @@ class MediaRow extends StatelessWidget {
                     ),
                   ),
                   null => FormatBadge(
-                    key: const ValueKey('badge'),
+                    // A cloud fades into the format as its file arrives.
+                    key: ValueKey(cloud == null ? 'badge' : 'cloud'),
                     label: badge,
+                    cloud: cloud,
                     tone: badgeTone,
                     highlighted: badgeHighlighted ?? playing,
                     moves: moves,
@@ -158,8 +166,6 @@ class MediaRow extends StatelessWidget {
         ),
       ),
     );
-    // Not here: the row is there but dimmed, until the file is.
-    // It brightens as it comes.
     return AnimatedOpacity(
       opacity: dimmed ? 0.55 : 1,
       duration: MediaQuery.disableAnimationsOf(context)

@@ -226,7 +226,7 @@ void main() {
     // then Delete from library on its own.
     for (final item in [
       'Select',
-      'Play Next',
+      'Play next',
       'Queue',
       'Radio',
       'Playlist',
@@ -238,7 +238,7 @@ void main() {
     expect(find.text('Share'), findsNothing); // nothing to share to here
     // Queue actions wait for the player.
     final next = find.ancestor(
-      of: find.text('Play Next'),
+      of: find.text('Play next'),
       matching: find.byType(InkWell),
     );
     expect(tester.widget<InkWell>(next.first).onTap, isNull);

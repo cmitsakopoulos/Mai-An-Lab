@@ -195,10 +195,13 @@ void main() {
       await library.reload();
     });
     await settle(tester);
-    expect(
-      find.text('1 albums  ·  2 tracks  ·  1 not on this phone'),
-      findsOneWidget,
-    );
+    await tester.tap(find.text('Artist 3'));
+    await settle(tester);
+    await tester.tap(find.text('Album 3'));
+    await settle(tester);
+    final rows = drawn();
+    expect((rows['Song 3.1']! as TrackRow).track.onPhone, isFalse);
+    expect((rows['Song 3.2']! as TrackRow).track.onPhone, isTrue);
     await close(tester);
   });
 

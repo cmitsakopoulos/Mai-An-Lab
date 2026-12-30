@@ -192,7 +192,7 @@ void main() {
     expect(await st.fill('s1'), isTrue);
   });
 
-  testWidgets('the button of a song: a cloud, a ring, a tick, and Try again', (
+  testWidgets('the button of a song: an arrow, a ring, a tick, and Try again', (
     t,
   ) async {
     final sync = _Sync();
@@ -218,7 +218,7 @@ void main() {
     expect(find.byIcon(Icons.arrow_downward_rounded), findsOneWidget);
     await tap();
     expect(sync.coming.of('a'), isNull);
-    expect(find.byIcon(Icons.cloud_download_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.download_rounded), findsOneWidget);
     await tap();
     sync.coming.fail('a', 'Studio no longer has the file');
     await t.pumpAndSettle();

@@ -14,7 +14,6 @@ import '../data/library_repository.dart';
 import '../player/player_controller.dart';
 import '../player/ui/mini_player.dart';
 import '../settings/settings_search.dart';
-import '../stream/stream_path.dart' show streamPath;
 import '../sync/send.dart';
 import '../sync/sync_manager.dart';
 import '../ui/reveal.dart';
@@ -25,6 +24,7 @@ import 'coming_ui.dart';
 import '../convert/transcoder.dart';
 import 'convert_copies.dart';
 import 'grey_actions.dart';
+import 'play_songs.dart';
 import 'library_controller.dart';
 import 'live_track_row.dart';
 import 'scan_banner.dart';
@@ -191,17 +191,37 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   void _play(Track t) {
-    _playerOrSnack()?.playTrack(
-      t,
-      context: controller.visible,
-      generalView: controller.isGeneralView && !controller.closestMatch,
+    final player = _playerOrSnack();
+    if (player == null) return;
+    unawaited(
+      playSong(
+        widget.sync,
+        player,
+        t,
+        context: controller.rows,
+        generalView: controller.isGeneralView && !controller.closestMatch,
+        say: _snack,
+      ),
     );
   }
 
   /// A track under an album or playlist row plays that album or playlist
   /// from it (`source=("album", artist, album)` / `("playlist", id)`).
   void _playInContext(Track t, List<Track> context) {
-    _playerOrSnack()?.playTrack(t, context: context);
+    final player = _playerOrSnack();
+    if (player == null) return;
+    unawaited(playSong(widget.sync, player, t, context: context, say: _snack));
+  }
+
+  /// [tracks] from the top, those that can play now.
+  Future<void> _playAll(List<Track> tracks) async {
+    final player = _playerOrSnack();
+    if (player == null) return;
+    final rows = await playableNow(widget.sync, player, tracks);
+    if (rows.length < tracks.length) {
+      _snack(leftOut(tracks.length - rows.length));
+    }
+    if (rows.isNotEmpty) await player.playTrack(rows.first, context: rows);
   }
 
   /// The genre row's play button: its tracks, newest first, from the top.
@@ -213,7 +233,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _snack('No tracks found for ${g.name}');
       return;
     }
-    await player.playTrack(tracks.first, context: tracks);
+    await _playAll(tracks);
   }
 
   @override
@@ -374,7 +394,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         onTrackMenu: _trackMenu,
                         onAlbumMenu: _albumMenu,
                         onArtistMenu: _artistMenu,
-                        onGreyTrack: _greySheet,
                         coming: widget.sync?.coming,
                         onComing: _comingTap,
                         onDownload: _albumDownload,
@@ -410,18 +429,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         selection: selection,
                         onPlay: () => _selectionPlay(replace: true),
                         onQueue: () => _selectionPlay(replace: false),
-                        onAddToPlaylist: () => _addToPlaylist(
-                          selection.tracks,
-                          fromSelection: true,
-                        ),
+                        onAddToPlaylist: () =>
+                            _addToPlaylist(selection.all, fromSelection: true),
                         canWritePlaylists: controller.canWrite,
                         sendTarget: _keepTarget,
                         onSend: () => _send(selection.tracks),
                         onConvert: _canConvert
-                            ? () => _convert([
-                                ...selection.tracks,
-                                ...selection.grey,
-                              ])
+                            ? () => _convert(selection.all)
                             : null,
                         keptAs: _keptAs,
                         listed: [for (final (_, t) in _listed()) t],
@@ -536,9 +550,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 selection: selection,
                 onPlay: () => _play(t),
                 onMenu: () => _trackMenu(t),
-                onGrey: () => _greySheet(t),
                 coming: widget.sync?.coming,
                 onComing: _comingTap,
+                offers: controller.scope == LibraryScope.away,
               );
             },
           ),
@@ -725,13 +739,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               enabled: player != null,
               onTap: () async {
                 Navigator.pop(sheet);
-                final tracks = await browse.albumTracks(a);
-                if (grey.isNotEmpty) {
-                  _snack('${grey.length} not on this phone, skipped.');
-                }
-                if (tracks.isNotEmpty) {
-                  await player!.playTrack(tracks.first, context: tracks);
-                }
+                await _playAll(await browse.albumSongs(a));
               },
             ),
             if (grey.any((t) => t.canGet))
@@ -752,12 +760,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
               enabled: player != null,
               onTap: () async {
                 Navigator.pop(sheet);
-                final tracks = await browse.albumTracks(a);
-                for (final t in tracks) {
-                  player!.queueLast(t);
-                }
+                final n = await queueSongs(
+                  widget.sync,
+                  player!,
+                  await browse.albumSongs(a),
+                  say: _snack,
+                );
+                if (n == 0) return;
                 widget.haptics.trigger('swipe_queue');
-                _snack('Added ${tracks.length} tracks to queue.');
+                _snack('Added $n tracks to queue.');
               },
             ),
             if (target != null)
@@ -821,52 +832,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
-  /// A song this phone lacks: where it is, what it weighs, Keep.
-  void _greySheet(Track t) {
-    final sync = widget.sync;
-    // Mirror brings every song: there is nothing to ask for, or to cancel.
-    final all = sync?.coming.all ?? false;
-    final kept = !all && (sync?.keepHere.isKept(t.songUid) ?? false);
-    showGreySheet(
-      context,
-      t,
-      select: () => selection.enable(t),
-      delete: controller.canWrite && t.songUid != null
-          ? () => _deleteGrey(t)
-          : null,
-      kept: kept,
-      keep: sync == null || t.songUid == null
-          ? null
-          : kept
-          ? () => sync.stopComing([t.songUid!])
-          : () => _keepGrey([t]),
-      keepWhen: sync == null ? null : keepWhenLabel(sync.keepWhen),
-      playsOn: widget.player.value?.computer?.on,
-      play: _streamAction(t),
-      playNext: _streamAction(t, next: true),
-      convert: _canConvert && widget.sync?.isConnected == true
-          ? () => _convert([t])
-          : null,
-      edit: controller.canWrite && t.songUid != null
-          ? () => _edit(EditKind.song, uid: t.songUid, like: t)
-          : null,
-    );
-  }
-
-  /// Play or Play next on a grey song: it streams (5.0 D2.5).
-  VoidCallback? _streamAction(Track t, {bool next = false}) {
-    if (t.songUid == null) return null;
-    final onMac = widget.player.value?.computer?.active == true;
-    if ((next || !onMac) && widget.sync?.streamer == null) return null;
-    return () => streamGrey(
-      widget.sync,
-      widget.player.value,
-      t,
-      next: next,
-      say: _snack,
-    );
-  }
-
   /// "Always keep on this phone" for a song that is here (5.0 D.3): marks
   /// it, or unmarks it. Free up space leaves a marked song alone.
   VoidCallback? _keepAction(Track t) {
@@ -896,9 +861,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         cover: like == null
             ? null
             : (size) => SongCover(
-                path: like.path.isEmpty
-                    ? streamPath(like.songUid ?? '')
-                    : like.path,
+                path: like.playPath,
                 artist: like.artist,
                 album: like.album,
                 size: size,
@@ -925,32 +888,32 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     'not come back.'}',
     );
     if (!ok || !mounted) return;
+    widget.player.value?.removePath(t.playPath);
     _snack(await controller.deleteGreyFromLibrary(t.songUid!));
   }
 
   Future<void> _keepGrey(List<Track> songs) =>
       keepGrey(widget.sync, songs, say: _snack, quiet: true, ask: context);
 
+  /// The menu of a song, here or streamed.
   void _trackMenu(Track t) {
-    final player = widget.player.value;
-    final writable = controller.canWrite;
+    final player = widget.player.value, sync = widget.sync, uid = t.songUid;
+    final writable = controller.canWrite, here = t.onPhone;
+    // Mirror brings every song: there is nothing to ask for, or to cancel.
+    final coming = !here && (sync?.keepHere.isKept(uid) ?? false);
+    final why = here ? null : cannotGet(t);
+    void queue({required bool next}) => unawaited(
+      queueSongs(sync, player!, [t], next: next, say: _snack).then((n) {
+        if (n > 0) widget.haptics.trigger('swipe_queue');
+      }),
+    );
     showTrackMenu(
       context,
       t,
       (
         select: () => selection.enable(t),
-        playNext: player == null
-            ? null
-            : () {
-                player.queueNext(t);
-                widget.haptics.trigger('swipe_queue');
-              },
-        addToQueue: player == null
-            ? null
-            : () {
-                player.queueLast(t);
-                widget.haptics.trigger('swipe_queue');
-              },
+        playNext: player == null ? null : () => queue(next: true),
+        addToQueue: player == null ? null : () => queue(next: false),
         startRadio: player?.autoplay == null
             ? null
             : () {
@@ -958,38 +921,49 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 widget.haptics.trigger('swipe_queue');
               },
         addToPlaylist: writable ? () => _addToPlaylist([t]) : null,
-        removeFromDevice: writable && t.path.isNotEmpty
-            ? () => _removeTrack(t)
-            : null,
-        deleteFromLibrary: writable && t.path.isNotEmpty
+        removeFromDevice: writable && here ? () => _removeTrack(t) : null,
+        deleteFromLibrary: !writable
+            ? null
+            : here
             ? () => _deleteTrack(t)
-            : null,
+            : uid == null
+            ? null
+            : () => _deleteGrey(t),
       ),
-      redownload: widget.onRedownloadTrack == null
+      note: why,
+      downloading: coming && !(sync?.coming.all ?? false),
+      download: here || sync == null || uid == null || sync.coming.all
+          ? null
+          : coming
+          ? () => sync.stopComing([uid])
+          : why == null
+          ? () => _keepGrey([t])
+          : null,
+      redownload: !here || widget.onRedownloadTrack == null
           ? null
           : () => widget.onRedownloadTrack!(t),
       sendLabel: _keepTarget?.label,
-      send: _keepTarget == null ? null : () => _send([t]),
-      kept: widget.sync?.keepHere.isKept(t.songUid) ?? false,
-      keep: _keepAction(t),
-      convert: _canConvert ? () => _convert([t]) : null,
+      send: !here || _keepTarget == null ? null : () => _send([t]),
+      kept: here && (sync?.keepHere.isKept(uid) ?? false),
+      keep: here ? _keepAction(t) : null,
+      convert: here && _canConvert ? () => _convert([t]) : null,
       edit: writable ? () => _editSong(t) : null,
-      sendToFriend: switch (widget.sync?.friends) {
+      sendToFriend: switch (sync?.friends) {
         final f? when cardFriends(f).isNotEmpty => () => sendToFriend(
           context,
           f,
           path: t.path,
-          songUid: t.songUid,
+          songUid: uid,
           what: '“${t.title}”',
         ),
         _ => null,
       },
-      addToShared: switch (widget.sync?.friends) {
+      addToShared: switch (sync?.friends) {
         final f? when canAddShared(f) => () => addToShared(
           context,
           f,
           path: t.path,
-          songUid: t.songUid,
+          songUid: uid,
           what: '“${t.title}”',
         ),
         _ => null,
@@ -1010,14 +984,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   /// library.py `_selection_play`: the selection, in the order it was
   /// picked, played now or added to the queue; selection mode ends.
-  void _selectionPlay({required bool replace}) {
+  Future<void> _selectionPlay({required bool replace}) async {
     final player = _playerOrSnack();
     if (player == null) return;
-    final n = player.playBlock(selection.tracks, replace: replace);
-    if (n > 0) widget.haptics.trigger('swipe_queue');
-    final skipped = selection.grey.length;
+    final picked = selection.all;
     selection.exit();
-    if (skipped > 0) _snack('$skipped not on this phone, skipped.');
+    final rows = await playableNow(widget.sync, player, picked);
+    final n = player.playBlock(rows, replace: replace);
+    if (n > 0) widget.haptics.trigger('swipe_queue');
+    if (n < picked.length) _snack(leftOut(picked.length - n));
   }
 
   /// The Add to Playlist sheet, for one track (the track menu) or the
@@ -1027,7 +1002,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     bool fromSelection = false,
   }) => playlists.addPaths(context, [
     for (final t in tracks)
-      if (t.path.isNotEmpty) t.path,
+      if (t.playPath.isNotEmpty) t.playPath,
   ], onDone: fromSelection ? selection.exit : null);
 
   /// Remove from this device: the file goes, the song stays. Under the
@@ -1094,10 +1069,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
 }
 
 /// library.py `_selection_bar`: cancel, the count, Select all, and what can be
-/// done with the ticked songs, each with its name. Play, Add to Queue, Add to
-/// Playlist and Send to the computer (when [sendTarget] is set) are for songs
-/// here; with nothing ticked but songs this phone lacks, Download is all there
-/// is, and says what it will take.
+/// done with the ticked songs, each with its name. Send to the computer (when
+/// [sendTarget] is set) is for songs here; with nothing ticked but songs this
+/// phone streams, Download is the large button, and says what it will take.
 class _SelectionBar extends StatelessWidget {
   const _SelectionBar({
     required this.selection,
@@ -1148,6 +1122,24 @@ class _SelectionBar extends StatelessWidget {
         ? Row(
             key: const ValueKey('download'),
             children: [
+              for (final (icon, tip, run) in [
+                (Icons.play_arrow_rounded, 'Play', onPlay),
+                (Icons.playlist_add_check_rounded, 'Add to Queue', onQueue),
+                if (canWritePlaylists)
+                  (
+                    Icons.playlist_add_rounded,
+                    'Add to Playlist',
+                    onAddToPlaylist,
+                  ),
+              ])
+                IconButton(
+                  icon: Icon(icon),
+                  color: accent,
+                  tooltip: tip,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: run,
+                ),
+              const SizedBox(width: 4),
               Expanded(
                 child: Tooltip(
                   message: 'Download ${grey.length} to this phone',
@@ -1173,6 +1165,7 @@ class _SelectionBar extends StatelessWidget {
                   icon: const Icon(Icons.autorenew_rounded),
                   color: context.tones.dim,
                   tooltip: 'Convert…',
+                  visualDensity: VisualDensity.compact,
                   onPressed: onConvert,
                 ),
             ],

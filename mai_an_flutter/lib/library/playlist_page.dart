@@ -9,7 +9,6 @@ import '../player/ui/mini_player.dart';
 import '../settings/friend_playlists_ui.dart' show canShare;
 import '../sync/coming.dart';
 import '../sync/friends_phone.dart';
-import '../sync/sync_manager.dart' show CompanionSyncManager;
 import '../ui/anchored_menu.dart';
 import '../ui/frost.dart';
 import '../ui/iphone_sides.dart';
@@ -22,6 +21,7 @@ import 'browse_controller.dart';
 import 'browse_view.dart' show playlistAccent;
 import 'coming_ui.dart';
 import 'grey_actions.dart';
+import 'play_songs.dart';
 import 'playlist_actions.dart';
 import 'playlist_cover.dart';
 import 'playlist_sheets.dart';
@@ -61,8 +61,11 @@ class _PlaylistPageState extends State<PlaylistPage> {
   List<Track> _tracks = const [];
   List<String> _missing = const [];
 
-  /// Songs of the playlist held on another device but not on this phone.
-  List<Track> _grey = const [];
+  /// Those of [_tracks] this phone streams.
+  List<Track> get _away => [
+    for (final t in _tracks)
+      if (!t.onPhone) t,
+  ];
   bool _loaded = false;
   int _seenRevision = -1;
 
@@ -120,10 +123,9 @@ class _PlaylistPageState extends State<PlaylistPage> {
       await browse.refreshIfLive(p);
       p = await browse.playlist(widget.playlistId) ?? p;
     }
-    final (tracks, missing, grey) = await (
+    final (tracks, missing) = await (
       browse.playlistTracks(widget.playlistId),
       browse.missingPaths(widget.playlistId),
-      browse.playlistGrey(widget.playlistId),
     ).wait;
     if (!mounted) return;
     _seenRevision = browse.playlistRevision;
@@ -131,9 +133,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
       _p = p;
       _tracks = tracks;
       _missing = missing;
-      _grey = grey;
       _loaded = true;
-      _selected.removeWhere((s) => !tracks.any((t) => t.path == s));
+      _selected.removeWhere((s) => !tracks.any((t) => t.playPath == s));
     });
   }
 
@@ -160,7 +161,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
     return err;
   }
 
-  List<String> get _order => [for (final t in _tracks) t.path];
+  List<String> get _order => [for (final t in _tracks) t.playPath];
 
   // ── edits ────────────────────────────────────────────────────────────────
 
@@ -183,7 +184,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
     setState(() {
       _tracks = [
         for (final t in _tracks)
-          if (!gone.contains(t.path)) t,
+          if (!gone.contains(t.playPath)) t,
       ];
       _selected.removeAll(gone);
     });
@@ -215,11 +216,11 @@ class _PlaylistPageState extends State<PlaylistPage> {
   void _moveSelected({required bool toTop}) {
     final picked = [
       for (final t in _tracks)
-        if (_selected.contains(t.path)) t,
+        if (_selected.contains(t.playPath)) t,
     ];
     final rest = [
       for (final t in _tracks)
-        if (!_selected.contains(t.path)) t,
+        if (!_selected.contains(t.playPath)) t,
     ];
     setState(() {
       _tracks = toTop ? [...picked, ...rest] : [...rest, ...picked];
@@ -332,7 +333,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                           context,
                           [
                             for (final t in _tracks)
-                              if (_selected.contains(t.path)) t.path,
+                              if (_selected.contains(t.playPath)) t.playPath,
                           ],
                           onDone: () => setState(() {
                             _selecting = false;
@@ -343,7 +344,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                           final n = _selected.length;
                           _remove([
                             for (final t in _tracks)
-                              if (_selected.contains(t.path)) t.path,
+                              if (_selected.contains(t.playPath)) t.playPath,
                           ], what: 'Removed $n ${n == 1 ? 'song' : 'songs'}.');
                           setState(() => _selecting = false);
                         },
@@ -366,7 +367,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
       onPlay: _tracks.isEmpty ? null : () => _play(_tracks),
       onShuffle: _tracks.isEmpty ? null : () => _play(_tracks, shuffle: true),
     );
-    if (_tracks.isEmpty && _missing.isEmpty && _grey.isEmpty) {
+    if (_tracks.isEmpty && _missing.isEmpty) {
       return ListView(
         padding: EdgeInsets.only(top: top),
         children: [
@@ -382,7 +383,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
     return ValueListenableBuilder<PlayerController?>(
       valueListenable: actions.player,
       builder: (context, player, _) => ListenableBuilder(
-        listenable: player ?? browse,
+        listenable: Listenable.merge([player ?? browse, actions.sync?.coming]),
         builder: (context, _) {
           final playing = player?.stopped == false
               ? player?.nowPlaying?.path
@@ -390,7 +391,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
           return SweepSelect<Track>(
             // Picking songs here is for moving and removing them.
             enabled: _editable && _tracks.length > 1,
-            rows: () => [for (final t in _tracks) (t.path, t)],
+            rows: () => [for (final t in _tracks) (t.playPath, t)],
             picking: () => _selecting,
             onStart: _startSweep,
             onSweep: _sweep,
@@ -400,33 +401,29 @@ class _PlaylistPageState extends State<PlaylistPage> {
             insets: EdgeInsets.only(top: top),
             child: ReorderableListView.builder(
               padding: EdgeInsets.only(top: top, bottom: 24),
-              header: header,
+              header: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  header,
+                  if (actions.sync case final sync?)
+                    ComingCard(
+                      sync: sync,
+                      songs: _away,
+                      offer: true,
+                      title: 'Download this playlist',
+                      say: PlaylistActions.sayer(context),
+                      margin: EdgeInsets.fromLTRB(
+                        Tokens.pagePad(context),
+                        0,
+                        Tokens.pagePad(context),
+                        8,
+                      ),
+                    ),
+                ],
+              ),
               footer: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (_grey.isNotEmpty)
-                    _GreySection(
-                      songs: _grey,
-                      sync: actions.sync,
-                      onSong: (t) => showGreySheet(
-                        context,
-                        t,
-                        kept: actions.sync?.keepHere.isKept(t.songUid) ?? false,
-                        keep: switch (actions.sync) {
-                          null => null,
-                          final s when s.keepHere.isKept(t.songUid) =>
-                            () => s.stopComing([t.songUid!]),
-                          _ => () => _keepGrey([t]),
-                        },
-                        keepWhen: actions.sync == null
-                            ? null
-                            : keepWhenLabel(actions.sync!.keepWhen),
-                        select: null,
-                        playsOn: actions.player.value?.computer?.on,
-                        play: _streamAction(t),
-                        playNext: _streamAction(t, next: true),
-                      ),
-                    ),
                   if (_missing.isNotEmpty)
                     _MissingSection(
                       paths: _missing,
@@ -470,11 +467,11 @@ class _PlaylistPageState extends State<PlaylistPage> {
   void _startSweep(Track first) => setState(() {
     _selecting = true;
     _before = {..._selected};
-    _ticks = !_selected.contains(first.path);
+    _ticks = !_selected.contains(first.playPath);
   });
 
   void _sweep(List<Track> covered) {
-    final before = _before, paths = [for (final t in covered) t.path];
+    final before = _before, paths = [for (final t in covered) t.playPath];
     if (before == null || !_selecting) return;
     setState(() {
       _selected
@@ -484,81 +481,91 @@ class _PlaylistPageState extends State<PlaylistPage> {
     });
   }
 
-  /// Play the songs held here; say how many of the playlist are not.
-  void _play(List<Track> tracks, {bool shuffle = false, Track? from}) {
-    final say = PlaylistActions.sayer(context);
-    actions.playTracks(say, tracks, shuffle: shuffle, from: from);
-    if (_grey.isNotEmpty) say(PlaylistActions.notOnPhone(_grey.length));
-  }
+  void _play(List<Track> tracks, {bool shuffle = false, Track? from}) =>
+      unawaited(
+        actions.playTracks(
+          PlaylistActions.sayer(context),
+          tracks,
+          shuffle: shuffle,
+          from: from,
+        ),
+      );
 
-  Future<void> _keepGrey(List<Track> songs) => keepGrey(
+  Future<void> _download(List<Track> songs) => keepGrey(
     actions.sync,
     songs,
     say: PlaylistActions.sayer(context),
     ask: context,
   );
 
-  /// Play or Play next on a grey song: it streams (5.0 D2.5).
-  VoidCallback? _streamAction(Track t, {bool next = false}) {
-    if (t.songUid == null) return null;
-    final onMac = actions.player.value?.computer?.active == true;
-    if ((next || !onMac) && actions.sync?.streamer == null) return null;
-    return () => streamGrey(
-      actions.sync,
-      actions.player.value,
-      t,
-      next: next,
-      say: PlaylistActions.sayer(context),
-    );
-  }
-
   Widget _row(int i, String? playing, {required bool moves}) {
-    final t = _tracks[i];
-    final key = ValueKey(t.path);
+    final t = _tracks[i], sync = actions.sync;
+    final coming = t.onPhone ? null : sync?.coming.of(t.songUid);
+    final key = ValueKey(t.playPath);
     if (_selecting) {
       return SizedBox(
         key: key,
         height: TrackRow.heightOf(context),
         child: SweepRow(
-          id: t.path,
+          id: t.playPath,
           onHold: null,
-          picked: _selected.contains(t.path),
+          picked: _selected.contains(t.playPath),
           builder: (context, _) => TrackRow(
             track: t,
-            playing: t.path == playing,
+            playing: t.playPath == playing,
             moves: moves,
-            selected: _selected.contains(t.path),
+            selected: _selected.contains(t.playPath),
             onTap: () => setState(() {
-              if (!_selected.remove(t.path)) _selected.add(t.path);
+              if (!_selected.remove(t.playPath)) _selected.add(t.playPath);
             }),
           ),
         ),
       );
     }
     final row = SweepRow(
-      id: t.path,
+      id: t.playPath,
       onHold: () => _songMenu(t),
       picked: false,
       builder: (context, onLongPress) => TrackRow(
         track: t,
-        playing: t.path == playing,
+        playing: t.playPath == playing,
         moves: moves,
         onTap: () => _play(_tracks, from: t),
         onLongPress: onLongPress,
-        trailing: !_editable
+        bright: coming != null,
+        trailing: coming == null && !_editable
             ? null
-            : ReorderableDragStartListener(
-                index: i,
-                child: SizedBox(
-                  width: 44,
-                  height: double.infinity,
-                  child: Icon(
-                    Icons.drag_handle_rounded,
-                    color: context.tones.dim,
-                    size: 20,
-                    semanticLabel: 'Move',
-                  ),
-                ),
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (coming != null)
+                    ComingButton(
+                      state: coming,
+                      part: coming == ComingState.now
+                          ? sync!.coming.part
+                          : null,
+                      onTap: comingTap(
+                        sync,
+                        t,
+                        say: PlaylistActions.sayer(context),
+                        ask: context,
+                      ),
+                    ),
+                  if (_editable)
+                    ReorderableDragStartListener(
+                      index: i,
+                      child: SizedBox(
+                        width: 44,
+                        height: double.infinity,
+                        child: Icon(
+                          Icons.drag_handle_rounded,
+                          color: context.tones.dim,
+                          size: 20,
+                          semanticLabel: 'Move',
+                        ),
+                      ),
+                    ),
+                ],
               ),
       ),
     );
@@ -575,7 +582,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
         padding: const EdgeInsets.only(right: 24),
         child: Icon(Icons.remove_circle_outline_rounded, color: danger),
       ),
-      onDismissed: (_) => _remove([t.path], what: 'Removed “${t.title}”.'),
+      onDismissed: (_) => _remove([t.playPath], what: 'Removed “${t.title}”.'),
       child: SizedBox(height: TrackRow.heightOf(context), child: row),
     );
   }
@@ -588,7 +595,15 @@ class _PlaylistPageState extends State<PlaylistPage> {
     if (!_editable || _tracks.length < 2) {
       actions.haptics?.trigger('long_press');
     }
-    final player = actions.player.value;
+    final player = actions.player.value, sync = actions.sync, uid = t.songUid;
+    final say = PlaylistActions.sayer(context);
+    final here = t.onPhone, why = here ? null : cannotGet(t);
+    final coming = !here && (sync?.keepHere.isKept(uid) ?? false);
+    void queue({required bool next}) => unawaited(
+      queueSongs(sync, player!, [t], next: next, say: say).then((n) {
+        if (n > 0) actions.haptics?.trigger('swipe_queue');
+      }),
+    );
     final i = _tracks.indexOf(t);
     showTrackMenu(
       context,
@@ -597,31 +612,30 @@ class _PlaylistPageState extends State<PlaylistPage> {
         select: _editable && _tracks.length > 1
             ? () => setState(() {
                 _selecting = true;
-                _selected.add(t.path);
+                _selected.add(t.playPath);
               })
             : null,
-        playNext: player == null
-            ? null
-            : () {
-                player.queueNext(t);
-                actions.haptics?.trigger('swipe_queue');
-              },
-        addToQueue: player == null
-            ? null
-            : () {
-                player.queueLast(t);
-                actions.haptics?.trigger('swipe_queue');
-              },
+        playNext: player == null ? null : () => queue(next: true),
+        addToQueue: player == null ? null : () => queue(next: false),
         startRadio: player?.autoplay == null
             ? null
             : () => player!.autoplay!.startRadio(t),
         addToPlaylist: actions.canWrite
-            ? () => actions.addPaths(context, [t.path])
+            ? () => actions.addPaths(context, [t.playPath])
             : null,
         removeFromDevice: null,
         deleteFromLibrary: null,
       ),
-      playlistFrom: actions.canWrite
+      note: why,
+      downloading: coming && !(sync?.coming.all ?? false),
+      download: here || sync == null || uid == null || sync.coming.all
+          ? null
+          : coming
+          ? () => sync.stopComing([uid])
+          : why == null
+          ? () => _download([t])
+          : null,
+      playlistFrom: here && actions.canWrite
           ? () => actions.createSmart(context, kind: SmartKind.walk, seed: t)
           : null,
       inPlaylist: (
@@ -630,7 +644,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
             ? () => _moveOne(t, toTop: false)
             : null,
         remove: _editable
-            ? () => _remove([t.path], what: 'Removed “${t.title}”.')
+            ? () => _remove([t.playPath], what: 'Removed “${t.title}”.')
             : null,
       ),
     );
@@ -750,7 +764,11 @@ class _PlaylistPageState extends State<PlaylistPage> {
   /// [_more] songs that go on from the last one by their sound, as autoplay
   /// would, with Undo. A song added by hand steers what comes next.
   Future<void> _moreLikeThese(PlaylistRow p) async {
-    final last = _tracks.last;
+    // Only a song here is analysed.
+    final last = _tracks.lastWhere(
+      (t) => t.onPhone,
+      orElse: () => _tracks.last,
+    );
     final before = _order.toSet();
     setState(() => _addingMore = true);
     try {
@@ -1076,93 +1094,6 @@ class _EmptyPlaylist extends StatelessWidget {
       ],
     ),
   );
-}
-
-/// The playlist's songs this phone has no file of: they stay on the
-/// playlist (every device has it whole) and wait here, grey, until
-/// downloaded.
-class _GreySection extends StatelessWidget {
-  const _GreySection({
-    required this.songs,
-    required this.sync,
-    required this.onSong,
-  });
-  final List<Track> songs;
-  final CompanionSyncManager? sync;
-  final void Function(Track) onSong;
-
-  @override
-  Widget build(BuildContext context) {
-    final sync = this.sync;
-    final say = PlaylistActions.sayer(context);
-    return Padding(
-      padding: const EdgeInsets.only(top: 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
-            child: Text(
-              'Not on this phone (${songs.length})',
-              style: TextStyle(
-                color: context.tones.dim,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-          if (sync != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: ComingCard(
-                sync: sync,
-                songs: songs,
-                offer: true,
-                title: 'Download this playlist',
-                say: say,
-                margin: EdgeInsets.fromLTRB(
-                  Tokens.pagePad(context),
-                  0,
-                  Tokens.pagePad(context),
-                  8,
-                ),
-              ),
-            ),
-          for (final t in songs)
-            SizedBox(
-              height: TrackRow.heightOf(context),
-              child: sync == null
-                  ? TrackRow(track: t, onTap: () => onSong(t))
-                  : ListenableBuilder(
-                      listenable: sync.coming,
-                      builder: (context, _) {
-                        final state = sync.coming.of(t.songUid);
-                        return TrackRow(
-                          track: t,
-                          bright: state != null,
-                          trailing: state == null && !t.canGet
-                              ? null
-                              : ComingButton(
-                                  state: state,
-                                  part: state == ComingState.now
-                                      ? sync.coming.part
-                                      : null,
-                                  onTap: comingTap(
-                                    sync,
-                                    t,
-                                    say: say,
-                                    ask: context,
-                                  ),
-                                ),
-                          onTap: () => onSong(t),
-                        );
-                      },
-                    ),
-            ),
-        ],
-      ),
-    );
-  }
 }
 
 class _MissingSection extends StatelessWidget {

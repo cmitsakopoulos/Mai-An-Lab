@@ -2,7 +2,9 @@ import 'package:sqlite3/sqlite3.dart';
 
 import '../core/db_worker.dart';
 import '../core/py_text.dart';
+import '../stream/stream_path.dart';
 import 'catalogue_sync.dart';
+import 'grey_songs.dart';
 import 'library_compat.dart';
 import 'library_repository.dart';
 
@@ -34,12 +36,13 @@ class PlaylistRow {
   /// `#RRGGBB` from the playlist editor, or null (the default orange).
   final String? color;
 
-  /// `COUNT(pt.track_path)`: playlist_tracks rows, including any whose track
-  /// has gone from the library (the Flet count includes them too).
+  /// The playlist's songs, including any whose track has gone from the
+  /// library (the Flet count includes them too).
   final int trackCount;
 
-  /// The rows whose track is still in the library: what the playlist plays
-  /// and shows. [trackCount] minus these are missing.
+  /// The rows whose track is still in the library, on this phone or on
+  /// another device: what the playlist plays and shows. [trackCount] minus
+  /// these are missing.
   final int present;
   int get missing => trackCount - present;
 
@@ -55,6 +58,15 @@ class PlaylistRow {
       (name == null || name!.isEmpty) ? 'Untitled Playlist' : name!;
 }
 
+/// The songs of playlist `p` that only other devices have a file of.
+const _away =
+    'FROM playlist_entries e JOIN songs s ON s.id = e.song_id '
+    'WHERE e.playlist_id = p.id '
+    'AND EXISTS (SELECT 1 FROM files f WHERE f.song_id = e.song_id) '
+    'AND NOT EXISTS (SELECT 1 FROM files f JOIN locations l '
+    'ON l.id = f.location_id WHERE f.song_id = e.song_id AND l.uid = '
+    "(SELECT value FROM catalogue_meta WHERE key = 'self_location'))";
+
 /// db_manager's order: `name` (A–Z, NOCASE) or anything else (newest
 /// first).
 DbJob<List<PlaylistRow>> allPlaylistsJob(String sortMode) => (db) {
@@ -67,7 +79,9 @@ DbJob<List<PlaylistRow>> allPlaylistsJob(String sortMode) => (db) {
                    COUNT(pt.track_path) AS track_count,
                    COUNT(t.path) AS present, TOTAL(t.duration) AS seconds,
                    (SELECT COUNT(*) FROM playlist_missing m
-                     WHERE m.playlist_id = p.id) AS gone
+                     WHERE m.playlist_id = p.id) AS gone,
+                   (SELECT COUNT(*) $_away) AS away,
+                   (SELECT TOTAL(s.duration) $_away) AS away_seconds
             FROM playlists p
             LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id
             LEFT JOIN tracks t ON t.path = pt.track_path
@@ -79,9 +93,11 @@ DbJob<List<PlaylistRow>> allPlaylistsJob(String sortMode) => (db) {
         name: r['name'] as String?,
         created: r['created'] as int?,
         color: r['color'] as String?,
-        trackCount: (r['track_count'] as int) + (r['gone'] as int),
-        present: r['present'] as int,
-        seconds: (r['seconds'] as num).toDouble(),
+        trackCount:
+            (r['track_count'] as int) + (r['gone'] as int) + (r['away'] as int),
+        present: (r['present'] as int) + (r['away'] as int),
+        seconds: ((r['seconds'] as num) + (r['away_seconds'] as num))
+            .toDouble(),
         rule: r['rule'] as String?,
       ),
   ];
@@ -125,8 +141,38 @@ void _checkName(Database db, String name, {int? except}) {
   if (r.isNotEmpty) throw const PlaylistNameTaken();
 }
 
-/// The song of the file at this phone with [path], or null.
+/// The playlist as the phone plays it: every song that has a file somewhere,
+/// in the playlist's own order, those here and those streamed
+/// (`Track.onPhone`).
+DbJob<List<Track>> songsInPlaylistJob(int playlistId) => (db) {
+  final here = tracksInPlaylistJob(playlistId)(db);
+  final away = [
+    for (final t in greyInPlaylistJob(playlistId)(db))
+      if (t.place != 'Nowhere') t,
+  ];
+  if (away.isEmpty) return here;
+  final byPath = {for (final t in here) t.path: t};
+  final bySong = {for (final t in away) -t.id: t};
+  return [
+    for (final r in db.select(
+      'SELECT e.song_id, (SELECT f.path FROM files f '
+      'WHERE f.song_id = e.song_id AND f.location_id = ? '
+      'ORDER BY f.id LIMIT 1) AS path '
+      'FROM playlist_entries e WHERE e.playlist_id = ? '
+      'ORDER BY e.position, e.id',
+      [phoneLocation(db), playlistId],
+    ))
+      ?byPath[r['path']] ?? bySong[r['song_id']],
+  ];
+};
+
+/// The song named by [path]: that of the file at this phone, or the one
+/// streamed (`song:<uid>`); or null.
 int? _songAt(Database db, String path) {
+  if (streamedSong(path) case final uid?) {
+    final r = db.select('SELECT id FROM songs WHERE uid = ?', [uid]);
+    return r.isEmpty ? null : r.first['id'] as int;
+  }
   final r = db.select(
     'SELECT song_id FROM files WHERE location_id = ? AND path = ?',
     [phoneLocation(db), path],
@@ -196,6 +242,8 @@ DbJob<void> addTracksToPlaylistJob(int playlistId, List<String> paths) =>
                 [playlistId, song],
               );
         if (there.isNotEmpty) continue;
+        // A streamed song that is gone has no file to wait for.
+        if (song == null && streamedSong(p) != null) continue;
         final last = db.select(
           'SELECT MAX(position) AS p FROM ('
           'SELECT position FROM playlist_entries WHERE playlist_id = ?1 '
@@ -217,11 +265,12 @@ DbJob<void> addTracksToPlaylistJob(int playlistId, List<String> paths) =>
     });
 
 DbJob<void> removeTrackFromPlaylistJob(int playlistId, String path) =>
-    (db) => db.execute(
-      'DELETE FROM playlist_entries WHERE playlist_id = ? AND song_id = '
-      '(SELECT song_id FROM files WHERE location_id = ? AND path = ?)',
-      [playlistId, phoneLocation(db), path],
-    );
+    (db) => _removeSong(db, playlistId, path);
+
+void _removeSong(Database db, int playlistId, String path) => db.execute(
+  'DELETE FROM playlist_entries WHERE playlist_id = ? AND song_id = ?',
+  [playlistId, _songAt(db, path)],
+);
 
 /// `move_playlist_track`: [from] and [to] are positions in the playlist as
 /// shown. The moved entry takes a position between its new neighbours, so a
@@ -367,11 +416,7 @@ DbJob<void> removeMissingFromPlaylistJob(int playlistId) =>
 DbJob<void> removeTracksFromPlaylistJob(int playlistId, List<String> paths) =>
     (db) => _transaction(db, () {
       for (final p in paths) {
-        db.execute(
-          'DELETE FROM playlist_entries WHERE playlist_id = ? AND song_id = '
-          '(SELECT song_id FROM files WHERE location_id = ? AND path = ?)',
-          [playlistId, phoneLocation(db), p],
-        );
+        _removeSong(db, playlistId, p);
       }
     });
 

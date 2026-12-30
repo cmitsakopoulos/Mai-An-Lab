@@ -35,7 +35,6 @@ class BrowseList extends StatelessWidget {
     required this.onTrackMenu,
     required this.onAlbumMenu,
     required this.onArtistMenu,
-    required this.onGreyTrack,
     this.coming,
     this.onComing,
     this.onDownload,
@@ -56,9 +55,6 @@ class BrowseList extends StatelessWidget {
 
   /// A long press on an artist.
   final void Function(ArtistRow artist) onArtistMenu;
-
-  /// A song this phone lacks, tapped: where it is, Download.
-  final void Function(Track track) onGreyTrack;
 
   /// The songs on their way here, and a tap on one's download button.
   final ComingSongs? coming;
@@ -280,7 +276,6 @@ class _BrowseRowState extends State<_BrowseRow> {
           selection: _list.selection,
           onPlay: () => _list.onPlayTrack(track, n.context),
           onMenu: () => _list.onTrackMenu(track),
-          onGrey: () => _list.onGreyTrack(track),
           coming: _list.coming,
           onComing: _list.onComing,
         ),
@@ -461,13 +456,6 @@ class _FoldingRowsState extends State<_FoldingRows>
   }
 }
 
-/// "… · 5 not on this phone", or "… · not on this phone" when none of it is.
-String _withGrey(String text, int grey, int here) => grey == 0
-    ? text
-    : here == 0
-    ? '$text  ·  not on this phone'
-    : '$text  ·  $grey not on this phone';
-
 class _GenreTile extends StatelessWidget {
   const _GenreTile({
     required this.genre,
@@ -550,12 +538,9 @@ class _ArtistTile extends StatelessWidget {
       indent: depth * TreeLines.step,
       title: artist.displayName,
       titleLines: 3,
-      subtitle: _withGrey(
-        '${(artist.albumCount ?? 0) + greyAlbums} albums  ·  '
-        '${(artist.trackCount ?? 0) + grey} tracks',
-        grey,
-        artist.trackCount ?? 0,
-      ),
+      subtitle:
+          '${(artist.albumCount ?? 0) + greyAlbums} albums  ·  '
+          '${(artist.trackCount ?? 0) + grey} tracks',
       expanded: expanded,
       trailing: const [],
       onTap: onTap,
@@ -596,12 +581,8 @@ class _AlbumTile extends StatelessWidget {
       titleLines: 3,
       subtitle: grey == 0
           ? '${album.displayArtist}  ·  ${album.trackCount ?? '?'} tracks'
-          : _withGrey(
-              '${album.displayArtist}  ·  '
-              '${(album.trackCount ?? 0) + grey} tracks',
-              grey,
-              album.trackCount ?? 0,
-            ),
+          : '${album.displayArtist}  ·  '
+                '${(album.trackCount ?? 0) + grey} tracks',
       expanded: expanded,
       trailing: [?download],
       onTap: onTap,

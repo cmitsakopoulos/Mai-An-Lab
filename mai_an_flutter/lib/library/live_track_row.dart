@@ -20,9 +20,9 @@ class LiveTrackRow extends StatefulWidget {
     required this.selection,
     required this.onPlay,
     required this.onMenu,
-    required this.onGrey,
     this.coming,
     this.onComing,
+    this.offers = false,
     this.id,
     this.depth = 0,
     this.inAlbum = false,
@@ -35,16 +35,17 @@ class LiveTrackRow extends StatefulWidget {
   final ValueListenable<PlayerController?> player;
   final SelectionController selection;
 
-  /// A tap on a song here, and holding it.
+  /// A tap on the song, and holding it.
   final VoidCallback onPlay, onMenu;
-
-  /// A tap on a song this phone lacks, or holding it.
-  final VoidCallback onGrey;
 
   /// The songs on their way here, for one this phone lacks, and what a tap
   /// on its download button does now.
   final ComingSongs? coming;
   final VoidCallback? Function(Track t)? onComing;
+
+  /// A song this phone streams ends in a button to download it, where the
+  /// list is of what to download. Else only one on its way shows how far.
+  final bool offers;
 
   final int depth;
   final bool inAlbum;
@@ -112,7 +113,10 @@ class _LiveTrackRowState extends State<LiveTrackRow> {
   (bool, bool, bool?, ComingState?, double?) _now() {
     final t = widget.track, p = _player, s = widget.selection;
     final playing =
-        t.onPhone && p != null && !p.stopped && p.nowPlaying?.path == t.path;
+        p != null &&
+        !p.stopped &&
+        t.playPath.isNotEmpty &&
+        p.nowPlaying?.path == t.playPath;
     final coming = t.onPhone ? null : widget.coming?.of(t.songUid);
     return (
       playing,
@@ -129,7 +133,7 @@ class _LiveTrackRowState extends State<LiveTrackRow> {
     final (playing, moves, ticked, coming, part) = _shown;
     return SweepRow(
       id: widget.id ?? SelectionController.keyOf(t),
-      onHold: t.onPhone ? widget.onMenu : widget.onGrey,
+      onHold: widget.onMenu,
       picked: ticked ?? false,
       builder: (context, onLongPress) => TrackRow(
         track: t,
@@ -140,7 +144,9 @@ class _LiveTrackRowState extends State<LiveTrackRow> {
         selected: ticked,
         bright: coming != null,
         trailing:
-            widget.coming != null && !t.onPhone && (t.canGet || coming != null)
+            widget.coming != null &&
+                !t.onPhone &&
+                (coming != null || widget.offers && t.canGet)
             ? ComingButton(
                 state: coming,
                 part: part,
@@ -149,9 +155,7 @@ class _LiveTrackRowState extends State<LiveTrackRow> {
             : null,
         onTap: ticked != null
             ? () => widget.selection.toggle(t)
-            : t.onPhone
-            ? widget.onPlay
-            : widget.onGrey,
+            : widget.onPlay,
         onLongPress: onLongPress,
       ),
     );

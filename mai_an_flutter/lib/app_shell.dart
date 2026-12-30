@@ -16,6 +16,7 @@ import 'downloads/download_queue.dart';
 import 'library/browse_controller.dart';
 import 'library/library_controller.dart';
 import 'library/grey_actions.dart' show allowGreyStream, streamGrey;
+import 'library/play_songs.dart';
 import 'stream/stream_path.dart' show streamPath, streamedSong;
 import 'together/together_screen.dart';
 import 'package:mai_an_core/friends.dart' show friendErrorText;
@@ -566,22 +567,27 @@ class AppShellState extends State<AppShell> {
   }
 
   /// Plays a friend's shared playlist (PLAN_FRIENDS F3) from [index]: the
-  /// songs with a file here as the queue; a grey one streams on its own.
+  /// songs here and those that can stream as the queue.
   Future<void> _playFriendSongs(List<String> uids, int index) async {
     final repo = widget.settings?.sync?.friends?.repository();
     final p = widget.player.value;
     if (repo == null || p == null || uids.isEmpty) return;
     final i = index.clamp(0, uids.length - 1);
     final first = await repo.trackOfSong(uids[i]);
-    if (first == null || first.path.isEmpty) {
+    if (first == null) {
       await _playFriendSong(uids[i], null);
       return;
     }
-    final here = [
-      for (final u in uids)
-        if (await repo.trackOfSong(u) case final t? when t.path.isNotEmpty) t,
-    ];
-    await p.playTrack(first, context: here);
+    await playSong(
+      widget.settings?.sync,
+      p,
+      first,
+      context: [
+        for (final u in uids)
+          if (u == uids[i]) first else ?await repo.trackOfSong(u),
+      ],
+      say: (m) => notifyText('Friends', m),
+    );
   }
 
   /// `_finish_onboarding`'s `restart_ui(target_tab, post_message)`: the
@@ -790,10 +796,15 @@ class AppShellState extends State<AppShell> {
       _snack('Track not found in current view.');
       return;
     }
-    player.playTrack(
-      track,
-      context: lib.visible,
-      generalView: lib.isGeneralView && !lib.closestMatch,
+    unawaited(
+      playSong(
+        widget.settings?.sync,
+        player,
+        track,
+        context: lib.rows,
+        generalView: lib.isGeneralView && !lib.closestMatch,
+        say: _snack,
+      ),
     );
   }
 

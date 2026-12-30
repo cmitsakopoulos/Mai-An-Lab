@@ -42,6 +42,7 @@ import 'library/playlist_undo.dart';
 import 'library/library_controller.dart';
 import 'library/edit_sheet.dart';
 import 'library/library_pictures.dart';
+import 'library/play_songs.dart' show playableNow;
 import 'library/playlist_cover.dart' show coverFileFor;
 import 'library/song_cover.dart' show SongCovers;
 import 'metadata/metadata_service.dart';
@@ -1250,7 +1251,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   }
   // The database open may have repaired paths in the saved iPhone queue.
   if (iphoneDocuments != null && library.repository == null) await loaded;
-  final p = await _startPlayer(dataDir, library, ledger);
+  final p = await _startPlayer(dataDir, library, ledger, sync);
   joinStreams(p, streamer);
   // Now playing's quality and plays-on menus (5.0 D2.7).
   p.copyChoices = (path) async {
@@ -1527,6 +1528,7 @@ Future<PlayerController> _startPlayer(
   String dataDir,
   LibraryController library,
   LedgerDrain? ledger,
+  CompanionSyncManager sync,
 ) async {
   // The first run asks with its reasons (PLAN_ONBOARDING O0); after it,
   // only the dialogs, and all-files access is explained by the shell.
@@ -1543,7 +1545,8 @@ Future<PlayerController> _startPlayer(
     backend: backend,
     store: QueueStore(dataDir),
     prefs: Prefs(dataDir),
-    libraryTracks: () async => library.allTracks,
+    libraryTracks: () =>
+        playableNow(sync, null, [...library.allTracks, ...library.grey]),
     // Re-read per track change, like Flet's reapply_dsp.
     dspConfig: () async => (await AppConfig.load(dataDir)).dsp,
   );

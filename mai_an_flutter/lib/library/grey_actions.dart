@@ -12,7 +12,6 @@ import '../stream/stream_path.dart';
 import '../sync/sync_manager.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
-import 'track_menu.dart';
 import '../ui/choice_menu.dart';
 
 /// Songs this phone lacks (4.5): what a tap on a grey row offers, and
@@ -267,7 +266,7 @@ Future<bool> pickQuality(
 /// next ([next]). Says why when it can't: streaming off, mobile data on
 /// Wi-Fi only, no device that has it reachable. Stream songs alone
 /// decides whether it streams on mobile data (5.3): no second question.
-Future<void> streamGrey(
+Future<bool> streamGrey(
   CompanionSyncManager? sync,
   PlayerController? player,
   Track t, {
@@ -277,13 +276,13 @@ Future<void> streamGrey(
   final uid = t.songUid;
   if (player == null || uid == null || uid.isEmpty) {
     say('Pair with your computer to play songs this phone hasn\'t got.');
-    return;
+    return false;
   }
   // The Mac resolves the song itself. Only a request for playback on the
   // phone needs a streaming plan and data-cost approval here.
   if ((next || player.computer?.active != true) &&
       !await allowGreyStream(sync, uid, t.title, say: say)) {
-    return;
+    return false;
   }
   final remote = player.computer;
   if (remote != null && remote.active && !(next && remote.mirrors)) {
@@ -294,10 +293,11 @@ Future<void> streamGrey(
     } else if (!await remote.select([row], 0)) {
       return streamGrey(sync, player, t, say: say);
     }
-    return;
+    return true;
   }
   player.playStreamed(t, next: next);
   if (next) say('Plays next');
+  return true;
 }
 
 /// Check whether this phone may load a missing song before starting its
@@ -362,141 +362,6 @@ Future<void> playCopy(
   }
   player.playCurrentFrom(uid);
   if (!c.copy.here) say('Playing ${c.title} from ${c.copy.deviceName}');
-}
-
-/// What a tap or long press on a grey row opens: where the song is, Play,
-/// Download (with what it weighs and [keepWhen], when it comes;
-/// Stop keeping when [kept]), Select and (when [delete] is given) Delete
-/// from library. Each action runs after the sheet has closed.
-Future<void> showGreySheet(
-  BuildContext context,
-  Track t, {
-  required VoidCallback? select,
-  VoidCallback? delete,
-  bool kept = false,
-  VoidCallback? keep,
-  String? keepWhen,
-  VoidCallback? play,
-  String? playsOn,
-  VoidCallback? playNext,
-  VoidCallback? convert,
-  VoidCallback? edit,
-}) async {
-  final danger = context.status(const Color(0xFFFF4444));
-  final why = cannotGet(t);
-  final facts = [
-    if (t.format.isNotEmpty) t.format.toUpperCase(),
-    if (t.size != null && t.size! > 0) sizeLabel(t.size!),
-  ].join(' · ');
-  final picked = await showFrostedSheet<VoidCallback>(
-    context: context,
-    showDragHandle: true,
-    isScrollControlled: true,
-    builder: (sheet) => SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TrackMenuCard(track: t),
-            if (convert != null)
-              MenuRow(
-                icon: Icons.autorenew_rounded,
-                title: 'Convert…',
-                onTap: () => Navigator.pop(sheet, convert),
-              ),
-            const SizedBox(height: 6),
-            ListTile(
-              leading: Icon(Icons.cloud_outlined, color: sheet.tones.dim),
-              title: Text(t.place ?? ''),
-              subtitle: Text(
-                why ?? 'Not on this phone yet.',
-                style: TextStyle(color: sheet.tones.dim, fontSize: 12),
-              ),
-            ),
-            if (play != null)
-              ListTile(
-                leading: Icon(
-                  Icons.play_arrow_rounded,
-                  color: sheet.palette.accent,
-                ),
-                title: const Text('Play'),
-                subtitle: Text(
-                  playsOn == null
-                      ? 'Streams it${(t.place ?? '').isEmpty ? '' : ' from ${t.place}'}'
-                      : 'Plays on $playsOn',
-                  style: TextStyle(color: sheet.tones.dim, fontSize: 12),
-                ),
-                onTap: () => Navigator.pop(sheet, play),
-              ),
-            if (playNext != null)
-              ListTile(
-                leading: Icon(
-                  Icons.queue_play_next_rounded,
-                  color: sheet.palette.accent,
-                ),
-                title: Text(
-                  playsOn == null ? 'Play next' : 'Play next on this phone',
-                ),
-                onTap: () => Navigator.pop(sheet, playNext),
-              ),
-            if (keep != null)
-              ListTile(
-                leading: Icon(
-                  kept ? Icons.close_rounded : Icons.download_rounded,
-                  color: sheet.palette.accent,
-                ),
-                title: Text(kept ? 'Cancel download' : 'Download'),
-                subtitle: Text(
-                  kept
-                      ? 'Waiting for it · ${keepWhen ?? 'it comes on its own'}'
-                      : [if (facts.isNotEmpty) facts, ?keepWhen].join(' · '),
-                  style: TextStyle(color: sheet.tones.dim, fontSize: 12),
-                ),
-                enabled: kept || why == null,
-                onTap: kept || why == null
-                    ? () => Navigator.pop(sheet, keep)
-                    : null,
-              ),
-            ListTile(
-              leading: Icon(
-                Icons.checklist_rounded,
-                color: sheet.palette.accent,
-              ),
-              title: const Text('Select…'),
-              subtitle: Text(
-                'Download several songs at once',
-                style: TextStyle(color: sheet.tones.dim, fontSize: 12),
-              ),
-              enabled: select != null,
-              onTap: select == null ? null : () => Navigator.pop(sheet, select),
-            ),
-            if (edit != null)
-              MenuRow(
-                icon: Icons.edit_rounded,
-                title: 'Edit',
-                subtitle: 'Title, artists, album, cover and more',
-                onTap: () => Navigator.pop(sheet, edit),
-              ),
-            if (delete != null)
-              ListTile(
-                leading: Icon(Icons.delete_outline_rounded, color: danger),
-                title: Text(
-                  'Delete from library',
-                  style: TextStyle(color: danger),
-                ),
-                subtitle: Text(
-                  'Removes the song on every device',
-                  style: TextStyle(color: sheet.tones.dim, fontSize: 12),
-                ),
-                onTap: () => Navigator.pop(sheet, delete),
-              ),
-          ],
-        ),
-      ),
-    ),
-  );
-  picked?.call();
 }
 
 /// An artist or a playlist: Edit, and with songs this phone lacks how many,

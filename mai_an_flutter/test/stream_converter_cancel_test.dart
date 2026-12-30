@@ -55,6 +55,15 @@ void main() {
   String song(String name) =>
       (File('${dir.path}/$name.flac')..writeAsStringSync(name)).path;
 
+  /// Until [n] conversions have begun: the files they need are looked at first,
+  /// which takes as long as it takes.
+  Future<void> begun(int n) async {
+    for (var i = 0; i < 500 && going.length < n; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    await pumpEventQueue();
+  }
+
   final cancelled = throwsA(
     isA<RpcException>().having((e) => e.code, 'code', RpcException.cancelled),
   );
@@ -67,13 +76,13 @@ void main() {
       FormatProfile.aac192,
       cancel: skip.future,
     );
-    await pumpEventQueue();
+    await begun(1);
     skip.complete();
     await expectLater(first, cancelled);
     expect(going.single.cancel.isCancelled, isFalse, reason: 'may come back');
 
     final second = conv.convert(song('b'), FormatProfile.aac192);
-    await pumpEventQueue();
+    await begun(2);
     expect(going.first.cancel.isCancelled, isTrue);
     going.last.finish();
     expect(File(await second).readAsStringSync(), 'aac');
@@ -89,7 +98,7 @@ void main() {
       cancel: skip.future,
     );
     final second = conv.convert(song('b'), FormatProfile.aac192);
-    await pumpEventQueue();
+    await begun(2);
     skip.complete();
     await expectLater(first, cancelled);
     expect(going.first.cancel.isCancelled, isTrue);
@@ -102,7 +111,7 @@ void main() {
     final conv = converter(patience: const Duration(milliseconds: 200));
     final a = song('a'), cut = Completer<void>();
     final first = conv.convert(a, FormatProfile.aac192, cancel: cut.future);
-    await pumpEventQueue();
+    await begun(1);
     cut.complete();
     await expectLater(first, cancelled);
     final again = conv.convert(a, FormatProfile.aac192);
@@ -117,14 +126,14 @@ void main() {
     final conv = converter(patience: const Duration(milliseconds: 20));
     final a = song('a'), skip = Completer<void>();
     final first = conv.convert(a, FormatProfile.aac192, cancel: skip.future);
-    await pumpEventQueue();
+    await begun(1);
     skip.complete();
     await expectLater(first, cancelled);
     await Future<void>.delayed(const Duration(milliseconds: 80));
     expect(going.single.cancel.isCancelled, isTrue);
 
     final again = conv.convert(a, FormatProfile.aac192);
-    await pumpEventQueue();
+    await begun(2);
     expect(going, hasLength(2));
     expect(going.last.dst, isNot(going.first.dst));
     going.last.finish();
@@ -136,7 +145,7 @@ void main() {
     final a = song('a'), skip = Completer<void>();
     final first = conv.convert(a, FormatProfile.aac192, cancel: skip.future);
     final second = conv.convert(a, FormatProfile.aac192);
-    await pumpEventQueue();
+    await begun(1);
     skip.complete();
     await expectLater(first, cancelled);
     expect(going.single.cancel.isCancelled, isFalse);

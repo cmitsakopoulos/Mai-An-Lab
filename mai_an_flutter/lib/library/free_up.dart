@@ -82,8 +82,8 @@ Future<void> freeUpSpace(
             const SizedBox(height: 12),
             Text(
               'The longest unplayed go first. Songs you downloaded from '
-              'another device or marked Always keep stay. The songs stay in your library, grey here, and '
-              'can come back from a device that has them.',
+              'another device or marked Always keep stay. The songs stay in your library: they '
+              'stream from a device that has them, and can come back.',
               style: TextStyle(color: dialog.tones.dim, fontSize: 12),
             ),
           ],

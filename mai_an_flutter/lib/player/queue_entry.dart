@@ -31,7 +31,7 @@ class QueueEntry {
   QueueEntry(Map<String, Object?> data) : data = Map.unmodifiable(data);
 
   factory QueueEntry.fromTrack(Track t, {String? source}) => QueueEntry({
-    'path': t.path,
+    'path': t.playPath,
     'track_title': t.title,
     'artist_name': t.artist,
     'album_title': t.album,
