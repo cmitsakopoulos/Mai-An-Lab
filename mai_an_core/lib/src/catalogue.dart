@@ -1652,6 +1652,125 @@ class Catalogue {
     return n;
   }
 
+  /// What an album's name says of its edition ("(Deluxe Edition)", "[2021,
+  /// Reissue with Bonus Track]"). A remaster or a live album is not one: its
+  /// recordings are others.
+  static final _edition = RegExp(
+    r'\s*[\(\[](?![^\)\]]*\b(?:remaster|live|remix|acoustic|demo))'
+    r'[^\)\]]*\b(?:deluxe|reissue|bonus|edition|expanded|explicit)\b'
+    r'[^\)\]]*[\)\]]\s*$',
+    caseSensitive: false,
+  );
+
+  static String _albumProper(Object? album) =>
+      fold('${album ?? ''}'.replaceFirst(_edition, ''));
+
+  /// Whether two songs' artists are one credit written shorter or longer
+  /// ("A" and "A, B, C"). A song without an artist goes by its album's.
+  static bool _sameCredit(Map<String, Object?> a, Map<String, Object?> b) {
+    String credit(Map<String, Object?> s) {
+      final own = fold(s['artist'] as String?);
+      return own.isEmpty ? fold(s['album_artist'] as String?) : own;
+    }
+
+    final x = credit(a), y = credit(b);
+    return x.isNotEmpty &&
+        y.isNotEmpty &&
+        (x == y || x.startsWith('$y ') || y.startsWith('$x '));
+  }
+
+  /// The devices that hold song [id] of their own accord: a file as large as
+  /// one another device had of it before, in the same format, was copied from
+  /// there (a mirror's, a download's) and says nothing.
+  Set<String> _ownHolders(int id) {
+    final files = db.select(
+      'SELECT COALESCE(l.device, l.uid) AS d, f.size, f.codec, f.added '
+      'FROM files f JOIN locations l ON l.id = f.location_id '
+      'WHERE f.song_id = ?',
+      [id],
+    );
+    bool copied(Map<String, Object?> f) => files.any(
+      (o) =>
+          o['d'] != f['d'] &&
+          f['size'] != null &&
+          o['size'] == f['size'] &&
+          o['codec'] == f['codec'] &&
+          o['added'] != null &&
+          f['added'] != null &&
+          (o['added'] as num) < (f['added'] as num),
+    );
+    return {
+      for (final f in files)
+        if (!copied(f)) f['d'] as String,
+    };
+  }
+
+  /// How far apart the lengths of one recording in two formats are, at most,
+  /// where the names alone don't settle it ([_joinSameNamed]).
+  static const _sameLength = 0.5;
+
+  /// Joins songs of two devices that the tags of one file or the other tell
+  /// apart by a detail only: another edition of the album, a longer list of
+  /// artists, no artist at all. The title, the album proper and the length
+  /// (to half a second) must be the same, no two ISRCs may differ, and one
+  /// song only may answer. Looks at every song each time: a copy that comes
+  /// later, or a rule that wasn't there, must not leave a pair for good.
+  int _joinSameNamed({required String author}) {
+    final byTitle = <String, List<Map<String, Object?>>>{};
+    for (final r in db.select(
+      'SELECT id, artist, album_artist, album, isrc, duration, match_key '
+      'FROM songs WHERE duration IS NOT NULL AND album IS NOT NULL '
+      'AND match_key IS NOT NULL ORDER BY id',
+    )) {
+      final title = (r['match_key'] as String).split('\u0000').last;
+      if (title.isNotEmpty) (byTitle[title] ??= []).add(r);
+    }
+    var n = 0;
+    for (final group in byTitle.values) {
+      if (group.length < 2) continue;
+      bool same(Map<String, Object?> a, Map<String, Object?> b) {
+        final x = a['id'] as int, y = b['id'] as int;
+        if (x == y ||
+            ((a['duration'] as num) - (b['duration'] as num)).abs() >
+                _sameLength ||
+            (a['isrc'] != null &&
+                b['isrc'] != null &&
+                a['isrc'] != b['isrc'])) {
+          return false;
+        }
+        final album = _albumProper(a['album']);
+        if (album.isEmpty ||
+            album != _albumProper(b['album']) ||
+            !_sameCredit(a, b)) {
+          return false;
+        }
+        final p = _ownHolders(x), q = _ownHolders(y);
+        return p.isNotEmpty &&
+            q.isNotEmpty &&
+            p.intersection(q).isEmpty &&
+            !_reviewed(x, y, answered: true);
+      }
+
+      final gone = <Object?>{};
+      for (final a in group) {
+        if (gone.contains(a['id'])) continue;
+        final hits = [
+          for (final b in group)
+            if (!gone.contains(b['id']) && same(a, b)) b,
+        ];
+        // Several could be it, from here or from there: not for us to say.
+        if (hits.length != 1 ||
+            group.where((c) => same(hits.single, c)).length != 1) {
+          continue;
+        }
+        _joinSongs(a['id'] as int, hits.single['id'] as int, author: author);
+        gone.addAll([a['id'], hits.single['id']]);
+        n++;
+      }
+    }
+    return n;
+  }
+
   /// Songs that two devices made on their own (a file copied to the phone,
   /// scanned there; the same album ripped twice) may be one recording. Each
   /// song not yet looked at is compared with the songs held only by other
@@ -1662,7 +1781,8 @@ class Catalogue {
   /// A song whose ISRC became known or changed since is looked at again: the
   /// lookup online comes after the scan, and says of many an open review that
   /// the two are one. Files whose exact bytes are known join their song first
-  /// ([_joinKnownBytes]).
+  /// ([_joinKnownBytes]), those told apart by a detail of their tags last
+  /// ([_joinSameNamed]).
   /// Run where the decision should be made once (the Mac); the merges and
   /// reviews reach the others through sync.
   ({int merged, int reviews}) matchAcrossDevices({String author = 'match'}) {
@@ -1746,6 +1866,7 @@ class Catalogue {
           reviews++;
         }
       }
+      merged += _joinSameNamed(author: author);
     });
     return (merged: merged, reviews: reviews);
   }

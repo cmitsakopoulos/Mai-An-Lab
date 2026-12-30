@@ -130,7 +130,7 @@ void main() {
       final y = b.addSong('/m/w.flac', {
         'title': 'W',
         'artist': 'Ann',
-        'album': 'Al (Reissue)',
+        'album': 'Hits',
       }, seconds: other);
       settle([a, b]);
       expect(b.cat.matchAcrossDevices(), (merged: 0, reviews: 1));
@@ -181,6 +181,122 @@ void main() {
       expect(b.cat.matchAcrossDevices(), (merged: 1, reviews: 0));
     });
 
+    /// Song W of the phone and of the computer, by these tags; how many songs
+    /// the matching leaves of them.
+    int pair(
+      Map<String, Object?> phone,
+      Map<String, Object?> computer, {
+      double other = 200.1,
+      void Function()? then,
+    }) {
+      a.addSong('/p/w.m4a', {'title': 'W', ...phone}, seconds: 200);
+      b.addSong('/m/w.flac', {'title': 'W', ...computer}, seconds: other);
+      settle([a, b]);
+      then?.call();
+      b.cat.matchAcrossDevices();
+      b.cat.matchAcrossDevices();
+      settle([a, b]);
+      expect(dump(a), dump(b));
+      return songs(b);
+    }
+
+    const ann = {'artist': 'Ann', 'album': 'Al'};
+
+    test('another edition of the album is the same song', () {
+      expect(
+        pair(ann, {...ann, 'album': 'Al (2021, Reissue with Bonus Track)'}),
+        1,
+      );
+      expect((open(a), open(b)), (0, 0));
+    });
+
+    test('a longer list of artists is the same song', () {
+      expect(pair(ann, {...ann, 'artist': 'Ann, Bob, Cy'}), 1);
+    });
+
+    test('a file without an artist goes by its album artist', () {
+      expect(pair(ann, {'album': 'Al', 'album_artist': 'Ann'}), 1);
+    });
+
+    for (final (what, tags, other) in [
+      ('a remaster', {...ann, 'album': 'Al (Remastered Edition)'}, 200.1),
+      ('a live album', {...ann, 'album': 'Al (Live, Deluxe)'}, 200.1),
+      ('another album', {...ann, 'album': 'Hits'}, 200.1),
+      ('another artist', {...ann, 'artist': 'Annie'}, 200.1),
+      ('no artist at all', {'album': 'Al'}, 200.1),
+      ('another length', {...ann, 'album': 'Al (Deluxe)'}, 201.0),
+    ]) {
+      test('$what is not joined on its own', () {
+        expect(pair(ann, tags, other: other), 2);
+      });
+    }
+
+    test('two ISRCs that differ are not joined on their own', () {
+      expect(
+        pair(
+          {...ann, 'isrc': 'USRC12103089'},
+          {...ann, 'album': 'Al (Deluxe)', 'isrc': 'USRC12103090'},
+        ),
+        2,
+      );
+    });
+
+    test('a pair told apart stays apart whatever its tags', () {
+      final (x, y) = twins();
+      b.cat.keepApart(
+        b.db.select('SELECT id FROM match_review').single['id'] as int,
+      );
+      b.cat.editSong(y, {'album': 'Al (Deluxe)'}, author: 'mac');
+      expect(b.cat.matchAcrossDevices(), (merged: 0, reviews: 0));
+      expect(b.cat.song(x), isNotNull);
+      expect(songs(b), 2);
+    });
+
+    /// The computer also has the phone's file of the song, [size] large.
+    /// It came [after] the phone's by so many seconds.
+    int withCopy(int size, {int after = 60}) => pair(
+      ann,
+      {...ann, 'album': 'Al (Deluxe)'},
+      then: () {
+        for (final d in [a, b]) {
+          d.db.execute(
+            "UPDATE files SET size = 5000, codec = 'M4A', added = 1000 "
+            "WHERE path = '/p/w.m4a'",
+          );
+        }
+        final phones =
+            b.db
+                    .select("SELECT song_id FROM files WHERE path = '/p/w.m4a'")
+                    .single['song_id']
+                as int;
+        final loc =
+            b.db
+                    .select(
+                      "SELECT location_id FROM files WHERE path = '/m/w.flac'",
+                    )
+                    .single['location_id']
+                as int;
+        b.db.execute(
+          'INSERT INTO files (location_id, path, song_id, size, codec, added) '
+          "VALUES (?, '/m/got.m4a', ?, ?, 'M4A', ?)",
+          [loc, phones, size, 1000 + after],
+        );
+      },
+    );
+
+    test('a copy brought from the phone does not keep the pair apart', () {
+      expect(withCopy(5000), 1);
+      expect(files(b), 3);
+    });
+
+    test('two songs of one device\'s own stay apart', () {
+      expect(withCopy(6000), 2);
+    });
+
+    test('so do they when the phone got one of them from there', () {
+      expect(withCopy(5000, after: -60), 2);
+    });
+
     /// The computer of [twins] is replaced: its file, told to be the phone's
     /// song or not, is scanned by the new one.
     Dev replaced({required bool same}) {
@@ -207,7 +323,7 @@ void main() {
       c.addSong('/new/w.flac', {
         'title': 'W',
         'artist': 'Ann',
-        'album': 'Al (Reissue)',
+        'album': 'Hits',
       }, seconds: 205);
       c.cat.matchAcrossDevices();
       c.cat.setFileHash(

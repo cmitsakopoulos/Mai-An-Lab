@@ -8,7 +8,7 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
-## Moving files between devices (T1–T20, 2026-12-30)
+## Moving files between devices (T1–T21, 2026-12-31)
 
 Asked for: as easy to understand as Spotify, and pretty. Songs a phone lacks
 could only be ticked one tap at a time.
@@ -35,6 +35,7 @@ could only be ticked one tap at a time.
 | T18 | Two songs that are one were compared once, right after the scan; the lookup online gave both the same ISRC minutes later and nobody looked again. A song whose ISRC became known since is compared once more, also when the pair waits in To review: same ISRC, name and length (2 s) are joined, a pair told apart stays apart. | `catalogue.dart` (`matchAcrossDevices`), `match_checked.isrc` | computer | Decided on the computer, as before |
 | T19 | A new computer asked again what had been answered on the old one: a file with the exact bytes (SHA-256) of one the household has known joins that file's song, also when the device that had it is forgotten. | `catalogue.dart` (`_joinKnownBytes`), `sync.dart` (`songsByHash`) | computer | As above |
 | T20 | Forget in Settings → Household says how many songs are only on that device, as the Hub's did. | `ui_server.dart`, `page_household.dart` | Companion | – |
+| T21 | A pair told apart only by a detail of the tags stayed two songs: another edition of the album, a longer list of artists, a file without an artist. Joined when title, album proper and length (0.5 s) agree, no two ISRCs differ and one song only answers; a remaster or live album is another recording. A copy a mirror brought from the phone no longer counts as "both on one device, apart on purpose". | `catalogue.dart` (`_joinSameNamed`, `_ownHolders`) | computer | Decided on the computer, as before |
 
 ## FLAC in an M4A (M34, 2026-12-30)
 

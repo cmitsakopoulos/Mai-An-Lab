@@ -761,6 +761,8 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 - **Fewer songs listed twice.** Two copies of a song are compared again once the
   lookup online knows more about them, and a new computer remembers which file
   was which song on the old one instead of asking again.
+  Another edition of the album, a longer list of artists or a missing artist no
+  longer makes a second song of the same recording.
 - **Forgetting a device says what goes with it** (Companion, Settings →
   Household): how many songs are only on it.
 - **Cancel on the Companion's Library page stays cancelled.** The songs used to
