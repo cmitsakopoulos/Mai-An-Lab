@@ -29,7 +29,7 @@ abstract interface class OpusPackets {
 /// function.
 typedef OpusOpener = OpusPackets Function(String path);
 
-/// The phone's Optimised copies for the computer's player (5.3): Opus 256
+/// The phone's Optimised copies for the computer's player (5.3): Opus 192
 /// in an MP4 whose size is known before a packet is made ([OpusMp4]), so a
 /// song goes out while it is still being converted. Lossless files only: no
 /// other says its length to the sample. The last [keep] stay for the parts
@@ -248,7 +248,9 @@ class _Making {
 class NativeOpus implements OpusPackets {
   NativeOpus._(this._lib, this._handle, this.samples);
 
-  static const _second = 50 * OpusMp4.packetBytes;
+  /// A second of packets, as the library makes them: `OpusMp4.packetBytes`
+  /// at 192 kbit/s.
+  static const _second = 50 * 480;
 
   final DynamicLibrary _lib;
   final int _handle;

@@ -1009,7 +1009,7 @@ void main() {
         m.streamer = SongStreamer(
           cache: cache,
           copies: (_) async => [],
-          devices: () => [],
+          devices: ({fill = false}) => [],
           metered: () async => false,
           pref: (_) => null,
           savePref: (_, _) async {},
@@ -1369,14 +1369,14 @@ void main() {
           expect(asked(null), isNull);
           expect(asked(wifi), isNull);
           // Metered, or only the relay: Optimised.
-          expect(asked(data), 'opus_256k');
-          expect(asked(relay), 'opus_256k');
+          expect(asked(data), 'opus_192k');
+          expect(asked(relay), 'opus_192k');
           prefs[StreamQuality.originalsPref] = 'true';
           expect(asked(data), isNull);
-          expect(asked(relay), 'opus_256k');
+          expect(asked(relay), 'opus_192k');
           // The player's pick, wherever the phone is.
           prefs[StreamQuality.pickPref] = 'aac_192k';
-          expect(asked(null), 'opus_256k');
+          expect(asked(null), 'opus_192k');
           m.stop();
           async.flushTimers();
         });
@@ -2401,7 +2401,7 @@ void main() {
                 'duration': 200.0,
               }, here: 'phone'),
             ],
-            devices: () => [
+            devices: ({fill = false}) => [
               StreamDevice(
                 uid: 'mac',
                 name: 'Test Mac',

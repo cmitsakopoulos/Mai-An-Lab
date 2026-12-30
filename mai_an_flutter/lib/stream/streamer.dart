@@ -11,11 +11,14 @@ import 'package:mai_an_core/catalogue.dart'
         StreamActivity,
         SongCopy,
         SongStream,
+        SmallerFor,
         StreamCache,
         StreamDevice,
         StreamFailed,
         StreamNotNow,
         StreamPlan,
+        StreamSmaller,
+        SwapWant,
         QualityMenu,
         StreamQuality,
         StreamStage,
@@ -23,6 +26,7 @@ import 'package:mai_an_core/catalogue.dart'
         StreamWatch,
         cachedCopy,
         convertedCopy,
+        copyAbove,
         copyChoices,
         freeNameFor,
         pickCopy,
@@ -31,9 +35,11 @@ import 'package:mai_an_core/catalogue.dart'
         sameFile,
         streamKey;
 
+import '../data/scan_writes.dart' show ScannedTrack;
 import '../downloads/file_names.dart' show cleanFilename;
 import '../scan/ios_folders.dart';
 import '../scan/library_folder.dart' show iosGrantForOperation;
+import '../sync/swap_copy.dart';
 
 /// The Stream setting (5.0 D2.5): whether a song this phone hasn't got
 /// plays from the device that has it.
@@ -72,7 +78,7 @@ class SongStreamer extends ChangeNotifier {
   SongStreamer({
     required this.cache,
     required this.copies,
-    required this.devices,
+    required List<StreamDevice> Function({bool fill}) devices,
     required this.metered,
     this.songInfo,
     this.myName,
@@ -80,7 +86,8 @@ class SongStreamer extends ChangeNotifier {
     this.serverUid,
     required Object? Function(String) pref,
     required Future<void> Function(String, String) savePref,
-  }) : _pref = pref,
+  }) : _reach = devices,
+       _pref = pref,
        _savePref = savePref;
 
   final StreamCache cache;
@@ -113,7 +120,14 @@ class SongStreamer extends ChangeNotifier {
   static Duration linkWait = const Duration(seconds: 8);
 
   final Future<List<SongCopy>> Function(String uid) copies;
-  final List<StreamDevice> Function() devices;
+  final List<StreamDevice> Function({bool fill}) _reach;
+
+  /// The devices a song can stream from now. One whose music drive is away
+  /// is asked for its smaller copies ([smaller]).
+  List<StreamDevice> devices() => smaller.of(_reach());
+
+  /// The computers that lately couldn't send a file itself.
+  final smaller = SmallerFor();
   final Future<bool> Function() metered;
   final Object? Function(String) _pref;
   final Future<void> Function(String, String) _savePref;
@@ -404,12 +418,19 @@ class SongStreamer extends ChangeNotifier {
       if (all.any((c) => c.here)) return false;
       if ((await keep([uid], format: format)).contains(uid)) return true;
     }
-    final devs = devices();
+    final devs = _reach(fill: true);
     final p = planFill(all, devices: devs, target: format);
+    // This phone makes no Opus file itself: a computer does, or the song
+    // waits for one that can, rather than come many times as large.
+    if (format.isOpus && p.variant == null && copyAbove(p.copy!, format)) {
+      throw StreamNotNow(
+        '${p.copy!.deviceName} can\'t make the ${format.shortLabel} copy now',
+      );
+    }
     try {
       return await _fillWith(uid, p, format);
     } on StreamFailed catch (e) {
-      if (p.variant == null || StreamNotNow.by(e)) rethrow;
+      if (p.variant == null || format.isOpus || StreamNotNow.by(e)) rethrow;
       // The device couldn't make the smaller copy: the file as it is, made
       // smaller here when it is kept.
       debugPrint('Fill: converted copy failed, the original: $e');
@@ -427,6 +448,13 @@ class SongStreamer extends ChangeNotifier {
   static Duration fillWait = const Duration(seconds: 1);
 
   Future<bool> _fillWith(String uid, StreamPlan p, FormatProfile f) async {
+    await _bring(p);
+    if (p.variant == null) return (await keep([uid], format: f)).contains(uid);
+    return _keepWhole(uid, p.key, convertedCopy(p.copy!, f));
+  }
+
+  /// Fetches [p] into the cache whole, in the background.
+  Future<void> _bring(StreamPlan p) async {
     final key = p.key;
     if (key == _playing || key == _ahead) {
       throw const StreamNotNow('Playing now: kept once it is whole');
@@ -452,8 +480,94 @@ class SongStreamer extends ChangeNotifier {
     } finally {
       cache.busy.remove(key);
     }
-    if (p.variant == null) return (await keep([uid], format: f)).contains(uid);
-    return _keepWhole(uid, key, convertedCopy(p.copy!, f));
+  }
+
+  // ── Smaller files here (5.3) ──
+
+  /// Whether the player needs the file at this path, which gets another
+  /// name ([moves]) or keeps it. Set by main.
+  bool Function(String path, {required bool moves})? inUse;
+
+  File get _swapNote => File('${cache.dir.path}.swap');
+
+  /// Clears up after a [swap] the app was stopped in ([mendSwap]).
+  Future<String?> mendSwaps(Future<bool> Function(String path) listed) =>
+      mendSwap(_swapNote, listed);
+
+  /// Puts a copy in [format] in the place of the larger file here [w] names.
+  /// A connected computer has to hold the lossless file, which is asked for
+  /// first, and makes the copy from it; the file here goes only once the copy
+  /// is here whole and [commit] has listed it ([swapCopy]). Returns the new
+  /// path. Throws [StreamNotNow] when it can't be done now, and
+  /// [SwapRefused] or [StreamFailed] when it can't be done.
+  Future<String> swap(
+    SwapWant w, {
+    required FormatProfile format,
+    required Future<void> Function(ScannedTrack track) commit,
+  }) async {
+    final moves = !w.path.endsWith('.${format.extension}');
+    void unused() {
+      if (inUse?.call(w.path, moves: moves) ?? false) {
+        throw const StreamNotNow('The player needs the file now');
+      }
+    }
+
+    unused();
+    final all = await copies(w.uid);
+    final here = [
+      for (final c in all)
+        if (c.here) c,
+    ];
+    if (here.length != 1 || here.single.path != w.path) {
+      throw const SwapRefused('The library changed meanwhile');
+    }
+    final devs = _reach(fill: true);
+    for (final d in devs) {
+      if (!d.connected || d.fetchConverted == null) continue;
+      final c = all
+          .where(
+            (c) =>
+                !c.here &&
+                c.device == d.uid &&
+                c.lossless &&
+                copyAbove(c, format) &&
+                (c.size ?? 0) > 0 &&
+                c.duration != null &&
+                (c.duration! - w.duration).abs() <= 2,
+          )
+          .firstOrNull;
+      if (c == null) continue;
+      // The lossless file itself, not only a copy made from it before: its
+      // last bytes are read where it is.
+      final size = c.size!;
+      final end = await d.fetch(c, size - 1, 1);
+      if (end.total != size || end.bytes.length != 1) {
+        throw SwapRefused('${d.name} no longer has the file it lists');
+      }
+      final p = planFill([c], devices: [d], target: format);
+      if (p.variant == null) continue;
+      await _bring(p);
+      final made = await cache.finished(p.key);
+      if (made == null) throw const StreamFailed('The copy is not whole');
+      try {
+        unused();
+        final path = await swapCopy(
+          made: made,
+          old: w.path,
+          size: w.size,
+          seconds: w.duration,
+          format: format,
+          note: _swapNote,
+          commit: commit,
+        );
+        await scan?.call(path);
+        if (path != w.path) await scan?.call(w.path);
+        return path;
+      } finally {
+        await cache.drop(p.key);
+      }
+    }
+    throw const StreamNotNow('No computer that holds it lossless is in reach');
   }
 
   /// Keeps the cache entry [key], whole, as the song [uid]'s file [as]:
@@ -513,7 +627,7 @@ class SongStreamer extends ChangeNotifier {
   /// Songs streaming as a converted copy now (5.3 R7), with its label.
   final Map<String, String> _converted = {};
 
-  /// What the song [uid] streams as, "Opus 256", when it isn't the file as
+  /// What the song [uid] streams as, "Opus 192", when it isn't the file as
   /// it is (5.3).
   String? playsAs(String uid) => pinned(uid) == null ? _converted[uid] : null;
 
@@ -799,6 +913,8 @@ class SongStreamer extends ChangeNotifier {
     _streams[_playing]?.stopReadAhead();
     _playing = key;
     final asked = <String>{};
+    final away = smaller.noted;
+    var small = false;
     SongStream s;
     while (true) {
       try {
@@ -813,11 +929,25 @@ class SongStreamer extends ChangeNotifier {
         break;
       } catch (e) {
         final as = p.variant;
-        if (as == null) rethrow;
+        // The drive with the file is away: the computer's smaller copy
+        // plays, or another device's, whatever was asked for (5.3).
+        if (as == null && !small && smaller.noted != away) {
+          small = true;
+          cache.busy.remove(key);
+          if (pinned(uid) != null) unpin();
+          p = (await prepare(uid)).plan;
+          _playsFrom(uid, p);
+          if (p.localPath != null) return (p, null);
+          key = p.key;
+          cache.busy.add(key);
+          _playing = key;
+          continue;
+        }
+        if (as == null || StreamSmaller.by(e)) rethrow;
         asked.add(as);
         debugPrint('Optimised as $as failed: $e');
         cache.busy.remove(key);
-        // A computer from before Opus makes AAC instead; one that can make
+        // A computer without Opus makes AAC instead; one that can make
         // neither sends the file as it is, which may pause on this link
         // (5.3 R7).
         var next = (await prepare(uid)).plan;

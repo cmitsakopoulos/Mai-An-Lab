@@ -30,7 +30,7 @@ export function relayPlace(host) {
 
 export const msText = v => v == null ? '' : v < 1 ? '<1 ms' : Math.round(v) + ' ms';
 export const rateText = r => r == null || r <= 0 ? '' : size(r) + '/s';
-export const keepFormatLabel = w => ({original: 'Original', flac_16: 'CD', cd: 'CD', aac_320k: 'High', mp3: 'High', aac_256k: 'AAC 256', aac_192k: 'AAC 192'}[w] || 'Original');
+export const keepFormatLabel = w => ({original: 'Original', flac_16: 'CD', cd: 'CD', aac_320k: 'High', mp3: 'High', aac_256k: 'AAC 256', aac_192k: 'AAC 192', opus_256k: 'Opus 256', opus_192k: 'Opus 192', opus_160k: 'Opus 160'}[w] || 'Original');
 
 const W = 760, H = 360, CX = W / 2, CY = H / 2 - 6;
 const ROLE_ICON = {phone: 'phone', companion: 'chip', server: 'disk'};

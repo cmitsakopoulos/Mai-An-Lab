@@ -426,7 +426,6 @@ void main() {
 
       final sizesByFormat = <FormatProfile, int>{};
 
-      // Mirror at lower res (5.3 H2): the only choice that converts.
       await keepHere.setMode(KeepMode.all);
       for (final format in [FormatProfile.high, FormatProfile.aac256, FormatProfile.aac192]) {
         await keepHere.setFormat(format);

@@ -47,8 +47,8 @@ class KeptArea {
 }
 
 /// A comparable quality number for a file's facts: lossy files by their
-/// kbps, lossless ones above every lossy one, by bit depth then sample
-/// rate.
+/// kbps, Opus as the AAC it sounds like, lossless ones above every lossy
+/// one, by bit depth then sample rate.
 int fileTier(Map<String, Object?> q) {
   if (isLosslessFile(q)) {
     return _lossless(
@@ -56,8 +56,12 @@ int fileTier(Map<String, Object?> q) {
       (q['sample_rate'] as num?)?.toInt() ?? 44100,
     );
   }
-  return (q['bitrate'] as num?)?.toInt() ?? 0;
+  final kbps = (q['bitrate'] as num?)?.toInt() ?? 0;
+  return audioFormatOf(q) == 'opus' ? _likeAac(kbps) : kbps;
 }
+
+/// Opus 192 sounds about like AAC at 256.
+int _likeAac(int opusKbps) => opusKbps * 4 ~/ 3;
 
 /// [fileTier] of copy [c].
 int copyTier(SongCopy c) => fileTier({
@@ -70,9 +74,7 @@ int copyTier(SongCopy c) => fileTier({
 /// [fileTier] of what format [f] makes; the original is above everything.
 int formatTier(FormatProfile f) {
   if (!f.transcodes) return 1 << 40;
-  // Opus 256 sounds like AAC or MP3 at 320: made from those it would only
-  // lose, and save little.
-  if (f == FormatProfile.opus256) return 320;
+  if (f.isOpus) return _likeAac(f.bitrateKbps!);
   if (f.isLossy) return f.bitrateKbps ?? 256;
   return _lossless(f.bitDepth ?? 16, f.sampleRate ?? f.maxSampleRate ?? 44100);
 }
@@ -87,12 +89,13 @@ bool clearlyAbove(int a, int b) {
 }
 
 /// Whether converting a file with facts [q] to [f] makes it smaller:
-/// [f] converts, and the file is clearly above what [f] makes.
+/// [f] converts, and the file is clearly above what [f] makes. Opus is made
+/// from lossless files only: from an MP3 or an AAC it would lose twice.
 /// A lossless file whose bit depth or sample rate isn't known yet counts
 /// as above a lossless [f]: converting one that wasn't costs time, not
 /// quality.
 bool aboveFormat(Map<String, Object?> q, FormatProfile f) {
-  if (!f.transcodes) return false;
+  if (!f.transcodes || (f.isOpus && !isLosslessFile(q))) return false;
   if (!f.isLossy &&
       isLosslessFile(q) &&
       (q['bit_depth'] == null || q['sample_rate'] == null)) {
@@ -100,6 +103,13 @@ bool aboveFormat(Map<String, Object?> q, FormatProfile f) {
   }
   return clearlyAbove(fileTier(q), formatTier(f));
 }
+
+/// Whether a device that keeps its songs as [f] has a file with facts [q]
+/// converted: a lossless one above [f]. An MP3 or AAC is kept as it is,
+/// whatever [f]: a second conversion loses what the first left. (Streaming
+/// may still make one smaller, for the moment it plays: [aboveFormat].)
+bool convertsToKeep(Map<String, Object?> q, FormatProfile f) =>
+    isLosslessFile(q) && aboveFormat(q, f);
 
 /// Whether a kept file with facts [old], which the fill just replaced by a
 /// better copy kept as [keptAs], may be deleted: a lossy one may; a
@@ -212,7 +222,7 @@ int keptAbove(
     'AND COALESCE(l.device, l.uid) = ?',
     [kept.location, like, device],
   )) {
-    if (aboveFormat(f, target) && seen.add(f['song_id'] as int)) n++;
+    if (convertsToKeep(f, target) && seen.add(f['song_id'] as int)) n++;
   }
   return n;
 }
@@ -239,14 +249,24 @@ SongCopy convertedCopy(SongCopy c, FormatProfile f) {
     locationKind: c.locationKind,
     locationUid: c.locationUid,
     root: c.root,
-    codec: f.isLossy ? 'AAC' : 'FLAC',
+    codec: f.isOpus
+        ? 'OPUS'
+        : f.isLossy
+        ? 'AAC'
+        : 'FLAC',
     bitrate: f.isLossy ? f.bitrateKbps : null,
-    sampleRate: rate == null || cap == null || rate <= cap ? rate : cap,
+    sampleRate: f.isOpus || rate == null || cap == null || rate <= cap
+        ? (f.isOpus ? cap : rate)
+        : cap,
     bitDepth: f.isLossy ? null : f.bitDepth,
     duration: c.duration,
     here: c.here,
   );
 }
+
+/// [StreamPlan.key] of a fill's copy of [c] converted to [f].
+String fillKey(SongCopy c, FormatProfile f) =>
+    StreamPlan(copy: c, variant: f.wire, toKeep: true).key;
 
 /// How one song is filled (5.3 H3): the best copy a connected device
 /// holds; when [target] would make that copy smaller and its device can
@@ -290,10 +310,11 @@ StreamPlan planFill(
     'sample_rate': c.sampleRate,
     'bit_depth': c.bitDepth,
   };
-  if (holder?.fetchConverted case final conv? when aboveFormat(q, target)) {
+  if (holder?.fetchConverted case final conv? when convertsToKeep(q, target)) {
     return StreamPlan(
       copy: c,
       variant: target.wire,
+      toKeep: true,
       sources: [
         RangeSource(
           holder!.uid,

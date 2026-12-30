@@ -3,19 +3,11 @@ import 'dart:convert';
 import 'package:mai_an_core/catalogue.dart'
     show FormatProfile, KeepMode, parseDeviceKeepFormat;
 
-/// Sync this device (5.3 H2): the one choice of what a device holds.
-/// Whether the rest streams, and on mobile data, is Stream songs alone.
+/// What this device keeps (5.3 H2); in which quality is asked apart
+/// ([KeepHere.format]). Whether the rest streams, and on mobile data, is
+/// Stream songs alone.
 enum SyncChoice {
-  mirror(
-    'mirror',
-    'Mirror',
-    'Every song in the library, kept here as the original file.',
-  ),
-  mirrorLower(
-    'lower',
-    'Mirror at lower res',
-    'Every song in the library, kept here converted smaller.',
-  ),
+  mirror('mirror', 'Mirror', 'Every song in the library is kept here.'),
   independent(
     'independent',
     'Independent',
@@ -24,8 +16,7 @@ enum SyncChoice {
 
   const SyncChoice(this.wire, this.label, this.line);
 
-  /// The name on the wire, as the Companion's (`mirror`, `lower`,
-  /// `independent`).
+  /// The name on the wire, as the Companion's (`mirror`, `independent`).
   final String wire;
   final String label;
   final String line;
@@ -34,20 +25,12 @@ enum SyncChoice {
     (c) => c.wire == v,
     orElse: () => throw ArgumentError.value(v, 'choice'),
   );
-
-  /// The qualities Mirror at lower res offers, smallest last.
-  static const lowerFormats = [
-    FormatProfile.cd,
-    FormatProfile.high,
-    FormatProfile.aac256,
-    FormatProfile.aac192,
-  ];
 }
 
 /// What this phone keeps of the shared library (5.0 D.3, 5.3 H2): its
-/// [SyncChoice], stored as a keep mode (`all` for both Mirrors, `picked`
-/// for Independent) and a keep format (the lower-res quality), and the
-/// songs marked "Keep on this phone". The format syncs through the phone's
+/// [SyncChoice], stored as a keep mode (`all` for Mirror, `picked` for
+/// Independent), the quality songs that come are kept in, and the songs
+/// marked "Keep on this phone". The quality syncs through the phone's
 /// device record.
 class KeepHere {
   KeepHere(this._read, this._write);
@@ -63,7 +46,10 @@ class KeepHere {
 
   static const modePref = 'library_keep_mode';
   static const keepPref = 'library_keep';
-  static const formatPref = 'library_keep_format';
+  static const qualityPref = 'library_quality';
+
+  /// The quality of Mirror at lower res, which is Mirror with a quality now.
+  static const _oldFormatPref = 'library_keep_format';
 
   /// Unset reads as What I mark: Independent is the default. The old Only
   /// what I add (Streamed) folds into it (5.3 H2): with nothing marked the
@@ -76,31 +62,31 @@ class KeepHere {
 
   Future<void> setMode(KeepMode m) => _write(modePref, m.name);
 
-  /// The keep format as stored: the lower-res quality, or Original.
-  FormatProfile get storedFormat => parseDeviceKeepFormat(_read(formatPref));
+  /// What this device holds (5.3 H2).
+  SyncChoice get choice =>
+      mode == KeepMode.all ? SyncChoice.mirror : SyncChoice.independent;
 
-  /// What this device holds (5.3 H2). An old Hybrid with a smaller format
-  /// reads as Independent: its files stay as they are.
-  SyncChoice get choice => mode != KeepMode.all
-      ? SyncChoice.independent
-      : storedFormat == FormatProfile.original
-      ? SyncChoice.mirror
-      : SyncChoice.mirrorLower;
-
-  /// The format songs are kept here in: the chosen quality under Mirror at
-  /// lower res, otherwise the original file.
-  FormatProfile get format => choice == SyncChoice.mirrorLower
-      ? storedFormat
-      : FormatProfile.original;
-
-  /// The quality Mirror at lower res uses: the one chosen last, AAC 256 at
-  /// first.
-  FormatProfile get lowerFormat => storedFormat == FormatProfile.original
-      ? FormatProfile.aac256
-      : storedFormat;
+  /// The quality the songs that come here are kept in, from their lossless
+  /// files; an MP3 or AAC stays as it is. Files here already aren't touched
+  /// ([swapPref] does that, when asked).
+  FormatProfile get format {
+    final v = _read(qualityPref);
+    if (v is String && v.isNotEmpty) return parseDeviceKeepFormat(v);
+    return mode == KeepMode.all
+        ? parseDeviceKeepFormat(_read(_oldFormatPref))
+        : FormatProfile.original;
+  }
 
   Future<void> setFormat(FormatProfile f) =>
-      _write(formatPref, parseDeviceKeepFormat(f).wire);
+      _write(qualityPref, parseDeviceKeepFormat(f).wire);
+
+  static const swapPref = 'library_swap';
+
+  /// Whether larger files here give way to copies in [format]. Off until
+  /// it is turned on.
+  bool get swap => _read(swapPref) == 'on';
+
+  Future<void> setSwap(bool on) => _write(swapPref, on ? 'on' : 'off');
 
   Set<String> get keep {
     final v = _read(keepPref);

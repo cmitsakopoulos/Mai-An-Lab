@@ -156,6 +156,22 @@ List<Map<String, Object?>> fillWantedJob(
     {'uid': w.uid, 'why': w.why.name, 'replaces': w.replaces},
 ];
 
+/// What this phone holds and what its choice comes to ([keepLook]), as JSON.
+Map<String, Object?> keepLookJob(
+  Database db,
+  String mode,
+  List<String> keep,
+  String target,
+  List<String> formats,
+) => keepLook(
+  catalogueOf(db),
+  device: syncEngineOf(db).deviceUid,
+  mode: KeepMode.parse(mode),
+  keep: keep.toSet(),
+  target: parseDeviceKeepFormat(target),
+  formats: [for (final f in formats) parseDeviceKeepFormat(f)],
+).toJson();
+
 /// Of the files [ids] the fill replaced by a better kept copy (5.3 H3),
 /// the paths of this phone's own that may go: [mayDropReplaced] with the
 /// keep format [keptAs]. The caller deletes them, then their rows.

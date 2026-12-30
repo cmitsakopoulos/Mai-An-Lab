@@ -85,7 +85,7 @@ void main() {
         SongStreamer(
             cache: cache,
             copies: (_) async => copies,
-            devices: () => [
+            devices: ({fill = false}) => [
               StreamDevice(
                 uid: 'mac',
                 name: 'Studio Mac',
@@ -143,7 +143,7 @@ void main() {
     expect(await cache.usage(), 0);
   });
 
-  test('under Mirror at lower res the device converts it and the smaller '
+  test('kept in a smaller quality the device converts it and the smaller '
       'copy is kept, with the format\'s facts', () async {
     final f = make(copies: [flac]);
     expect(await f.st.fill('s1', format: FormatProfile.high), isTrue);

@@ -297,7 +297,7 @@ class TranscodeCapabilities {
   /// Non-transcoding profiles ([FormatProfile.original], [FormatProfile.hiRes])
   /// return `false` because they pass through untouched.
   bool canEncodeLocally(FormatProfile profile) {
-    if (!profile.transcodes) return false;
+    if (!profile.transcodes || profile.isOpus) return false;
     if (profile == FormatProfile.cd) return supportsFlacEncode;
     if (profile == FormatProfile.aacVbr) return supportsAacVbr;
     final kbps = profile.bitrateKbps;
@@ -343,7 +343,7 @@ class TranscodeCapabilities {
           ? '16-bit FLAC (Companion converts hi-res; iPhone keeps lossless as-is)'
           : '16-bit FLAC (Companion converts hi-res; phone keeps lossless as-is)';
     }
-    return '${profile.subtitle} (available on a computer)';
+    return '${profile.subtitle} (made by a computer)';
   }
 
   /// Truthful subtitle for download quality sheets.

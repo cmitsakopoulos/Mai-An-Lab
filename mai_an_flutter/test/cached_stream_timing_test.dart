@@ -188,7 +188,7 @@ void main() {
         }, here: 'phone'),
       ];
     },
-    devices: () => [
+    devices: ({fill = false}) => [
       StreamDevice(
         uid: 'mac',
         name: 'Studio Mac',

@@ -222,6 +222,11 @@ class StreamCache {
     }
   }
 
+  /// Forgets [key], unless it is in use.
+  Future<void> drop(String key) async {
+    if (!busy.contains(key)) await _delete(key);
+  }
+
   Future<void> _delete(String key) async {
     _open.remove(key);
     for (final ext in const ['json', 'json.part', 'data']) {

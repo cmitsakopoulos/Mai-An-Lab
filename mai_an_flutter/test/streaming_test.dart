@@ -125,7 +125,7 @@ void main() {
         copies: (uid) async => [
           copy(file: 1, device: 'mac', size: 3000, sha: shaOf(file)),
         ],
-        devices: () => [
+        devices: ({fill = false}) => [
           StreamDevice(
             uid: 'mac',
             name: 'Studio Mac',
@@ -177,7 +177,7 @@ void main() {
             sampleRate: 96000,
           ),
         ],
-        devices: () => [
+        devices: ({fill = false}) => [
           StreamDevice(
             uid: 'mac',
             name: 'Studio Mac',
@@ -254,7 +254,7 @@ void main() {
                 sha: shaOf(file),
               ),
             ],
-            devices: () => [
+            devices: ({fill = false}) => [
               StreamDevice(
                 uid: 'mac',
                 name: 'Studio Mac',
@@ -457,7 +457,7 @@ void main() {
       final streamer = SongStreamer(
         cache: cache,
         copies: (_) async => [copy(file: 1, device: 'mac', sha: sha)],
-        devices: () => [
+        devices: ({fill = false}) => [
           StreamDevice(
             uid: 'mac',
             name: 'Studio Mac',
@@ -506,7 +506,7 @@ void main() {
       final streamer = SongStreamer(
         cache: cache,
         copies: (uid) async => [uid == 'a' ? ca : cb],
-        devices: () => [
+        devices: ({fill = false}) => [
           StreamDevice(
             uid: 'mac',
             name: 'Studio Mac',
@@ -568,7 +568,7 @@ void main() {
                 path: '/m/$uid.flac',
               ),
           ],
-          devices: () => [
+          devices: ({fill = false}) => [
             if (up)
               StreamDevice(
                 uid: 'mac',
@@ -775,7 +775,7 @@ void main() {
         copies: (uid) async => [
           copy(file: 1, device: 'mac', size: 2000, sha: shaOf(file)),
         ],
-        devices: () => devices,
+        devices: ({fill = false}) => devices,
         metered: () async => metered,
         pref: (k) => prefs[k],
         savePref: (k, v) async => prefs[k] = v,
@@ -838,7 +838,7 @@ void main() {
             copies: (uid) async => [
               copy(file: 1, device: 'mac', size: 2000, sha: 'aa'),
             ],
-            devices: () => devices,
+            devices: ({fill = false}) => devices,
             metered: () async => false,
             pref: (k) => prefs[k],
             savePref: (k, v) async => prefs[k] = v,
@@ -891,7 +891,7 @@ void main() {
     final st = SongStreamer(
       cache: cache,
       copies: (uid) async => [hi, mine, away],
-      devices: () => [
+      devices: ({fill = false}) => [
         StreamDevice(
           uid: 'mac',
           name: 'Studio Mac',
@@ -953,7 +953,7 @@ void main() {
     final st = SongStreamer(
       cache: cache,
       copies: (uid) async => [mac, srv],
-      devices: () => devices,
+      devices: ({fill = false}) => devices,
       metered: () async => false,
       serverUid: () => server,
       pref: (k) => prefs[k],
@@ -999,7 +999,7 @@ void main() {
         SongStreamer(
             cache: cache,
             copies: (uid) async => [mac],
-            devices: () => const [],
+            devices: ({fill = false}) => const [],
             metered: () async => net.metered,
             pref: (k) => prefs[k],
             savePref: (k, v) async => prefs[k] = v,
@@ -1082,7 +1082,7 @@ void main() {
                 sha: shaOf(bytesOf(3000, uid.codeUnitAt(0))),
               ),
             ],
-            devices: () => [
+            devices: ({fill = false}) => [
               StreamDevice(
                 uid: 'mac',
                 name: 'Studio Mac',
@@ -1117,9 +1117,9 @@ void main() {
       'its waits are said by name (5.3)', () async {
     final file = bytesOf(3000, 5), lite = bytesOf(900, 6);
     for (final (makes, asked, label) in [
-      ({'opus_256k', 'aac256'}, ['opus_256k'], 'Opus 256'),
-      ({'aac256'}, ['opus_256k', 'aac256'], 'AAC 256'),
-      (<String>{}, ['opus_256k', 'aac256'], null),
+      ({'opus_192k', 'aac256'}, ['opus_192k'], 'Opus 192'),
+      ({'aac256'}, ['opus_192k', 'aac256'], 'AAC 256'),
+      (<String>{}, ['opus_192k', 'aac256'], null),
     ]) {
       final cache = StreamCache(await Directory.systemTemp.createTemp('opus'));
       final asks = <String>[];
@@ -1132,13 +1132,13 @@ void main() {
         copies: (uid) async => [
           copy(file: 1, device: 'mac', size: 3000, sha: shaOf(file)),
         ],
-        devices: () => [
+        devices: ({fill = false}) => [
           StreamDevice(
             uid: 'mac',
             name: 'Studio Mac',
             connected: true,
             cap: StreamQuality.optimised,
-            optimised: opus ? FormatProfile.opus256 : FormatProfile.aac256,
+            optimised: opus ? FormatProfile.opus192 : FormatProfile.aac256,
             fetch: (c, s, n) {
               said.add(st.status('u')?.words);
               return FakeHolder(file).fetch(s, n);
@@ -1197,7 +1197,7 @@ void main() {
         copies: (uid) async => [
           copy(file: 1, device: 'mac', size: file.length, sha: shaOf(file)),
         ],
-        devices: () => [
+        devices: ({fill = false}) => [
           StreamDevice(
             uid: 'mac',
             name: 'Studio Mac',
@@ -1259,7 +1259,7 @@ void main() {
     final streamer = SongStreamer(
       cache: cache,
       copies: (uid) async => uid == 'isobel' ? [c] : [other],
-      devices: () => const [],
+      devices: ({fill = false}) => const [],
       metered: () async => false,
       pref: (_) => null,
       savePref: (_, _) async {},
@@ -1315,7 +1315,7 @@ void main() {
           SongStreamer(
               cache: cache,
               copies: (_) async => [source],
-              devices: () => const [],
+              devices: ({fill = false}) => const [],
               metered: () async => false,
               pref: (_) => null,
               savePref: (_, _) async {},

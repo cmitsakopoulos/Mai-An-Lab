@@ -32,7 +32,12 @@ void main() {
       ffmpeg: ffmpeg,
     )..notifier = (_, _) {};
     await s.start();
-    s.layout.setChoice(choice, lower: FormatProfile.aac256);
+    s.layout.setChoice(
+      'mirror',
+      quality: choice == 'mirror'
+          ? FormatProfile.original
+          : FormatProfile.aac256,
+    );
     addTearDown(s.stop);
     return s;
   }
@@ -113,7 +118,7 @@ void main() {
       song('player', 'Hunter', isrc: 'GBAAA9700002'),
     ]);
     final server = await computer('server', 'mirror');
-    final player = await computer('player', 'lower');
+    final player = await computer('player', 'smaller');
     for (final (s, who) in [(server, 'server'), (player, 'player')]) {
       final id = s.locations.add('${tmp.path}/$who-music', scanNow: false);
       await s.locations.scan(id);

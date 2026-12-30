@@ -109,18 +109,18 @@ mod tests {
         let v = open(at.to_str().unwrap());
         assert_eq!(v["samples"], 72000);
         let h = v["handle"].as_i64().unwrap();
-        let (mut buf, mut all) = (vec![0u8; 50 * 640 + 100], 0);
+        let (mut buf, mut all) = (vec![0u8; 50 * 480 + 100], 0);
         loop {
             let n = unsafe { maian_opus_next(h, buf.as_mut_ptr(), buf.len() as i32) };
-            assert!(n >= 0 && n % 640 == 0);
+            assert!(n >= 0 && n % 480 == 0);
             if n == 0 {
                 break;
             }
             all += n;
         }
-        assert_eq!(all, (72000 + 312 + 959) / 960 * 640);
+        assert_eq!(all, (72000 + 312 + 959) / 960 * 480);
         maian_opus_close(h);
-        assert_eq!(unsafe { maian_opus_next(h, buf.as_mut_ptr(), 640) }, -1);
+        assert_eq!(unsafe { maian_opus_next(h, buf.as_mut_ptr(), 480) }, -1);
         std::fs::remove_file(at).unwrap();
     }
 

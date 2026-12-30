@@ -83,7 +83,7 @@ void main() {
     }
   }
 
-  test('Sync this computer: Mirror, lower res, Independent (5.3 H2)', () async {
+  test('what this computer keeps, and in which quality (5.3 H2)', () async {
     final (mac, macUi) = await startComputer('Studio Mac');
     final uid = mac.home.sync.deviceUid;
     // Independent by default; the old Only what I add folds into it.
@@ -92,48 +92,54 @@ void main() {
     expect(mac.layout.mode, KeepMode.picked);
     expect(mac.layout.choice, 'independent');
 
-    // Mirror: every song, originals.
+    // Mirror: every song, the files as they are at first.
     var (code, r) = await postUi(macUi.port, '/api/layout', {
       'choice': 'mirror',
     });
     expect(code, 200);
-    expect(r['choice'], 'mirror');
-    expect(r['mode'], 'all');
-    expect(r['format'], 'original');
-
-    // Mirror at lower res: AAC 256 at first, then the quality picked; the
-    // record says it, so the other devices send it converted.
-    (code, r) = await postUi(macUi.port, '/api/layout', {'choice': 'lower'});
-    expect(code, 200);
-    expect(r['choice'], 'lower');
-    expect(r['format'], 'aac_256k');
-    (code, r) = await postUi(macUi.port, '/api/layout', {
-      'choice': 'lower',
-      'format': 'flac_16',
-    });
-    expect(r['format'], 'flac_16');
-    expect(keepFormatFor(mac.home.catalogue, uid), FormatProfile.cd);
     expect(
-      [for (final f in r['lower_formats']! as List) (f as Map)['wire']],
-      ['flac_16', 'aac_320k', 'aac_256k', 'aac_192k'],
+      (r['choice'], r['mode'], r['format']),
+      ('mirror', 'all', 'original'),
     );
-    (code, _) = await postUi(macUi.port, '/api/layout', {
-      'choice': 'lower',
-      'format': 'original',
-    });
-    expect(code, 400);
 
-    // Independent keeps originals, and remembers the lower quality.
+    // The quality apart; the record says it, so the other devices send it
+    // converted.
+    (code, r) = await postUi(macUi.port, '/api/layout', {
+      'format': 'opus_192k',
+    });
+    expect(code, 200);
+    expect((r['choice'], r['format']), ('mirror', 'opus_192k'));
+    expect(keepFormatFor(mac.home.catalogue, uid), FormatProfile.opus192);
+    expect(
+      [for (final f in r['formats']! as List) (f as Map)['wire']],
+      [for (final f in FormatProfile.deviceFormats) f.wire],
+    );
+    expect(
+      [
+        for (final f in r['formats']! as List)
+          if ((f as Map)['suggested'] == true) f['wire'],
+      ],
+      ['opus_192k'],
+    );
+
+    // It holds whatever is kept, and both can be said at once.
     (code, r) = await postUi(macUi.port, '/api/layout', {
       'choice': 'independent',
     });
-    expect(r['choice'], 'independent');
-    expect(r['mode'], 'picked');
-    expect(r['format'], 'original');
-    expect(r['lower'], 'flac_16');
-    expect(keepFormatFor(mac.home.catalogue, uid), FormatProfile.original);
-    (code, _) = await postUi(macUi.port, '/api/layout', {'choice': 'local'});
-    expect(code, 400);
+    expect((r['mode'], r['format']), ('picked', 'opus_192k'));
+    (code, r) = await postUi(macUi.port, '/api/layout', {
+      'choice': 'mirror',
+      'format': 'flac_16',
+    });
+    expect((r['choice'], r['format']), ('mirror', 'flac_16'));
+    for (final bad in [
+      {'choice': 'lower'},
+      {'format': 'aac_vbr_max'},
+      <String, Object?>{},
+    ]) {
+      (code, _) = await postUi(macUi.port, '/api/layout', bad);
+      expect(code, 400, reason: '$bad');
+    }
   });
 
   test('the command line answers it before the server starts (5.3 H2)', () {
@@ -142,23 +148,32 @@ void main() {
     );
     final settings = Settings.load(home);
     expect(LibraryLayout.chosenIn(settings), isFalse);
-    LibraryLayout.store(settings, 'lower', lower: FormatProfile.aac192);
+    LibraryLayout.store(settings, 'mirror', quality: FormatProfile.aac192);
     expect(LibraryLayout.chosenIn(settings), isTrue);
     expect(settings.get('layout'), 'all');
-    expect(settings.get('keep_format'), 'aac_192k');
-    LibraryLayout.store(settings, 'mirror');
-    expect(settings.get('keep_format'), 'original');
-    expect(
-      () =>
-          LibraryLayout.store(settings, 'lower', lower: FormatProfile.original),
-      throwsArgumentError,
+    expect(LibraryLayout.formatIn(settings), FormatProfile.aac192);
+    LibraryLayout.store(settings, 'independent');
+    expect(LibraryLayout.formatIn(settings), FormatProfile.aac192);
+    expect(() => LibraryLayout.store(settings, 'lower'), throwsArgumentError);
+    home.root.deleteSync(recursive: true);
+  });
+
+  test('a choice made while the quality was part of it stays (5.3)', () {
+    final home = MaiAnHome(
+      Directory.systemTemp.createTempSync('sync_store_').path,
     );
-    expect(() => LibraryLayout.store(settings, 'local'), throwsArgumentError);
+    final settings = Settings.load(home)
+      ..set('layout', 'all')
+      ..set('keep_format', 'aac_256k');
+    expect(LibraryLayout.formatIn(settings), FormatProfile.aac256);
+    // Independent kept originals, whatever a mirror had been before.
+    settings.set('layout', 'picked');
+    expect(LibraryLayout.formatIn(settings), FormatProfile.original);
     home.root.deleteSync(recursive: true);
   });
 
   test(
-    'defaults to original, updates via /api/layout/format and syncs independently',
+    'defaults to original, updates via /api/layout and syncs independently',
     () async {
       final (mac, macUi) = await startComputer('Studio Mac');
       final (server, serverUi) = await startComputer(
@@ -176,7 +191,7 @@ void main() {
       expect(mac.layout.toPage()['format'], 'original');
 
       // Invalid format rejected loudly.
-      final (badCode, _) = await postUi(macUi.port, '/api/layout/format', {
+      final (badCode, _) = await postUi(macUi.port, '/api/layout', {
         'format': 'aac_vbr_max',
       });
       expect(badCode, 400);
@@ -185,7 +200,7 @@ void main() {
       // Pair the two computers and choose different per-device formats from UI.
       await mac.peers.add('127.0.0.1:${server.port}', server.pin);
 
-      final (c1, r1) = await postUi(macUi.port, '/api/layout/format', {
+      final (c1, r1) = await postUi(macUi.port, '/api/layout', {
         'format': 'aac_256k',
       });
       expect(c1, 200);
@@ -193,7 +208,7 @@ void main() {
       expect(r1['format_label'], 'AAC 256');
       expect(mac.layout.format, FormatProfile.aac256);
 
-      final (c2, r2) = await postUi(serverUi.port, '/api/layout/format', {
+      final (c2, r2) = await postUi(serverUi.port, '/api/layout', {
         'format': 'flac_16',
       });
       expect(c2, 200);
@@ -230,7 +245,7 @@ void main() {
       expect(nodes[srvUid]!['keep_format'], 'flac_16');
 
       // Changing Mac back to original syncs cleanly without disturbing Server.
-      final (c3, _) = await postUi(macUi.port, '/api/layout/format', {
+      final (c3, _) = await postUi(macUi.port, '/api/layout', {
         'format': 'original',
       });
       expect(c3, 200);

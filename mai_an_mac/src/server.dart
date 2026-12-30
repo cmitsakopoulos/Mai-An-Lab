@@ -15,6 +15,10 @@ import 'package:mai_an_core/song_match.dart'
 import 'package:mai_an_core/catalogue.dart'
     show
         Catalogue,
+        SongCopy,
+        StreamSmaller,
+        copyAbove,
+        kFileAway,
         DeviceCan,
         clearlyAbove,
         copiesOf,
@@ -40,7 +44,6 @@ import 'package:mai_an_core/catalogue.dart'
         SyncReport,
         SyncResponder,
         SyncStep,
-        aboveFormat,
         buildGraph,
         canFor,
         changesNotSeen,
@@ -103,6 +106,7 @@ import 'joining.dart';
 import 'page_access.dart';
 import 'peer_fetch.dart';
 import 'peers.dart';
+import 'quick_copies.dart';
 import 'self_update.dart';
 import 'songs_first.dart';
 import 'library_link.dart';
@@ -127,6 +131,7 @@ import 'transfers.dart';
 import 'builder.dart';
 import 'updates.dart';
 import 'usb_link.dart';
+import 'waiting_songs.dart';
 import 'backup.dart';
 import 'library_edit.dart';
 import 'lyrics_service.dart';
@@ -921,17 +926,32 @@ class CompanionServer {
       'WHERE s.uid = ?',
       [uid],
     );
+    // What another device holds can wait there until the drive is back.
+    if (locations.awayAt(receiveDir)) return Future.value(_driveAway);
     return _cantReceive(r.first['n'] as int? ?? 0);
   }
 
-  /// Why [bytes] more can't be saved in the receive folder now, or null: its
-  /// drive is away, or a disk would be too full (its own, or the one the
-  /// song is streamed to first).
+  static const _driveAway = "The drive with the music folder isn't connected";
+
+  /// Songs that came while the music folder's drive was away.
+  late final WaitingSongs waiting = WaitingSongs(
+    Directory('${home.root.path}/waiting'),
+    away: () => locations.awayAt(receiveDir),
+    to: () => receiveDir,
+    landed: (path, uid) {
+      locations.ensureFolder(receiveDir);
+      locations.fileLanded(path, songUid: uid);
+      _changed();
+    },
+    load: () => (settings.get('waiting_songs') as List?) ?? const [],
+    save: (all) => settings.set('waiting_songs', all.isEmpty ? null : all),
+    log: _note,
+  );
+
+  /// Why [bytes] more can't be saved here now, or null: a disk would be too
+  /// full (the one it goes to, or the one a song is streamed to first).
   Future<String?> _cantReceive(int bytes) async {
-    final dir = receiveDir;
-    if (locations.awayAt(dir)) {
-      return "The drive with the music folder isn't connected";
-    }
+    final dir = waiting.root;
     final free =
         await room.lacks(dir, bytes) ??
         await room.lacks(home.cache.path, bytes);
@@ -1215,91 +1235,62 @@ class CompanionServer {
   FormatProfile? _phoneMakes() {
     final can = [for (final p in live.peers) p.can['file.range'] ?? 0];
     return can.any((v) => v >= 3)
-        ? FormatProfile.opus256
+        ? FormatProfile.opus192
         : can.any((v) => v >= 2)
         ? FormatProfile.aac256
         : null;
   }
 
   /// Playing songs on this Mac (step 2.9): which file, and serving it.
-  late final MacPlayback playback = MacPlayback(
-    home,
-    ffmpeg: ffmpeg,
-    askPhone: (m, p, t, {cancel}) => rpcCall(m, p, t, null, null, cancel),
-    phoneLive: () =>
-        live.up && live.peers.any((p) => p.can.containsKey('file.range')),
-    phoneRemote: () => live.peers.any(
-      (p) => p.ip == 'remote' && p.can.containsKey('file.range'),
-    ),
-    phoneDirect: () =>
-        live.peers.any((p) => p.ip == 'remote') &&
-        p2pRelayed(remote.status()) == false,
-    phoneSleeps: () => live.peers.any((p) => p.sleeps),
-    phoneCap: () {
-      final n = phoneNet;
-      if (!n.relayed) _relaySaid = false;
-      return streamQuality.capFor(relayed: n.relayed, metered: n.metered);
-    },
-    onConverted: sayRelayOnly,
-    phoneMakes: _phoneMakes,
-    prefer: () => streamPreferred,
-    phoneName: () => _activeDevice(),
-    wakePhone: (why) async => await phoneBack(why) != null,
-    takeBlob: (h) {
-      final b = blobs.get(h);
-      if (b != null) blobs.remove(h);
-      return b;
-    },
-    computers: ({background = false}) => [
-      for (final p in peers.all)
-        StreamDevice(
-          uid: p.uid,
-          name: p.name,
-          connected: p.rtt != null && p.lastError == null,
-          fetch: (c, start, length) async {
-            final r = await peers.fetchRange(
-              p,
-              sha: c.sha,
-              loc: c.locationUid,
-              path: c.path,
-              start: start,
-              end: start + length - 1,
-              background: background,
-              onBytes: background || start != 0
-                  ? null
-                  : (got, of) => playback.arrives(c, got, of),
-            );
-            return (
-              bytes: r.bytes is Uint8List
-                  ? r.bytes as Uint8List
-                  : Uint8List.fromList(r.bytes),
-              total: r.total,
-            );
+  late final MacPlayback playback =
+      MacPlayback(
+          home,
+          ffmpeg: ffmpeg,
+          askPhone: (m, p, t, {cancel}) => rpcCall(m, p, t, null, null, cancel),
+          phoneLive: () =>
+              live.up && live.peers.any((p) => p.can.containsKey('file.range')),
+          phoneRemote: () => live.peers.any(
+            (p) => p.ip == 'remote' && p.can.containsKey('file.range'),
+          ),
+          phoneDirect: () =>
+              live.peers.any((p) => p.ip == 'remote') &&
+              p2pRelayed(remote.status()) == false,
+          phoneSleeps: () => live.peers.any((p) => p.sleeps),
+          phoneCap: () {
+            final n = phoneNet;
+            if (!n.relayed) _relaySaid = false;
+            return streamQuality.capFor(relayed: n.relayed, metered: n.metered);
           },
-          // 5.3 H3: a fill at lower res asks it converted, of a computer
-          // that can (one that said it can't isn't asked again).
-          fetchConverted: _noConvert.contains(p.uid)
-              ? null
-              : (c, start, length, as) async {
-                  final ({List<int> bytes, int total, String? sha}) r;
-                  try {
-                    r = await peers.fetchRange(
-                      p,
-                      sha: c.sha,
-                      loc: c.locationUid,
-                      path: c.path,
-                      start: start,
-                      end: start + length - 1,
-                      as: as,
-                      background: background,
-                      onBytes: background || start != 0
-                          ? null
-                          : (got, of) => playback.arrives(c, got, of),
-                    );
-                  } on PeerError catch (e) {
-                    if (e.status == 409) _noConvert.add(p.uid);
-                    rethrow;
-                  }
+          onConverted: sayRelayOnly,
+          phoneMakes: _phoneMakes,
+          prefer: () => streamPreferred,
+          phoneName: () => _activeDevice(),
+          wakePhone: (why) async => await phoneBack(why) != null,
+          takeBlob: (h) {
+            final b = blobs.get(h);
+            if (b != null) blobs.remove(h);
+            return b;
+          },
+          computers: ({background = false}) => [
+            for (final p in peers.all)
+              StreamDevice(
+                uid: p.uid,
+                name: p.name,
+                connected: p.rtt != null && p.lastError == null,
+                optimised: QuickCopies.format,
+                fetch: (c, start, length) async {
+                  final r = await _peerRange(
+                    p,
+                    sha: c.sha,
+                    loc: c.locationUid,
+                    path: c.path,
+                    start: start,
+                    end: start + length - 1,
+                    background: background,
+                    onBytes: background || start != 0
+                        ? null
+                        : (got, of) => playback.arrives(c, got, of),
+                  );
                   return (
                     bytes: r.bytes is Uint8List
                         ? r.bytes as Uint8List
@@ -1307,15 +1298,48 @@ class CompanionServer {
                     total: r.total,
                   );
                 },
-        ),
-    ],
-    myName: () => deviceName,
-    activity: streamActivity,
-    onStreamChange: _streamChanged,
-    log: _note,
-    watch: streamWatch,
-    phoneRoute: phoneRouteWords,
-  )..streamLimit = streamCacheLimit;
+                // 5.3 H3: a fill at a smaller quality asks it converted, of a computer
+                // that can (one that said it can't isn't asked again).
+                fetchConverted: _noConvert.contains(p.uid)
+                    ? null
+                    : (c, start, length, as) async {
+                        final ({List<int> bytes, int total, String? sha}) r;
+                        try {
+                          r = await _peerRange(
+                            p,
+                            sha: c.sha,
+                            loc: c.locationUid,
+                            path: c.path,
+                            start: start,
+                            end: start + length - 1,
+                            as: as,
+                            background: background,
+                            onBytes: background || start != 0
+                                ? null
+                                : (got, of) => playback.arrives(c, got, of),
+                          );
+                        } on PeerError catch (e) {
+                          if (e.status == 409) _noConvert.add(p.uid);
+                          rethrow;
+                        }
+                        return (
+                          bytes: r.bytes is Uint8List
+                              ? r.bytes as Uint8List
+                              : Uint8List.fromList(r.bytes),
+                          total: r.total,
+                        );
+                      },
+              ),
+          ],
+          myName: () => deviceName,
+          activity: streamActivity,
+          onStreamChange: _streamChanged,
+          log: _note,
+          watch: streamWatch,
+          phoneRoute: phoneRouteWords,
+        )
+        ..streamLimit = streamCacheLimit
+        ..quick = quick.of;
 
   /// The other computers that said they can't convert songs (no ffmpeg),
   /// this session.
@@ -1370,10 +1394,36 @@ class CompanionServer {
   /// Songs being sent go before this computer's own work (5.3).
   final songs = SongsFirst();
 
-  /// AAC 256 copies made for thin links (5.3 R7).
+  /// Smaller copies made for thin links (5.3 R7), and for a device that
+  /// keeps its songs smaller (H3).
   late final LiteCopies _lite = LiteCopies(
     Directory('${home.root.path}/cache/lite'),
   );
+
+  /// An Opus copy of every song, on this computer's own disk (5.3).
+  late final QuickCopies quick = QuickCopies(
+    home.catalogue,
+    dir: Directory('${home.root.path}/quick'),
+    here: () => home.sync.deviceUid,
+    on: () => settings.get(QuickCopies.setting) as bool?,
+    turnOn: () => settings.set(QuickCopies.setting, true),
+    otherDisk: () => locations.onOtherDisk(home.root.path),
+    server: () => role == DeviceRole.server,
+    room: room,
+    away: locations.away,
+    ffmpeg: ffmpeg,
+    turn: songs.turn,
+    onChange: _changed,
+    log: _note,
+  );
+
+  /// The page's switch for them.
+  void setQuickCopies(bool on) {
+    settings.set(QuickCopies.setting, on);
+    quick.soon();
+    _changed();
+  }
+
   final String deviceName;
   final bool trustLoopback;
 
@@ -1971,10 +2021,11 @@ class CompanionServer {
   void _tickDownloads() {
     if (ffmpeg?.probe == null || !home.catalogueOpen) return;
     final completion = HostDownloadCompletion(
-      root: () => receiveDir,
+      root: () => waiting.root,
       encoder: ffmpeg!,
-      deviceFormat: () => FormatProfile.parse(settings.get('keep_format')),
+      deviceFormat: () => layout.format,
       catalogue: (path) {
+        if (waiting.add(path)) return;
         locations.ensureFolder(receiveDir);
         locations.fileLanded(path);
       },
@@ -2719,6 +2770,15 @@ class CompanionServer {
       unawaited(hasher.tick().catchError((_) => false));
       unawaited(fileCheck.tick().catchError((_) {}));
       layout.tick();
+      if (home.catalogueOpen) {
+        quick.tick();
+        unawaited(
+          waiting.settle().catchError((Object e) {
+            _note('Moving songs to the music drive: $e');
+            return 0;
+          }),
+        );
+      }
       unawaited(keepStandby());
       unawaited(sayRecord());
       if (++_friendTicks % 3 == 0) unawaited(friends.tick());
@@ -2839,6 +2899,7 @@ class CompanionServer {
     rounds.close();
     await _downloadRunner?.close();
     fetches.cancel();
+    quick.stop();
     _pagesEnd?.cancel();
     _endWithPages = null;
     _windowGone?.cancel();
@@ -3091,14 +3152,31 @@ class CompanionServer {
           )
         : null;
     final path = c?.root == null ? null : safePathAt(c!.root!, c.path);
-    final f = path == null ? null : File(path);
+    var f = path == null ? null : File(path);
     final to = _keyOf(req)?['kind'] == 'computer'
         ? '${_keyOf(req)!['name'] ?? 'Computer'}'
         : _deviceOf(req);
     final wKey =
         'serve:${q['sha'] ?? '${q['loc']}/${q['path']}'}:${q['as'] ?? ''}:$to';
     final first = _rangeStart(req) == 0 && req.method != 'HEAD';
-    if (f == null || !f.existsSync()) {
+    // Its copy on this computer's own disk, for a listener: the music's drive
+    // is left asleep, and may be unplugged (5.3).
+    final near = c == null || q['bg'] == '1' ? null : quick.of(c);
+    final asNear = near == null
+        ? false
+        : near.asIs
+        ? wants == null || !_worth(c!, asked!, wants)
+        : wants == QuickCopies.format;
+    // Else what is on the drive, when it answers: one that has to spin up
+    // first takes many seconds, in which the smaller copy plays.
+    if (!asNear && f != null && !await _answers(f, near != null)) f = null;
+    if (f == null && c != null && (near != null || _isAway(c))) {
+      if (near == null || (wants == null && !near.asIs)) {
+        return _json(req, {'error': _driveAway}, kFileAway);
+      }
+      f = near.file;
+    }
+    if (f == null) {
       final via = q['for'];
       if (via != null && via.isNotEmpty && via != home.sync.deviceUid) {
         return _fileRangeFor(req, via, q, wKey: wKey, to: to, first: first);
@@ -3111,17 +3189,8 @@ class CompanionServer {
       });
       return _json(req, {'error': 'No such file here'}, 404);
     }
-    final conv = variantFormat(q['as']);
-    final worth =
-        conv != null &&
-        (q['as'] == 'aac256'
-            ? worthConverting(c!)
-            : aboveFormat({
-                'codec': c!.codec,
-                'bitrate': c.bitrate,
-                'sample_rate': c.sampleRate,
-                'bit_depth': c.bitDepth,
-              }, conv));
+    final conv = wants;
+    final worth = conv != null && _worth(c!, asked!, conv);
     final songRow = home.catalogueOpen ? home.catalogue.song(c!.songId) : null;
     final rawTitle = (songRow?['title'] as String?)?.trim();
     final title = (rawTitle != null && rawTitle.isNotEmpty)
@@ -3138,8 +3207,8 @@ class CompanionServer {
       if (q['bg'] == '1') 'for': 'fill',
     };
     if (first) streamWatch.start(wKey, about);
-    // A smaller copy for a thin link (5.3 R7), or at the device's lower
-    // res for a fill (H3): converted once, served in parts like the file
+    // A smaller copy for a thin link (5.3 R7), or in the quality
+    // a device keeps, for a fill (H3): converted once, served in parts like the file
     // itself, for a listener while it is being made. No hash: it isn't the
     // catalogue's file.
     LiteCopy? copy;
@@ -3149,30 +3218,32 @@ class CompanionServer {
       streamWatch.fail(wKey, 'converting failed: $e');
       return _json(req, {
         'error': "This computer couldn't convert the song",
-        'convert': false,
-      }, 409);
+      }, 422);
     }
 
     if (conv != null) {
       final ff = ffmpeg;
-      if (ff == null) {
+      if (worth && asNear) {
+        copy = LiteCopy.whole(near.file);
+        label = conv.transferLabel;
+      } else if (ff == null) {
         return _json(req, {
           'error': "This computer can't convert songs (ffmpeg isn't here)",
           'convert': false,
         }, 409);
-      }
-      if (worth) {
+      } else if (worth) {
+        final from = f.path;
         try {
           final sw = Stopwatch()..start();
           // A device filling itself can wait; a listener can't.
           if (q['bg'] == '1') {
             await songs.turn(atMost: const Duration(seconds: 10));
             copy = LiteCopy.whole(
-              await _lite.get(streamKey(c), path!, ff.background, format: conv),
+              await _lite.get(streamKey(c), from, ff.background, format: conv),
             );
           } else {
             final made = await songs.during(
-              () => _lite.stream(streamKey(c), path!, ff, format: conv),
+              () => _lite.stream(streamKey(c), from, ff, format: conv),
             );
             copy = made;
             // The part asked for; the rest comes as it is sent.
@@ -3199,8 +3270,8 @@ class CompanionServer {
       }
       req.response.headers.set('x-converted', q['as']!);
     }
-    final served = copy?.file ?? f;
-    final size = copy?.size ?? f.lengthSync();
+    final served = copy?.file ?? (near != null && asNear ? near.file : f);
+    final size = copy?.size ?? served.lengthSync();
     req.response.headers.set(
       'x-file-name',
       Uri.encodeComponent(_baseName(path!)),
@@ -3241,6 +3312,73 @@ class CompanionServer {
     if (sent > 0) streamWatch.part(wKey, sent, sw.elapsedMilliseconds);
     final r = _rangeEnd(req);
     if (r != null && r + 1 >= size) streamWatch.end(wKey);
+  }
+
+  /// [Peers.fetchRange], for the player and the fills: a computer whose
+  /// music drive is away is asked for its smaller copies for a while.
+  Future<({List<int> bytes, int total, String? sha})> _peerRange(
+    Peer p, {
+    String? sha,
+    String? loc,
+    String? path,
+    required int start,
+    required int end,
+    String? as,
+    bool background = false,
+    void Function(int got, int of)? onBytes,
+  }) async {
+    try {
+      return await peers.fetchRange(
+        p,
+        sha: sha,
+        loc: loc,
+        path: path,
+        start: start,
+        end: end,
+        as: as,
+        background: background,
+        onBytes: onBytes,
+      );
+    } on PeerError catch (e) {
+      if (e.status != kFileAway) rethrow;
+      if (!background) playback.smaller.note(p.uid);
+      throw StreamSmaller(e.message);
+    }
+  }
+
+  /// Whether file [c] of this computer is worth making smaller as [as].
+  static bool _worth(SongCopy c, String as, FormatProfile f) =>
+      as == 'aac256' ? worthConverting(c) : copyAbove(c, f);
+
+  /// Whether the drive with file [c] of this computer is away now.
+  bool _isAway(SongCopy c) {
+    final root = c.root;
+    return root != null &&
+        (locations.awayAt(root) || !Directory(root).existsSync());
+  }
+
+  /// Whether [f] is there and can be read. With [quick], a drive that
+  /// doesn't answer at once counts as not yet: something else can play.
+  Future<bool> _answers(File f, bool quick) async {
+    if (!quick) return f.exists();
+    Future<bool> read() async {
+      try {
+        final r = await f.open();
+        try {
+          await r.read(1);
+        } finally {
+          await r.close();
+        }
+        return true;
+      } on FileSystemException {
+        return false;
+      }
+    }
+
+    return read().timeout(
+      const Duration(milliseconds: 1500),
+      onTimeout: () => false,
+    );
   }
 
   /// Where a request's `Range: bytes=a-b` starts (0 without one).
@@ -3306,6 +3444,7 @@ class CompanionServer {
         start: start,
         end: end,
         as: as,
+        background: q['bg'] == '1',
       );
       final res = req.response
         ..statusCode = HttpStatus.partialContent
@@ -3326,6 +3465,9 @@ class CompanionServer {
       streamWatch.fail(wKey, '${p.name}: ${e.message}');
       if (e.status == 409) {
         return _json(req, {'error': e.message, 'convert': false}, 409);
+      }
+      if (e.status case final int no when no == 422 || no == kFileAway) {
+        return _json(req, {'error': e.message}, no);
       }
       return _json(req, {
         'error': e.linkLost ? "${p.name} isn't reachable from here" : '$e',
@@ -4709,7 +4851,7 @@ class CompanionServer {
       // phone (POST /api/v1/sync/hello, pull, accept).
       if (ok)
         'sync': {'protocol': kSyncProtocol, 'device': home.sync.deviceUid},
-      // What it keeps (5.3 H4): mirror, lower or independent. A phone
+      // What it keeps (5.3 H4): mirror or independent. A phone
       // offers Keep on (this computer) only when it is independent.
       if (ok) 'keeps': layout.choice,
       'lan': ?lan,
@@ -5421,6 +5563,7 @@ class CompanionServer {
     var name = '';
     var size = 0;
     String? dir;
+    var root = receiveDir;
     File? part;
     String? conversionNote;
     int? rejectStatus;
@@ -5458,7 +5601,7 @@ class CompanionServer {
             await p.body.drain<void>();
             continue;
           }
-          dir = receiveDir;
+          dir = root = waiting.root;
           final artist = _safeName('${meta['artist'] ?? ''}');
           final album = _safeName('${meta['album'] ?? ''}');
           if (artist.isNotEmpty && album.isNotEmpty && artist != 'Unknown') {
@@ -5471,7 +5614,7 @@ class CompanionServer {
             await p.body.drain<void>();
             continue;
           }
-          locations.ensureFolder(receiveDir);
+          if (root == receiveDir) locations.ensureFolder(root);
           part = File('$dir/.maian_${pid}_${_seq++}.part');
           final live = incoming = {
             'name': name,
@@ -5532,7 +5675,7 @@ class CompanionServer {
 
       var dest = normalizeNfc('$dir/$name');
       // Built from plain names only, so it is inside; checked all the same.
-      if (!isInside(receiveDir, dest)) {
+      if (!isInside(root, dest)) {
         return await _json(req, {'error': 'Bad file name'}, 400);
       }
       var duplicate = false;
@@ -5571,7 +5714,12 @@ class CompanionServer {
             final String p when p.isNotEmpty => _songOfPhonePath(p),
             _ => null,
           };
-      locations.fileLanded(dest, songUid: asked);
+      final waits = duplicate
+          ? isInside(waiting.dir.path, dest)
+          : waiting.add(dest, uid: asked);
+      if (!waits) {
+        locations.fileLanded(dest, songUid: asked);
+      }
       if (ticket == null) _seen(sender, remote, req: req);
       if (!duplicate) {
         received.insert(0, {
@@ -6157,7 +6305,7 @@ class CompanionServer {
   /// became: marks songs (by uid) to keep here, or unmarks them (`on`
   /// false). The fill gets them on the stream path, from whichever device
   /// has them. Songs the catalogue doesn't list yet come back in `unknown`;
-  /// `choice` is what this computer keeps (mirror, lower, independent).
+  /// `choice` is what this computer keeps (mirror, independent).
   Future<void> _keepRequest(HttpRequest req) async {
     if (!await _requireAuth(req)) return;
     final body = await _readJson(req);
@@ -6596,6 +6744,9 @@ class CompanionServer {
       'fetch': fetches.toPage(),
       // What this computer keeps (5.0 D.3).
       'layout': layout.toPage(),
+      'quick': quick.toPage(),
+      'waiting_songs': waiting.length,
+      'drive_away': home.catalogueOpen && locations.awayAt(receiveDir),
       // A server's files, read again a few each night.
       'check': ?fileCheck.toPage(),
       'backup': {'rev': this.backups.rev, 'running': this.backups.running},

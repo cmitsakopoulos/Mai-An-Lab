@@ -33,7 +33,7 @@ class LibraryLayout {
   final void Function()? onChange;
   final void Function(FormatProfile format)? onFormatChange;
 
-  static const _mode = 'layout', _keep = 'keep', _format = 'keep_format';
+  static const _mode = 'layout', _keep = 'keep', _quality = 'keep_quality';
 
   /// Unset reads as What I mark: Independent is the default. The old Only
   /// what I add (Streamed) folds into it (5.3 H2).
@@ -48,82 +48,62 @@ class LibraryLayout {
     _changed();
   }
 
-  /// The keep format as stored: the lower-res quality, or Original.
-  FormatProfile get storedFormat =>
-      parseDeviceKeepFormat(settings.get(_format));
+  /// What this computer keeps (5.3 H2): `mirror` (every song) or
+  /// `independent` (what is added here and the songs marked). In which
+  /// quality is asked apart: [format].
+  String get choice => mode == KeepMode.all ? 'mirror' : 'independent';
 
-  /// Sync this computer (5.3 H2): `mirror` (every song, originals),
-  /// `lower` (every song, converted to [storedFormat]) or `independent`
-  /// (what is added here and the songs marked, originals).
-  String get choice => mode != KeepMode.all
-      ? 'independent'
-      : storedFormat == FormatProfile.original
-      ? 'mirror'
-      : 'lower';
+  static const choices = ['mirror', 'independent'];
+  static const pickOne = 'Pick Mirror or Independent';
+  static const pickQuality = 'Pick a quality this computer can keep';
 
-  static const choices = ['mirror', 'lower', 'independent'];
+  /// The quality songs are kept in here (5.2 C7); Original leaves every
+  /// file as it is. Songs already here stay as they are when it changes.
+  FormatProfile get format => formatIn(settings);
+  static FormatProfile formatIn(Settings settings) {
+    if (settings.get(_quality) case final v?) return parseDeviceKeepFormat(v);
+    // Before it was asked apart, only a mirror had one of its own.
+    return settings.get(_mode) == KeepMode.all.name
+        ? parseDeviceKeepFormat(settings.get('keep_format'))
+        : FormatProfile.original;
+  }
 
-  /// The qualities Mirror at lower res offers, smallest last.
-  static const lowerFormats = [
-    FormatProfile.cd,
-    FormatProfile.high,
-    FormatProfile.aac256,
-    FormatProfile.aac192,
-  ];
-
-  /// The format files are kept here in (5.2 C7, 5.3 H2): the chosen
-  /// quality under Mirror at lower res, otherwise the original file.
-  FormatProfile get format =>
-      choice == 'lower' ? storedFormat : FormatProfile.original;
-
-  /// Stores the lower-res quality; it applies while every song is kept.
   set format(FormatProfile f) {
-    settings.set(_format, parseDeviceKeepFormat(f).wire);
+    settings.set(_quality, parseDeviceKeepFormat(f).wire);
     _changed();
   }
 
-  /// The quality Mirror at lower res uses: the one chosen last, AAC 256 at
-  /// first.
-  FormatProfile get lowerFormat => storedFormat == FormatProfile.original
-      ? FormatProfile.aac256
-      : storedFormat;
+  /// The quality [v] names, or null when no device keeps songs in it.
+  static FormatProfile? quality(Object? v) {
+    final f = FormatProfile.tryParse(v);
+    return FormatProfile.deviceFormats.contains(f) ? f : null;
+  }
 
   /// Whether a choice was ever made here. A server without one asks, on
   /// its control page or in the terminal (5.3 H2).
   bool get chosen => chosenIn(settings);
   static bool chosenIn(Settings settings) => settings.get(_mode) != null;
 
-  /// Sets [choice]; [lower] is the quality for `lower` (the last one when
-  /// null). Nothing is deleted: Free up space does that.
-  void setChoice(String choice, {FormatProfile? lower}) {
-    store(settings, choice, lower: lower ?? lowerFormat);
+  /// Sets [choice], and [quality] when given. Nothing is deleted: Free up
+  /// space does that.
+  void setChoice(String choice, {FormatProfile? quality}) {
+    store(settings, choice, quality: quality);
     _changed();
   }
 
   /// Saves [choice] without telling anyone: the command line, before the
-  /// server starts. Throws [ArgumentError] on a choice it doesn't know, or
-  /// `lower` with Original.
+  /// server starts. Throws [ArgumentError] on a choice it doesn't know.
   static void store(
     Settings settings,
     String choice, {
-    FormatProfile lower = FormatProfile.aac256,
+    FormatProfile? quality,
   }) {
-    switch (choice) {
-      case 'mirror':
-        settings.set(_format, FormatProfile.original.wire);
-        settings.set(_mode, KeepMode.all.name);
-      case 'lower':
-        final f = parseDeviceKeepFormat(lower);
-        if (f == FormatProfile.original) {
-          throw ArgumentError('Pick a lower quality');
-        }
-        settings.set(_format, f.wire);
-        settings.set(_mode, KeepMode.all.name);
-      case 'independent':
-        settings.set(_mode, KeepMode.picked.name);
-      default:
-        throw ArgumentError('Pick Mirror, Mirror at lower res or Independent');
-    }
+    if (!choices.contains(choice)) throw ArgumentError(pickOne);
+    settings.set(_quality, (quality ?? formatIn(settings)).wire);
+    settings.set(
+      _mode,
+      (choice == 'mirror' ? KeepMode.all : KeepMode.picked).name,
+    );
   }
 
   FormatProfile? _saidFormat;
@@ -163,9 +143,13 @@ class LibraryLayout {
 
   /// At the last round: songs wanted here and missing; kept here below
   /// the quality asked for, with a better copy elsewhere ([better]); kept
-  /// here above a lower-res choice, which Convert copies makes smaller
-  /// ([above], never on its own).
+  /// here lossless above a smaller quality, which Convert copies makes
+  /// smaller ([above], never on its own).
   int missing = 0, better = 0, above = 0;
+
+  /// What the choice comes to (songs, room, a size for each quality), as
+  /// of the last round.
+  KeepLook look = const KeepLook();
   bool _filling = false;
   DateTime _last = DateTime(0);
 
@@ -202,7 +186,12 @@ class LibraryLayout {
       above = area == null || mode == KeepMode.own
           ? 0
           : keptAbove(cat, device: dev, kept: area, target: format);
-      if ((missing, better, above) != was) onChange?.call();
+      final (bytes, coming) = (look.bytes, look.coming);
+      look = keepLook(cat, device: dev, mode: mode, keep: keep, target: format);
+      if ((missing, better, above) != was ||
+          (look.bytes, look.coming) != (bytes, coming)) {
+        onChange?.call();
+      }
       if (want.isEmpty) return 0;
       return fetches.add(
         [for (final w in want) w.uid],
@@ -221,15 +210,20 @@ class LibraryLayout {
     'choice': choice,
     'format': format.wire,
     'format_label': format.shortLabel,
-    'lower': lowerFormat.wire,
-    'lower_formats': [
-      for (final f in lowerFormats)
-        {'wire': f.wire, 'label': f.shortLabel, 'subtitle': f.subtitle},
+    'formats': [
+      for (final f in FormatProfile.deviceFormats)
+        {
+          'wire': f.wire,
+          'label': f.shortLabel,
+          'subtitle': f.subtitle,
+          if (f == FormatProfile.suggested()) 'suggested': true,
+        },
     ],
     'kept': keep.length,
     'missing': missing,
     'better': better,
     'above': above,
+    'look': {...look.toJson()}..remove('swap'),
     'waiting': ?fetches.waitingNow,
     'rev': _rev,
   };

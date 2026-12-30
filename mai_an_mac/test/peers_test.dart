@@ -318,7 +318,6 @@ void main() {
       final ffmpeg = (await Ffmpeg.find())!;
       final mac = await computer('mac', ffmpeg: ffmpeg);
       final box = await computer('box');
-      // Mirror at lower res (5.3 H2): the format applies with every song kept.
       mac.settings.set('keep_format', FormatProfile.aac192.wire);
       box.settings.set('keep_format', FormatProfile.cd.wire);
       mac.settings.set('layout', KeepMode.all.name);

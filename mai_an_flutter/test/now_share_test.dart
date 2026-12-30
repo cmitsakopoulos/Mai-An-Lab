@@ -143,11 +143,11 @@ void main() {
         from: 'Studio',
         file: 'FLAC 24/96',
       ))
-      ..streamsAs = (() => 'Opus 256')
+      ..streamsAs = (() => 'Opus 192')
       ..fileType = (() => 'FLAC 24/96')
       ..attach(sent.add);
     final f = sent.single;
-    expect((f['optimised'], f['label']), (true, 'Opus 256'));
+    expect((f['optimised'], f['label']), (true, 'Opus 192'));
     expect((f['format'], f['loading']), ('FLAC 24/96', true));
     expect((f['stream']! as Map)['stage'], 'converting');
     expect((f['stream']! as Map)['file'], 'FLAC 24/96');
@@ -452,7 +452,7 @@ void main() {
       expect(q['yours'], isFalse);
       expect((q['picks'] as List).map((e) => (e as Map)['value']), [
         'original',
-        'opus_256k',
+        'opus_192k',
       ]);
       expect(
         (await call('player.quality', {'quality': 'original'}))['ok'],

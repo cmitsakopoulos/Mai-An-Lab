@@ -269,7 +269,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   // the Mac side is ported (phase 8).
   final syncPrefs = Prefs(dataDir);
   await syncPrefs.load();
-  // Kept songs come as originals except under Mirror at lower res (5.3 H2).
+  // The quality this phone keeps songs in (5.3).
   FormatProfile currentDeviceFormat() =>
       KeepHere.reading((k) => syncPrefs[k]).format;
   final iphoneSharingReady = Completer<IPhoneSharing?>();
@@ -879,7 +879,15 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     ..convertKept = Platform.isAndroid || Platform.isIOS
         ? downloadCompletion.keepCachedCopy
         : null
-    ..scan = Platform.isAndroid ? AppDownloadHost.mediaScan : null;
+    ..scan = Platform.isAndroid ? AppDownloadHost.mediaScan : null
+    ..inUse = (path, {required moves}) =>
+        player.value?.needsFile(path, moves: moves) ?? false;
+  // Swapping songs for smaller ones is a long job: not on a low battery.
+  sync.swapMay = () async {
+    final h = await MaianNative.deviceHealth();
+    final level = h?['battery_level'];
+    return h?['charging'] == true || level is! int || level >= 30;
+  };
   final householdDownloads = HouseholdDownloads(
     sync,
     () => library.repository,

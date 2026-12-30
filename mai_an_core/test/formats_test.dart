@@ -14,6 +14,8 @@ void main() {
         FormatProfile.high,
         FormatProfile.aac256,
         FormatProfile.opus256,
+        FormatProfile.opus192,
+        FormatProfile.opus160,
         FormatProfile.aac192,
         FormatProfile.aacVbr,
       ]);
@@ -31,6 +33,9 @@ void main() {
       expect(FormatProfile.deviceFormats, [
         FormatProfile.original,
         FormatProfile.cd,
+        FormatProfile.opus256,
+        FormatProfile.opus192,
+        FormatProfile.opus160,
         FormatProfile.high,
         FormatProfile.aac256,
         FormatProfile.aac192,
@@ -158,6 +163,9 @@ void main() {
         'aac_256k': 'AAC 256',
         'aac_192k': 'AAC 192',
         'aac_vbr_max': 'AAC VBR',
+        'opus_256k': 'Opus 256',
+        'opus_192k': 'Opus 192',
+        'opus_160k': 'Opus 160',
       });
       for (final p in FormatProfile.conversionProfiles) {
         expect(FormatProfile.qualityLabels[p.wire], p.transferLabel);
@@ -197,7 +205,10 @@ void main() {
     });
 
     test('subtitleForSources reflects the Soulseek rules', () {
-      expect(FormatProfile.hiRes.subtitleForSources(['library']), '24-bit FLAC');
+      expect(
+        FormatProfile.hiRes.subtitleForSources(['library']),
+        '24-bit FLAC',
+      );
       expect(
         FormatProfile.hiRes.subtitleForSources(['soulseek']),
         'Best available, as it is',
@@ -277,7 +288,7 @@ void main() {
       },
     );
 
-    test('lossy profiles never make a lower-bitrate lossy file better', () {
+    test('lossy profiles are made from lossless files only', () {
       expect(FormatProfile.high.needsConversion(hiResFlac), isTrue);
       expect(FormatProfile.high.needsConversion(cdFlac), isTrue);
       expect(FormatProfile.high.needsConversion(mp3_320), isFalse);
@@ -285,13 +296,21 @@ void main() {
       expect(FormatProfile.high.needsConversion(mp3Unknown), isFalse);
 
       expect(FormatProfile.aac256.needsConversion(cdFlac), isTrue);
-      expect(FormatProfile.aac256.needsConversion(mp3_320), isTrue);
+      expect(FormatProfile.aac256.needsConversion(mp3_320), isFalse);
       expect(FormatProfile.aac256.needsConversion(mp3_256), isFalse);
       expect(FormatProfile.aac256.needsConversion(mp3_192), isFalse);
 
-      expect(FormatProfile.aac192.needsConversion(mp3_320), isTrue);
-      expect(FormatProfile.aac192.needsConversion(mp3_256), isTrue);
-      expect(FormatProfile.aac192.needsConversion(mp3_192), isFalse);
+      expect(FormatProfile.aac192.needsConversion(mp3_320), isFalse);
+      expect(FormatProfile.opus192.needsConversion(cdFlac), isTrue);
+      expect(FormatProfile.opus192.needsConversion(mp3_320), isFalse);
+
+      // By hand a larger one may be made smaller.
+      expect(FormatProfile.aac192.smallerByHand(mp3_320), isTrue);
+      expect(FormatProfile.aac192.smallerByHand(mp3_192), isFalse);
+      expect(FormatProfile.aac192.smallerByHand(mp3Unknown), isFalse);
+      expect(FormatProfile.aacVbr.smallerByHand(mp3_320), isFalse);
+      expect(FormatProfile.cd.smallerByHand(mp3_320), isFalse);
+      expect(FormatProfile.high.smallerByHand(cdFlac), isTrue);
 
       expect(FormatProfile.aacVbr.needsConversion(cdFlac), isTrue);
       expect(FormatProfile.aacVbr.needsConversion(mp3_320), isFalse);
@@ -449,13 +468,32 @@ void main() {
     );
   });
 
-  test('Opus 256 is only streamed: packets of one size, in an MP4', () {
-    final args = FormatProfile.opus256.ffmpegArgs('a.flac', 'b.m4a');
-    final said = args.join(' ');
-    expect(said, contains('-c:a libopus -b:a 256k -vbr off'));
-    expect(said, contains('-f mp4'));
-    expect(said, isNot(contains('attached_pic')));
-    expect(FormatProfile.deviceFormats, isNot(contains(FormatProfile.opus256)));
+  test('Opus: packets of one size, in an MP4, with the cover', () {
+    for (final f in FormatProfile.values.where((f) => f.isOpus)) {
+      final said = f.ffmpegArgs('a.flac', 'b.m4a').join(' ');
+      expect(said, contains('-c:a libopus -b:a ${f.bitrateKbps}k -vbr off'));
+      expect(said, contains('-f mp4'));
+      expect(said, contains('attached_pic'));
+    }
+  });
+
+  test('an iPhone is offered no Opus', () {
+    expect(FormatProfile.keepable(), FormatProfile.deviceFormats);
+    expect(FormatProfile.suggested(), FormatProfile.opus192);
+    final iphone = FormatProfile.keepable(iphone: true);
+    expect(iphone.where((f) => f.isOpus), isEmpty);
+    expect(iphone, contains(FormatProfile.suggested(iphone: true)));
+  });
+
+  test('a phone makes no Opus: the copy waits for a computer', () {
+    final p = planLocalDownloadConversion(
+      source: const AudioQuality(lossless: true),
+      deviceFormat: FormatProfile.opus192,
+      hasFfmpeg: false,
+      isPhone: true,
+    );
+    expect(p.site, ConversionSite.none);
+    expect(p.reason, contains('a computer makes the Opus copy'));
   });
 
   test('toJson serializes cleanly for every profile', () {

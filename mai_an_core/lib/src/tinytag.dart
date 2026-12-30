@@ -569,7 +569,11 @@ class _MP4 extends TinyTag {
         'mdia': {
           'minf': {
             'stbl': {
-              'stsd': {'mp4a': _parseMp4a, 'alac': _parseAlac},
+              'stsd': {
+                'mp4a': _parseMp4a,
+                'alac': _parseAlac,
+                'Opus': _parseOpus,
+              },
             },
           },
         },
@@ -617,9 +621,17 @@ class _MP4 extends TinyTag {
   void _parse(_Fh fh) {
     // Both tags and duration, always (TinyTag.get's defaults).
     _traverseAtoms(fh, _combinedTree());
+    final d = duration ?? 0;
+    if (_opus && bitrate == null && d > 0 && _soundBytes > 0) {
+      _f['bitrate'] = _soundBytes * 8 / d / 1000;
+    }
     _durationParsed = _parseDuration;
     _tagsParsed = _parseTags;
   }
+
+  /// Opus in the file (it doesn't say its bitrate), and the bytes of sound.
+  bool _opus = false;
+  int _soundBytes = 0;
 
   /// (atom type, header size, atom size or null).
   static (Uint8List?, int, int?) _readAtomHeader(_Fh fh) {
@@ -698,6 +710,7 @@ class _MP4 extends TinyTag {
               }
             } else if (fieldname == 'codec') {
               _f['mime_type'] = 'audio/mp4; codecs="$value"';
+              _opus = value == 'opus';
             } else {
               _setField(fieldname, value);
             }
@@ -725,6 +738,7 @@ class _MP4 extends TinyTag {
           currPath: [...currPath, atomType],
         );
       } else {
+        if (atomType == 'mdat') _soundBytes += size;
         currPos = fh.seek(size, _seekCur);
       }
       if (stopPos != null && stopPos != 0 && currPos >= stopPos) {
@@ -855,6 +869,16 @@ class _MP4 extends TinyTag {
       yield ('codec', codec);
       yield ('is_lossless', _losslessCodecs.contains(codec));
     }
+  }
+
+  /// Opus in an MP4: the header of the sound it holds, whose rate is always
+  /// 48 kHz. The bitrate isn't in it: it comes from the size.
+  static Iterable<_Field> _parseOpus(Uint8List data) sync* {
+    yield ('codec', 'opus');
+    yield ('is_lossless', false);
+    final channels = _at(data, 17);
+    if (channels > 0) yield ('channels', channels);
+    yield ('samplerate', 48000);
   }
 
   static Iterable<_Field> _parseAlac(Uint8List data) sync* {

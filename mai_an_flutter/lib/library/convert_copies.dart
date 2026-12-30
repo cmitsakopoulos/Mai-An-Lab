@@ -103,6 +103,8 @@ class ConvertCopies {
     try {
       final local = <String, Track>{};
       final last = <String>{};
+      // MP3s and AACs, which lose a second time.
+      var again = 0;
       final int count;
       if (host == null) {
         // Replacing a Files provider original is outside the scope of a
@@ -126,7 +128,7 @@ class ConvertCopies {
               .where((c) => c.here && c.path == entry.value.path)
               .firstOrNull;
           if (copy == null ||
-              !format.needsConversion(
+              !format.smallerByHand(
                 AudioQuality.fromExtension(
                   copy.format,
                   bitRate: copy.bitrate,
@@ -137,6 +139,7 @@ class ConvertCopies {
             continue;
           }
           local[entry.key] = entry.value;
+          if (!copy.lossless) again++;
           if (format.isLossy &&
               copy.lossless &&
               !copies.any((c) => !c.here && c.lossless)) {
@@ -159,6 +162,7 @@ class ConvertCopies {
           (preview['lastSongs'] as List? ?? const []).whereType<String>(),
         );
         count = (preview['count'] as int?) ?? 0;
+        again = (preview['again'] as int?) ?? 0;
       }
       if (count == 0) {
         say('There are no copies to convert on $device.');
@@ -171,6 +175,7 @@ class ConvertCopies {
           title: Text('Convert $count ${count == 1 ? 'song' : 'songs'}?'),
           content: Text(
             'Replace the copies on $device with ${format.shortLabel} after checking each conversion.'
+            '${again == 0 ? '' : '\n\n${again == count ? (count == 1 ? 'It is an MP3 or AAC' : 'They are MP3s or AACs') : '$again of them ${again == 1 ? 'is an MP3 or AAC' : 'are MP3s or AACs'}'} already: converting again loses quality a second time. A copy made from a lossless file sounds better.'}'
             '${last.isEmpty ? '' : '\n\nThis removes the only lossless copy of ${last.length} ${last.length == 1 ? 'song' : 'songs'}.'}',
           ),
           actions: [

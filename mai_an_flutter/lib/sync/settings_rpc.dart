@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import '../assistant/llm_engine.dart';
 import '../assistant/personality_presets.dart';
@@ -241,7 +242,7 @@ class RemoteSettingsService {
               'type': 'enum',
               'label': 'Sync this phone',
               'help':
-                  'Mirror keeps every song here as the original; Mirror at lower res converts them smaller; Independent keeps what is added here and the songs you mark, and the rest streams.',
+                  'Mirror keeps every song here; Independent keeps what is added here and the songs you mark, and the rest streams.',
               'value': s.keepHere.choice.wire,
               'options': [
                 for (final c in SyncChoice.values)
@@ -249,15 +250,14 @@ class RemoteSettingsService {
               ],
             },
             {
-              'key': 'companion.sync_lower',
+              'key': 'companion.sync_quality',
               'type': 'enum',
-              'label': 'Mirror at lower res quality',
-              'help': s.keepHere.choice == SyncChoice.mirrorLower
-                  ? 'Every song comes to the phone in this quality.'
-                  : 'Used when this phone is set to Mirror at lower res.',
-              'value': s.keepHere.lowerFormat.wire,
+              'label': 'Quality of the songs kept',
+              'help':
+                  'Made from the lossless file as a song comes to the phone; an MP3 or AAC stays as it is.',
+              'value': s.keepHere.format.wire,
               'options': [
-                for (final f in SyncChoice.lowerFormats)
+                for (final f in FormatProfile.keepable(iphone: Platform.isIOS))
                   {'value': f.wire, 'label': f.shortLabel},
               ],
             },
@@ -1006,15 +1006,10 @@ class RemoteSettingsService {
       await sync!.setSyncChoice(SyncChoice.parse(value));
       return;
     }
-    if (key == 'companion.sync_lower') {
-      final f = FormatProfile.tryParse(value) ?? sync!.keepHere.lowerFormat;
-      final s = sync!;
-      if (s.keepHere.choice == SyncChoice.mirrorLower) {
-        await s.setSyncChoice(SyncChoice.mirrorLower, lower: f);
-      } else {
-        // Remembered for when Mirror at lower res is chosen.
-        await s.keepHere.setFormat(f);
-      }
+    if (key == 'companion.sync_quality') {
+      await sync!.setKeepFormat(
+        FormatProfile.tryParse(value) ?? sync!.keepHere.format,
+      );
       return;
     }
     if (key == 'companion.stream_songs') {

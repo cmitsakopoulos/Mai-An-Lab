@@ -47,6 +47,7 @@ void main() {
   for (final name in [
     'covered.flac',
     'covered.m4a',
+    'covered_opus.m4a',
     'covered23.mp3',
     'covered24.mp3',
   ]) {

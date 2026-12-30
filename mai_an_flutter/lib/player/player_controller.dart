@@ -90,6 +90,18 @@ class PlayerController extends ChangeNotifier {
   /// Path of the row the queue is on ('' when empty).
   String get currentPath => queue.current?.path ?? '';
 
+  /// Whether the file at [path] can't be swapped for another now. One that
+  /// keeps its name only while it plays or is opened next to it; one whose
+  /// name changes ([moves]) while it is in the queue at all.
+  bool needsFile(String path, {required bool moves}) => moves
+      ? queue.entries.any((e) => e.path == path)
+      : [
+          queue.current,
+          for (final by in const [-1, 1])
+            if (queue.neighbour(by, shuffleIndices) case final i?)
+              queue.entries[i],
+        ].any((e) => e?.path == path);
+
   // ── Quality and plays-on (5.0 D2.7), set by the app ──
 
   /// The quality menu for the row at [path]: every copy of its song.
@@ -110,7 +122,7 @@ class PlayerController extends ChangeNotifier {
   /// is here. Null when it doesn't stream.
   StreamStatus? Function()? streamStatus;
 
-  /// What the row at [path] streams as, "Opus 256", when that is the
+  /// What the row at [path] streams as, "Opus 192", when that is the
   /// Optimised copy; null for the file as it is.
   String? Function(String path)? streamsAs;
 

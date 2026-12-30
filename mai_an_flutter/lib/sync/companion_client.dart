@@ -1088,6 +1088,7 @@ class CompanionClient {
     required int length,
     String? as,
     String? holder,
+    bool fill = false,
     void Function(int got, int of)? onBytes,
     Duration timeout = const Duration(seconds: 20),
   }) async {
@@ -1103,6 +1104,8 @@ class CompanionClient {
       'as': ?as,
       // Held by another computer: this one fetches it (5.3 R6).
       'for': ?holder,
+      // To keep, not to hear: a converted copy comes with its tags.
+      if (fill) 'bg': '1',
     };
     // One client for all parts, so a stream's parts share a connection
     // (5.3 R4); dropped on any failure so the next part starts clean.

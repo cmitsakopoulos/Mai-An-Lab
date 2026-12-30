@@ -152,10 +152,9 @@ function forgetComputer(c) {
 
 // ── What this computer keeps (5.0 D.3) ──
 
-// Sync this computer (5.3 H2): one choice per device, as on the phone.
+// Two questions (5.3), as on the phone: what it keeps, and in which quality.
 const CHOICES = [
-  ['mirror', 'Mirror', 'Every song in the library, kept here as the original file, from the other devices while they are reachable.'],
-  ['lower', 'Mirror at lower res', 'Every song in the library, kept here converted smaller, in the quality you pick.'],
+  ['mirror', 'Mirror', 'Every song in your library, from the other devices while they are reachable.'],
   ['independent', 'Independent', 'What you add here and the songs you mark “Keep on this computer”. The rest is grey and streams.'],
 ];
 
@@ -185,12 +184,6 @@ function streamPrefs(sp) {
       el('label', {class: 'switch'}, input, el('span', {}))),
   ];
 }
-const LOWER_FORMATS = [
-  {wire: 'flac_16', label: 'CD', subtitle: '16-bit FLAC'},
-  {wire: 'aac_320k', label: 'High', subtitle: 'MP3 / AAC 320 kbps'},
-  {wire: 'aac_256k', label: 'AAC 256', subtitle: 'AAC 256 kbps'},
-  {wire: 'aac_192k', label: 'AAC 192', subtitle: 'AAC 192 kbps'},
-];
 let layoutKey = null;
 
 export const cacheSize = bytes => bytes < 1024 ? bytes + ' B' : size(bytes);
@@ -218,24 +211,20 @@ function cacheSetting(cache) {
 }
 
 function choiceSeg(now, onPick, label) {
-  return el('div', {class: 'seg', role: 'group', 'aria-label': label || 'Sync this computer'},
+  return el('div', {class: 'seg', role: 'group', 'aria-label': label || 'What this computer keeps'},
     ...CHOICES.map(([k, name]) => el('button', {class: now === k ? 'on' : '', 'aria-pressed': String(now === k), onclick: () => onPick(k)}, name)));
 }
 
 function renderLayout(s) {
   const L = s.layout;
   if (!L || !$('layBody')) return;
-  const choice = L.choice || (L.mode === 'all' ? (L.format && L.format !== 'original' ? 'lower' : 'mirror') : 'independent');
-  const lower = L.lower || 'aac_256k';
-  const formats = Array.isArray(L.lower_formats) && L.lower_formats.length ? L.lower_formats : LOWER_FORMATS;
+  const choice = L.choice, look = L.look || {}, formats = L.formats || [];
   const sp = s.stream_prefs;
-  const key = [s.stream_cache?.used, s.stream_cache?.limit, JSON.stringify(sp || null), s.role, choice, lower, L.kept, L.missing, (s.fetch || {}).left, (s.fetch || {}).waiting].join('|');
+  const key = [s.stream_cache?.used, s.stream_cache?.limit, JSON.stringify(sp || null), s.role, choice, L.format, L.kept, L.missing, L.above, JSON.stringify(look), JSON.stringify(s.quick || null), s.waiting_songs, s.drive_away, s.mac?.free, (s.fetch || {}).left, (s.fetch || {}).waiting].join('|');
   if (key === layoutKey) return;
   layoutKey = key;
-  const cur = CHOICES.find(c => c[0] === choice) || CHOICES[2];
-  const curFmt = formats.find(f => f.wire === lower) || formats[0];
-  const fmtSeg = el('div', {class: 'seg', role: 'group', 'aria-label': 'Quality'},
-    ...formats.map(f => el('button', {class: lower === f.wire ? 'on' : '', 'aria-pressed': String(lower === f.wire), onclick: () => setChoice('lower', f.wire, f.label)}, f.label)));
+  const cur = CHOICES.find(c => c[0] === choice) || CHOICES[1];
+  const curFmt = formats.find(f => f.wire === L.format) || formats[0] || {};
   const left = (s.fetch || {}).left || 0;
   const mirrors = choice !== 'independent';
   fill('layRight', badge(L.missing ? L.missing + ' to come' : 'All here', L.missing ? '' : 'ok'));
@@ -250,23 +239,80 @@ function renderLayout(s) {
       el('div', {}, el('div', {class: 't'}, 'This computer is'), el('div', {class: 'x'}, roleText)),
       roleSeg),
     el('div', {class: 'opt'},
-      el('div', {}, el('div', {class: 't'}, 'Sync this computer'), el('div', {class: 'x'}, cur[2])),
+      el('div', {}, el('div', {class: 't'}, 'What it keeps'), el('div', {class: 'x'}, cur[2])),
       choiceSeg(choice, k => setChoice(k))),
-    choice === 'lower' ? el('div', {class: 'opt'},
-      el('div', {}, el('div', {class: 't'}, 'Quality'), el('div', {class: 'x'}, curFmt.subtitle + '. Downloads and copies sent here follow it.')),
-      fmtSeg) : null,
+    el('div', {class: 'opt'},
+      el('div', {}, el('div', {class: 't'}, 'Quality'), el('div', {class: 'x'}, qualityText(L, curFmt))),
+      qualityPick(L, formats)),
+    keepBar(L, s),
+    ...quickCopies(s),
     s.stream_cache ? cacheSetting(s.stream_cache) : null,
     ...(sp && !server ? streamPrefs(sp) : []),
     choice === 'independent' ? el('div', {class: 'tiny mute', style: 'padding:6px 0'},
       (L.kept ? L.kept + ' song' + (L.kept === 1 ? '' : 's') + ' marked' : 'No song is marked yet') + '. Mark songs in the Library: their ⋯ menu, Keep on this computer.') : null,
     L.missing ? el('div', {class: 'tiny mute', style: 'padding:6px 0'},
       left && s.fetch.waiting ? 'They wait: ' + s.fetch.waiting + '.' : left ? 'Getting them now.' : 'They come when a device that has them is reachable.') : null,
-    el('div', {class: 'opt'},
-      el('div', {}, el('div', {class: 't'}, 'Free up space'), el('div', {class: 'x'}, mirrors
-        ? 'Not while this computer mirrors the library: what went would come back.'
-        : 'Removes music from this computer that another device holds the very same file of, the longest unplayed first. Marked songs stay, and every song stays in your library.')),
-      mirrors ? null : btn('Free up space…', freeUpSheet, '', 'trash')),
+    mirrors ? null : el('div', {class: 'opt'},
+      el('div', {}, el('div', {class: 't'}, 'Free up space'), el('div', {class: 'x'}, 'Removes music from this computer that another device holds the very same file of, the longest unplayed first. Marked songs stay, and every song stays in your library.')),
+      btn('Free up space…', freeUpSheet, '', 'trash')),
     el('div', {class: 'tiny mute', style: 'padding-top:6px'}, 'Each device chooses for itself. Changing this never deletes a song. Songs come over the local network or the cable; streaming covers the rest.'));
+}
+
+const songsOf = n => n.toLocaleString() + (n === 1 ? ' song' : ' songs');
+
+function qualityText(L, f) {
+  if (!f.wire || f.wire === 'original') return 'Every file as it is.';
+  const above = L.above ? ' ' + songsOf(L.above) + ' here ' + (L.above === 1 ? 'is' : 'are') + ' larger than this: Convert copies, in the Library, makes them smaller.' : '';
+  return f.subtitle + ', for songs that come from now on. Made from lossless files only: an MP3 or AAC stays as it is.' + above;
+}
+
+// Each quality with the room the songs take in it.
+function qualityPick(L, formats) {
+  const sizes = (L.look || {}).sizes || {};
+  const text = f => f.label + (sizes[f.wire] ? ' · ' + size(sizes[f.wire]) : '') + (f.suggested ? ' · suggested' : '');
+  const pick = el('select', {'aria-label': 'Quality', onchange: async () => {
+    const r = await post('/api/layout', {format: pick.value});
+    if (!r._ok) { pick.value = L.format; return; }
+    layoutKey = null;
+    notify('Songs that come here now: ' + r.format_label);
+  }}, ...formats.map(f => el('option', {value: f.wire, selected: f.wire === L.format}, text(f))));
+  return pick;
+}
+
+// How much of what it keeps is here, and the room it takes.
+function keepBar(L, s) {
+  const k = L.look || {};
+  if (!k.songs) return null;
+  const here = k.songs - (k.coming || 0), free = s.mac && s.mac.free;
+  return el('div', {style: 'padding:10px 0'},
+    el('div', {class: 'bar'}, el('i', {style: 'width:' + Math.round(100 * here / k.songs) + '%'})),
+    el('div', {class: 'tiny mute', style: 'padding-top:6px'},
+      [size(k.bytes || 0) + ' on this computer', here === k.songs ? 'all ' + songsOf(k.songs) : here.toLocaleString() + ' of ' + songsOf(k.songs), free != null ? size(free) + ' free' : null].filter(Boolean).join(' · ')));
+}
+
+// Music on an external drive: a small copy of each song stays on this
+// computer's own disk, and plays while the drive is asleep or unplugged.
+function quickCopies(s) {
+  const q = s.quick || {}, waiting = s.waiting_songs || 0;
+  const away = s.drive_away ? el('div', {class: 'small', role: 'status', style: 'padding:8px 0;color:var(--warn)'},
+    "The drive with the music isn't connected. " + (q.done ? 'Songs play from their quick copies' : 'Its songs come back with it') +
+    (waiting ? ', and ' + songsOf(waiting) + ' that came meanwhile ' + (waiting === 1 ? 'waits' : 'wait') + ' here for it.' : '.')) : null;
+  if (!q.offered) return [away];
+  const input = el('input', {type: 'checkbox', checked: q.on, 'aria-label': 'Quick copies'});
+  input.addEventListener('change', async () => {
+    const on = input.checked;
+    if (!on && q.done && !await confirmPrompt({title: 'Turn quick copies off?', message: size(q.bytes) + ' of copies on this computer go. The music on the drive stays as it is. While the drive is unplugged, its songs can\'t play.', confirm: 'Turn off'})) { input.checked = true; return; }
+    const r = await post('/api/quick-copies', {on});
+    if (!r._ok) input.checked = !on;
+    layoutKey = null;
+  });
+  const how = !q.on ? null : q.songs && q.done >= q.songs ? 'All ' + songsOf(q.songs) + ' · ' + size(q.bytes)
+    : (q.done || 0).toLocaleString() + ' of ' + songsOf(q.songs || 0) + ' · ' + size(q.bytes || 0) + (q.needs > q.bytes ? ' of about ' + size(q.needs) : '') + (q.waits && !s.drive_away ? ' · ' + q.waits : '');
+  return [away, el('div', {class: 'opt'},
+    el('div', {}, el('div', {class: 't'}, 'Quick copies'),
+      el('div', {class: 'x'}, "Your music is on another drive. An Opus copy of each song on this computer's own disk starts at once, and plays while the drive sleeps or is unplugged."),
+      how ? el('div', {class: 'tiny mute', style: 'padding-top:4px'}, how) : null),
+    el('label', {class: 'switch'}, input, el('span', {})))];
 }
 
 // ── Companion or the server (5.0 D2.1) ──
@@ -276,7 +322,7 @@ const ROLES = [
   ['server', 'The server', 'Always on for the other devices: it keeps music, streams it, downloads and converts when asked. It starts with the computer and stays awake on mains power. Nothing plays here.'],
 ];
 
-// Turning on server mode asks how it syncs (5.3 H2): Mirror first, since
+// Turning on server mode asks what it keeps (5.3 H2): Mirror first, since
 // a server usually holds everything, but the user picks.
 async function setRole(k, now) {
   if (k === 'server') {
@@ -291,11 +337,11 @@ async function setRole(k, now) {
 
 function serverPrompt(now) {
   return new Promise(done => {
-    let pick = now === 'lower' || now === 'independent' ? now : 'mirror';
+    let pick = now === 'independent' ? now : 'mirror';
     const holder = el('div', {style: 'padding:12px 0'});
     const text = el('div', {class: 'tiny mute'});
     const draw = () => {
-      holder.replaceChildren(choiceSeg(pick, k => { pick = k; draw(); }, 'How the server syncs'));
+      holder.replaceChildren(choiceSeg(pick, k => { pick = k; draw(); }, 'What the server keeps'));
       text.textContent = (CHOICES.find(c => c[0] === pick) || CHOICES[0])[2] + (pick === 'mirror' ? ' Most servers mirror, so every song can stream from it.' : '');
     };
     draw();
@@ -303,7 +349,7 @@ function serverPrompt(now) {
     const finish = v => { if (answered) return; answered = true; sh.close(); done(v); };
     const sh = openSheet({
       title: 'Make this computer the server?',
-      subtitle: 'How should it sync?',
+      subtitle: 'What should it keep?',
       width: '560px',
       body: [
         el('div', {class: 'small'}, "Mai An will start with this computer, keep running without its page, come back after a crash and keep the computer awake on mains power. It streams, downloads and converts songs for your other devices. Nothing plays here."),
@@ -319,13 +365,11 @@ function serverPrompt(now) {
   });
 }
 
-async function setChoice(k, format, label) {
-  const r = await post('/api/layout', format ? {choice: k, format} : {choice: k});
+async function setChoice(k) {
+  const r = await post('/api/layout', {choice: k});
   if (!r._ok) return;
   layoutKey = null;
-  notify(k === 'mirror' ? 'Mirror: every song comes here as the original'
-    : k === 'lower' ? 'Mirror at lower res: every song comes here as ' + (label || r.format_label || 'a smaller file')
-    : 'Independent: marked songs come here; the rest streams');
+  notify(k === 'mirror' ? 'Mirror: every song comes here' : 'Independent: marked songs come here; the rest streams');
 }
 
 // ── Free up space (5.0 D.5) ──

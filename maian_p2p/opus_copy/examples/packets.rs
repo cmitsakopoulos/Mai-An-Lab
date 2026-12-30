@@ -6,7 +6,7 @@ fn main() {
     let path = std::env::args().nth(1).expect("a lossless file");
     let start = std::time::Instant::now();
     let mut copy = maian_opus_copy::OpusCopy::open(path.as_ref()).unwrap();
-    let (mut buf, mut out, mut first) = (vec![0; 50 * 640], std::io::stdout().lock(), None);
+    let (mut buf, mut out, mut first) = (vec![0; 50 * maian_opus_copy::PACKET_BYTES], std::io::stdout().lock(), None);
     loop {
         let n = copy.next(&mut buf).unwrap();
         if n == 0 {

@@ -564,6 +564,15 @@ class Peers {
       if (resp.statusCode == 409) {
         throw PeerError("${p.name} can't convert songs", status: 409);
       }
+      if (resp.statusCode == 422) {
+        throw PeerError("${p.name} couldn't convert the song", status: 422);
+      }
+      if (resp.statusCode == kFileAway) {
+        throw PeerError(
+          "The drive with the music on ${p.name} isn't there now",
+          status: kFileAway,
+        );
+      }
       if (resp.statusCode != 206 && resp.statusCode != 200) {
         throw PeerError('${p.name} answered HTTP ${resp.statusCode}');
       }

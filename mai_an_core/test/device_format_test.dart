@@ -403,7 +403,8 @@ void main() {
             requestedTier: FormatProfile.high,
             source: mp3_320,
           ),
-          FormatProfile.aac192,
+          FormatProfile.original,
+          reason: 'an MP3 stays as it is',
         );
       },
     );

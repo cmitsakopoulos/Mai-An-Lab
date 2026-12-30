@@ -148,7 +148,7 @@ void main() {
     final file = File('${tmp.path}/plain')..writeAsStringSync('');
     for (final body in [
       {'choice': 'everything'},
-      {'choice': 'lower', 'format': 'original'},
+      {'choice': 'mirror', 'format': 'aac_vbr_max'},
       // Only a folder it offered, never one named from outside.
       {'choice': 'mirror', 'place': '/etc'},
       {'choice': 'mirror', 'place': disk},
@@ -179,8 +179,8 @@ void main() {
 
   test('a smaller copy, where the music goes already', () async {
     final s = await server();
-    await s.setup.answer({'choice': 'lower', 'format': 'aac_192k'});
-    expect(s.layout.choice, 'lower');
+    await s.setup.answer({'choice': 'mirror', 'format': 'aac_192k'});
+    expect(s.layout.choice, 'mirror');
     expect(s.layout.format, FormatProfile.aac192);
     expect(s.receiveDir, '${tmp.path}/in');
   });

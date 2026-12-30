@@ -514,21 +514,21 @@ void main() {
       expect(nCd, lessThan(size));
       // Optimised (5.3): its whole size from the first part, which comes
       // while the rest is made; the last part once it is there.
-      if (ffmpeg!.makes(FormatProfile.opus256)) {
-        final (cO, hO, nO) = await asked('opus_256k');
-        expect((cO, hO.substring(4)), ('opus_256k', 'ftyp'));
+      if (ffmpeg!.makes(FormatProfile.opus192)) {
+        final (cO, hO, nO) = await asked('opus_192k');
+        expect((cO, hO.substring(4)), ('opus_192k', 'ftyp'));
         expect(nO, OpusMp4.of(3)!.size);
         final end = await call(
           'GET',
-          '/api/v1/file?loc=music&path=noise.flac&as=opus_256k',
+          '/api/v1/file?loc=music&path=noise.flac&as=opus_192k',
           token: token,
-          headers: {'range': 'bytes=${nO - 640}-${nO - 1}'},
+          headers: {'range': 'bytes=${nO - 480}-${nO - 1}'},
         );
-        expect((end.status, end.bytes.length), (206, 640));
+        expect((end.status, end.bytes.length), (206, 480));
         expect(end.bytes.any((b) => b != 0), isTrue);
         final all = await call(
           'GET',
-          '/api/v1/file?loc=music&path=noise.flac&as=opus_256k',
+          '/api/v1/file?loc=music&path=noise.flac&as=opus_192k',
           token: token,
         );
         expect(all.bytes.length, nO);
@@ -1490,8 +1490,7 @@ void main() {
       () async {
         final token = await pair();
         final bytes = wav(1);
-        // Mirror at lower res (5.3 H2): the only choice that converts.
-        srv.layout.setChoice('lower', lower: FormatProfile.cd);
+        srv.layout.setChoice('mirror', quality: FormatProfile.cd);
         final cd = await push(
           'Suite.wav',
           {'size': bytes.length},
@@ -1504,7 +1503,7 @@ void main() {
         final cdProbe = await ffmpeg!.probeAudio(cdPath);
         expect(cdProbe?.sampleRate, 44100);
         expect(cdProbe?.bitDepth, 16);
-        srv.layout.setChoice('lower', lower: FormatProfile.aac256);
+        srv.layout.setChoice('mirror', quality: FormatProfile.aac256);
         final aac = await push(
           'Suite.wav',
           {'size': bytes.length},
@@ -2615,7 +2614,7 @@ void main() {
 
       // Nothing to play on: nothing is kept either.
       expect(
-        (await ask({'op': 'quality', 'quality': 'opus_256k'})).status,
+        (await ask({'op': 'quality', 'quality': 'opus_192k'})).status,
         409,
       );
       expect(srv.streamQuality.pick, isNull);
@@ -2647,7 +2646,7 @@ void main() {
 
       // Optimised: kept for the songs that follow, and done by the page.
       expect(
-        (await ask({'op': 'quality', 'quality': 'opus_256k'})).status,
+        (await ask({'op': 'quality', 'quality': 'opus_192k'})).status,
         200,
       );
       expect(got, [

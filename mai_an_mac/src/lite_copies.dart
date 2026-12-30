@@ -7,12 +7,12 @@ import 'ffmpeg.dart';
 
 /// Smaller copies made for streaming over a thin link (5.3 R7): a song's
 /// file converted once, kept in [dir] and served in parts like the
-/// original. The oldest are removed past [capBytes].
+/// original. The oldest are removed past [capBytes]; with none, all stay.
 class LiteCopies {
   LiteCopies(this.dir, {this.capBytes = 1024 * 1024 * 1024});
 
   final Directory dir;
-  final int capBytes;
+  final int? capBytes;
 
   final _making = <String, Future<File>>{};
   final _coming = <String, Future<LiteCopy>>{};
@@ -20,12 +20,23 @@ class LiteCopies {
   /// Files that couldn't be made while they are sent: converted whole.
   final _wholeOnly = <String>{};
 
-  File _file(String key, FormatProfile format) {
-    // AAC 256 was the only one at first, and its files keep that name.
+  File _file(String key, FormatProfile format, {bool streamed = false}) {
+    // AAC 256 was the only one at first, and its files keep that name. What
+    // was made as it was sent has no tags and no cover: a name of its own,
+    // so no device ever keeps it.
     final name = format == FormatProfile.aac256
         ? _safe(key)
-        : _safe('$key.${format.wire}');
+        : _safe('$key.${format.wire}${format.isOpus && !streamed ? '.t' : ''}');
     return File('${dir.path}/$name.${format.extension ?? 'm4a'}');
+  }
+
+  /// The copy of [key] for a listener, when all of it is here.
+  File? ready(String key, FormatProfile format) {
+    for (final streamed in [true, false]) {
+      final f = _file(key, format, streamed: streamed);
+      if (_whole(f)) return f;
+    }
+    return null;
   }
 
   /// There while [out] is written in place: without it, it is whole.
@@ -43,7 +54,8 @@ class LiteCopies {
 
   /// The converted file for [key], made from [src] the first time. Two
   /// asks at once share one conversion. [format]: AAC 256 for a thin link
-  /// (5.3 R7), any device format for a fill at lower res (5.3 H3).
+  /// (5.3 R7), any device format for a device that keeps its songs in it
+  /// (5.3 H3): with the song's tags and cover.
   Future<File> get(
     String key,
     String src,
@@ -68,7 +80,7 @@ class LiteCopies {
     }();
   }
 
-  /// The copy of [key] for a listener, who has it as it is made: Opus 256
+  /// The copy of [key] for a listener, who has it as it is made: Opus
   /// of a lossless file, whose size is known before it is converted
   /// ([OpusMp4]). Any other is converted whole first, as [get] does; so is
   /// one that couldn't be made this way.
@@ -78,10 +90,12 @@ class LiteCopies {
     Ffmpeg ffmpeg, {
     required FormatProfile format,
   }) async {
-    final out = _file(key, format);
-    if (_whole(out) ||
-        format != FormatProfile.opus256 ||
-        _wholeOnly.contains(out.path)) {
+    final out = _file(key, format, streamed: true);
+    if (ready(key, format) case final f?) {
+      _touch(f);
+      return LiteCopy.whole(f);
+    }
+    if (!format.isOpus || _wholeOnly.contains(out.path)) {
       return LiteCopy.whole(await get(key, src, ffmpeg, format: format));
     }
     final coming = _coming[out.path];
@@ -96,7 +110,7 @@ class LiteCopies {
       // Only a lossless file says its length to the sample; an MP3's can
       // be a guess, and a song must not lose its end to one.
       final m = _exact(probe?.codec)
-          ? OpusMp4.of(probe?.durationSeconds)
+          ? OpusMp4.of(probe?.durationSeconds, kbps: format.bitrateKbps!)
           : null;
       if (m == null) {
         final whole = LiteCopy.whole(
@@ -147,6 +161,8 @@ class LiteCopies {
   }
 
   void _trim({required String keep}) {
+    final cap = capBytes;
+    if (cap == null) return;
     try {
       final files = [
         for (final e in dir.listSync())
@@ -157,9 +173,7 @@ class LiteCopies {
       var total = 0;
       for (final f in files) {
         total += f.lengthSync();
-        if (total > capBytes &&
-            f.path != keep &&
-            !_coming.containsKey(f.path)) {
+        if (total > cap && f.path != keep && !_coming.containsKey(f.path)) {
           f.deleteSync();
           _clear(_mark(f));
         }

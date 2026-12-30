@@ -240,7 +240,7 @@ void main() {
     await t.tap(find.widgetWithText(FilledButton, 'Set up'));
     await t.pumpAndSettle();
     expect(server.setupAnswers, [
-      {'choice': 'mirror', 'place': '/srv/music/MaiAn'},
+      {'choice': 'mirror', 'format': 'original', 'place': '/srv/music/MaiAn'},
     ]);
     expect(find.byType(ServerSetupSheet), findsNothing);
     expect(snacks.last, 'Server is ready');
@@ -320,7 +320,7 @@ void main() {
     await hub(t);
     await pairServer(t);
     expect(
-      find.text('Every song, as the original file: 60.0 GB now.'),
+      find.textContaining('The files as they are: 60.0 GB now.'),
       findsOneWidget,
     );
     expect(find.textContaining('not all of it fits'), findsNothing);

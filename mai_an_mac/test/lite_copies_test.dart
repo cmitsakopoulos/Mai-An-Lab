@@ -65,8 +65,8 @@ void main() {
     expect(b.path, endsWith('/capped/f_b.m4a'));
   });
 
-  group('Opus 256 for a listener, sent as it is made', () {
-    const opus = FormatProfile.opus256;
+  group('Opus for a listener, sent as it is made', () {
+    const opus = FormatProfile.opus192;
 
     Future<bool> can() async => ff != null && ff!.makes(opus);
 
@@ -124,6 +124,29 @@ void main() {
       await c.done;
       expect(c.size, c.file.lengthSync());
       expect((await ff!.probeAudio(c.file.path))?.codec, 'opus');
+    });
+
+    test('one to keep is made apart, with the song\'s tags', () async {
+      if (!await can()) return markTestSkipped('no ffmpeg with Opus');
+      final tagged = '${tmp.path}/tagged.flac';
+      await Process.run(ff!.path, [
+        ...['-v', 'error', '-y', '-i', flac, '-metadata', 'title=Jóga'],
+        ...['-c', 'copy', tagged],
+      ]);
+      final lite = LiteCopies(Directory('${tmp.path}/kept'));
+      final heard = await lite.stream('s', tagged, ff!, format: opus);
+      await heard.done;
+      final kept = await lite.get('s', tagged, ff!, format: opus);
+      expect(kept.path, isNot(heard.file.path));
+      expect((await ff!.tags(kept.path))['title'], 'Jóga');
+      expect(lite.ready('s', opus)?.path, heard.file.path);
+      expect(lite.ready('other', opus), isNull);
+      // Every size it offers.
+      for (final f in [FormatProfile.opus256, FormatProfile.opus160]) {
+        final c = await lite.stream('s', tagged, ff!, format: f);
+        await c.done;
+        expect(c.size, OpusMp4.of(4, kbps: f.bitrateKbps!)!.size);
+      }
     });
 
     test('what can\'t be converted says so and leaves nothing', () async {

@@ -392,7 +392,7 @@ research_mode = "hybrid"
     expect(choice['value'], 'independent');
     expect(
       [for (final o in choice['options'] as List) (o as Map)['value']],
-      ['mirror', 'lower', 'independent'],
+      ['mirror', 'independent'],
     );
     var rev = data['rev'] as int;
 
@@ -406,22 +406,15 @@ research_mode = "hybrid"
       rev = (res['data'] as Map)['rev'] as int;
     }
 
-    await set('companion.sync', 'lower');
-    expect(sync.keepHere.choice, SyncChoice.mirrorLower);
-    expect(sync.keepHere.format, FormatProfile.aac256);
-    await set('companion.sync_lower', 'flac_16');
-    expect(sync.keepHere.format, FormatProfile.cd);
+    await set('companion.sync', 'mirror');
+    expect(sync.keepHere.choice, SyncChoice.mirror);
+    expect(sync.keepHere.format, FormatProfile.original);
+    await set('companion.sync_quality', 'opus_192k');
+    expect(sync.keepHere.format, FormatProfile.opus192);
+    // The quality is its own: it stays whatever is kept.
     await set('companion.sync', 'independent');
     expect(sync.keepHere.mode, KeepMode.picked);
-    expect(sync.keepHere.format, FormatProfile.original);
-    // The quality waits for Mirror at lower res.
-    await set('companion.sync_lower', 'aac_192k');
-    expect(sync.keepHere.format, FormatProfile.original);
-    await set('companion.sync', 'lower');
-    expect(sync.keepHere.format, FormatProfile.aac192);
-    await set('companion.sync', 'mirror');
-    expect(sync.keepHere.mode, KeepMode.all);
-    expect(sync.keepHere.format, FormatProfile.original);
+    expect(sync.keepHere.format, FormatProfile.opus192);
 
     final bad = await callRpc('settings.set', {
       'key': 'companion.sync',

@@ -43,7 +43,7 @@ void main() {
   StreamDevice mac({
     FormatProfile? cap,
     bool converts = true,
-    FormatProfile optimised = FormatProfile.opus256,
+    FormatProfile optimised = FormatProfile.opus192,
   }) => StreamDevice(
     uid: 'mac',
     name: 'Studio',
@@ -175,6 +175,24 @@ void main() {
     expect(p.localPath, mine.path);
   });
 
+  test('a device whose drive is away is asked for its smaller copy (5.3)', () {
+    var now = DateTime(2027);
+    final away = SmallerFor(now: () => now);
+    StreamPlan plan() =>
+        planStream([hiRes], devices: away.of([mac()]), exists: (_) => false);
+    expect((plan().variant, away.noted), (null, 0));
+    away.note('mac');
+    expect((plan().variant, away.noted), ('opus_192k', 1));
+    now = now.add(SmallerFor.lasts);
+    expect(plan().variant, isNull);
+
+    // Not a "no" that ends it for good, whichever way it is wrapped.
+    const e = StreamSmaller('away');
+    expect(StreamNotNow.by(e), isTrue);
+    expect(StreamSmaller.by(const StreamFailed('x', cause: e)), isTrue);
+    expect(StreamSmaller.by(const StreamNotNow('x')), isFalse);
+  });
+
   test('a device on a free path beats one with a cap (5.3 R8)', () {
     final box = StreamDevice(
       uid: 'box',
@@ -197,15 +215,15 @@ void main() {
   group('Optimised', () {
     const small = StreamQuality.optimised;
 
-    test('is Opus 256 from a device that makes it, else AAC 256', () async {
+    test('is Opus 192 from a device that makes it, else AAC 256', () async {
       final p = plan([hiRes], mac(cap: small));
       expect(
         (p.variant, p.label, p.ext, p.optimised),
-        ('opus_256k', 'Opus 256', 'mp4', true),
+        ('opus_192k', 'Opus 192', 'mp4', true),
       );
-      expect(p.key, 'sha1.opus_256k');
+      expect(p.key, 'sha1.opus_192k');
       await p.sources.single.fetch(0, 10);
-      expect(asked, ['1 opus_256k']);
+      expect(asked, ['1 opus_192k']);
       final q = plan([hiRes], mac(cap: small, optimised: FormatProfile.aac256));
       expect(
         (q.variant, q.label, q.ext, q.optimised),
@@ -220,7 +238,7 @@ void main() {
       // Next to the lossless file, the 320 one is good enough to send.
       expect(plan([hiRes, aac320], mac(cap: small)).copy, aac320);
       // One of 128 isn't.
-      expect(plan([hiRes, mp3low], mac(cap: small)).variant, 'opus_256k');
+      expect(plan([hiRes, mp3low], mac(cap: small)).variant, 'opus_192k');
     });
 
     test('goes only to a player that plays it', () {
@@ -230,7 +248,7 @@ void main() {
       );
       expect(
         plan([hiRes], mac(cap: small), can: {'opus', 'flac'}).variant,
-        'opus_256k',
+        'opus_192k',
       );
     });
   });
@@ -273,7 +291,13 @@ void main() {
       FormatProfile? pick(String v) =>
           read({'stream_quality_override': v}).pick;
       expect(pick('original'), FormatProfile.original);
-      for (final v in ['opus_256k', 'aac_320k', 'aac_256k', 'flac_16']) {
+      for (final v in [
+        'opus_192k',
+        'opus_256k',
+        'aac_320k',
+        'aac_256k',
+        'flac_16',
+      ]) {
         expect(pick(v), small, reason: v);
       }
       expect((pick(''), pick('hires'), pick('?')), (null, null, null));
@@ -288,7 +312,7 @@ void main() {
       var m = dflt.menu(relayed: false, metered: false, copy: song);
       expect([for (final e in m.picks) e.title], ['Original', 'Optimised']);
       expect(m.picks[0].detail, 'FLAC 24/96 · 112 MB');
-      expect(m.picks[1].detail, 'Opus 256 · ~6 MB');
+      expect(m.picks[1].detail, 'Opus 192 · ~5 MB');
       expect((ticked(m), m.yours), ('Original', false));
       m = dflt.menu(relayed: true, metered: false);
       expect(ticked(m), 'Optimised');

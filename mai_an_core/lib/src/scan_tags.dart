@@ -32,7 +32,8 @@ FileFacts fileFactsOf(TinyTag t, {String? codec, double? mtime}) {
   final br = t.bitrate;
   final d = t.duration;
   return FileFacts(
-    codec: codec,
+    // An MP4 can hold Opus: its name says only M4A.
+    codec: t.mimeType == 'audio/mp4; codecs="opus"' ? 'OPUS' : codec,
     bitrate: br == null || br <= 0 ? null : br.round(),
     sampleRate: t.samplerate,
     bitDepth: t.bitdepth,

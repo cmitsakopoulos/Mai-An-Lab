@@ -134,11 +134,10 @@ const PAGES = {
       main: server ? 'Decide later' : null,
       content: frame('refresh', server ? 'How the server syncs' : 'How this computer syncs',
         server
-          ? 'A server usually mirrors every song, so the other devices can stream any of them from it. Pick what fits; Settings can change it later.'
-          : 'Every device sees every song. Pick which files this computer holds; Settings can change it later.',
+          ? 'A server usually mirrors every song, so the other devices can stream any of them from it. Pick what fits; Settings can change it later, and pick a smaller quality.'
+          : 'Every device sees every song. Pick which files this computer holds; Settings can change it later, and pick a smaller quality.',
         el('div', {class: 'wl-choices', role: 'group', 'aria-label': 'Sync this computer'},
-          choice('mirror', 'Mirror', 'Every song, as the original file.'),
-          choice('lower', 'Mirror at lower res', 'Every song, converted smaller (AAC 256 at first).'),
+          choice('mirror', 'Mirror', 'Every song in your library.'),
           choice('independent', 'Independent', 'What you add here and the songs you mark. The rest streams.')),
         server ? el('div', {class: 'wl-note'}, 'Picking one opens the control page.') : null),
     };

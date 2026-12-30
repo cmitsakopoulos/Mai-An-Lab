@@ -44,6 +44,8 @@ class LibraryConversion {
     final items = <SearchResult>[];
     final files = <String, _ApprovedCopy>{};
     final last = <String>[];
+    // Files that lose a second time: said before it is confirmed.
+    var again = 0;
     for (final uid in songs.toSet()) {
       final id = catalogue.songIdByUid(uid);
       if (id == null) continue;
@@ -58,6 +60,12 @@ class LibraryConversion {
       if (local == null) continue;
       if (format.isLossy && isOnlyLosslessCopy(catalogue, id, here: _here))
         last.add(uid);
+      final copy = copiesOf(
+        catalogue,
+        id,
+        here: _here,
+      ).where((c) => c.fileId == local.fileId).firstOrNull;
+      if (format.isLossy && copy != null && !copy.lossless) again++;
       items.add(
         SearchResult(
           source: 'library',
@@ -77,7 +85,12 @@ class LibraryConversion {
     if (items.isEmpty)
       throw StateError('There are no local files to convert on $deviceName.');
     if (!confirm || !allowLast.containsAll(last)) {
-      return {'count': items.length, 'last': last.length, 'lastSongs': last};
+      return {
+        'count': items.length,
+        'last': last.length,
+        'lastSongs': last,
+        'again': again,
+      };
     }
     final job = DownloadJobs(catalogue).enqueue(
       source: 'library',
@@ -144,7 +157,7 @@ class LibraryConversion {
           'Cannot read the original audio.',
         );
       final quality = probe.toAudioQuality(src.path);
-      if (!profile.needsConversion(quality)) {
+      if (!profile.smallerByHand(quality)) {
         work.complete(
           i,
           quality.label.isEmpty ? 'Original' : quality.label,

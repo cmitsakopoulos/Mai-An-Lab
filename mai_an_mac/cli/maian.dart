@@ -64,11 +64,13 @@ serve options
   --receive-dir D   Where tracks sent from the phone are saved
   --home D          Where maian keeps its files
   --no-open         Don't open the browser
-  --sync C          Sync this computer: mirror | lower | independent. A
-                    server started from a terminal without one asks there;
+  --sync C          What this computer keeps: mirror (every song) |
+                    independent (what is added here and the songs marked).
+                    A server started from a terminal without one asks there;
                     otherwise its control page asks
-  --sync-quality Q  The quality for lower: flac_16 | aac_320k | aac_256k
-                    (default) | aac_192k
+  --sync-quality Q  The quality it keeps them in: original (at first) |
+                    flac_16 | opus_256k | opus_192k | opus_160k | aac_320k |
+                    aac_256k | aac_192k
   --quit-with-page  Stop once the last open page is closed (on a Linux desktop
                     also without it, unless started from a terminal, with
                     --headless or as the service)
@@ -258,17 +260,18 @@ void _log(String m) => stdout.writeln(_underSystemd ? m : '[${_stamp()}] $m');
 bool _syncChoice(_Args a, Settings settings, {required bool server}) {
   if (a.opts['sync'] case final given?) {
     final q = a.opts['sync-quality'];
-    final lower = q == null ? FormatProfile.aac256 : FormatProfile.tryParse(q);
-    if (lower == null || !LibraryLayout.lowerFormats.contains(lower)) {
+    final quality = LibraryLayout.quality(q);
+    if (q != null && quality == null) {
       stderr.writeln(
-        'Unknown --sync-quality "$q": flac_16, aac_320k, aac_256k or aac_192k.',
+        'Unknown --sync-quality "$q": '
+        '${FormatProfile.deviceFormats.map((f) => f.wire).join(', ')}.',
       );
       return false;
     }
     try {
-      LibraryLayout.store(settings, given, lower: lower);
+      LibraryLayout.store(settings, given, quality: quality);
     } on ArgumentError {
-      stderr.writeln('Unknown --sync "$given": mirror, lower or independent.');
+      stderr.writeln('Unknown --sync "$given": mirror or independent.');
       return false;
     }
     _log('Sync this computer: $given');
@@ -278,17 +281,14 @@ bool _syncChoice(_Args a, Settings settings, {required bool server}) {
     return true;
   }
   stdout.write('''
-How does this server sync? Every device sees every song; this decides which
-files the server holds. Settings can change it later.
-  1  Mirror               every song, as the original file
-  2  Mirror at lower res  every song, converted to AAC 256
-  3  Independent          what is added here and the songs marked; the rest
-                          streams
-Choose 1, 2 or 3 (Enter for Mirror): ''');
+What does this server keep? Every device sees every song; this decides which
+files the server holds, as the original files. Settings can change it later.
+  1  Mirror       every song
+  2  Independent  what is added here and the songs marked; the rest streams
+Choose 1 or 2 (Enter for Mirror): ''');
   final pick = switch (stdin.readLineSync()?.trim()) {
     '' || '1' => 'mirror',
-    '2' => 'lower',
-    '3' => 'independent',
+    '2' => 'independent',
     _ => null,
   };
   if (pick == null) {

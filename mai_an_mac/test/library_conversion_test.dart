@@ -41,6 +41,7 @@ void main() {
         'count': 1,
         'last': 1,
         'lastSongs': [uid],
+        'again': 0,
       });
       expect(jobs.list(), isEmpty);
       expect(original.existsSync(), isTrue);

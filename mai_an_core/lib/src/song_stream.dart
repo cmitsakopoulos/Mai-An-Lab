@@ -92,6 +92,44 @@ class StreamRefused extends StreamNotNow {
       e is StreamRefused || (e is StreamFailed && e.cause is StreamRefused);
 }
 
+/// The device can't send the file itself now: the drive it is on is
+/// unplugged or waking up (it answers [kFileAway]). It may hold a smaller
+/// copy on its own disk, which plays meanwhile ([SmallerFor]).
+class StreamSmaller extends StreamNotNow {
+  const StreamSmaller(super.message);
+
+  /// Whether [e] is one, or a failure whose cause was one.
+  static bool by(Object? e) =>
+      e is StreamSmaller || (e is StreamFailed && e.cause is StreamSmaller);
+}
+
+/// The status a computer answers a request for a file with whose drive is
+/// away.
+const kFileAway = 423;
+
+/// The devices that lately said [StreamSmaller]: for a while they are asked
+/// for their smaller copies only.
+class SmallerFor {
+  SmallerFor({DateTime Function()? now}) : _now = now ?? DateTime.now;
+  final DateTime Function() _now;
+  static const lasts = Duration(minutes: 1);
+  final _until = <String, DateTime>{};
+
+  /// How often a device has said so: when it went up while a song was being
+  /// opened, planning the song again finds the smaller copy.
+  int noted = 0;
+
+  void note(String device) {
+    noted++;
+    _until[device] = _now().add(lasts);
+  }
+
+  List<StreamDevice> of(List<StreamDevice> all) => [
+    for (final d in all)
+      if (_until[d.uid]?.isAfter(_now()) ?? false) d.smaller() else d,
+  ];
+}
+
 /// Nobody waits for it any more: the player went on to another song. Not a
 /// failure: the device isn't asked again, and the next one isn't tried.
 class StreamDropped extends StreamNotNow {
@@ -597,10 +635,22 @@ class StreamDevice {
   /// one ([fetchConverted]). `slow: true` is shorthand for Optimised.
   final FormatProfile? cap;
 
-  /// What it sends for Optimised: Opus 256 from a computer that makes it
+  /// What it sends for Optimised: Opus 192 from a computer that makes it
   /// for a player that plays it, else AAC 256 (a phone's own converter, a
   /// computer from before, an iPhone listening).
   final FormatProfile optimised;
+
+  /// This device, asked for nothing above Optimised.
+  StreamDevice smaller() => StreamDevice(
+    uid: uid,
+    name: name,
+    fetch: fetch,
+    connected: connected,
+    direct: direct,
+    cap: StreamQuality.optimised,
+    optimised: optimised,
+    fetchConverted: fetchConverted,
+  );
 
   /// The format it makes for [cap].
   FormatProfile? get makes => cap == StreamQuality.optimised ? optimised : cap;
@@ -642,37 +692,44 @@ class StreamPlan {
     this.localPath,
     this.sources = const [],
     this.variant,
+    this.toKeep = false,
   });
   final SongCopy? copy;
   final String? localPath;
   final List<RangeSource> sources;
 
   /// The converted form streamed instead of [copy]'s own bytes:
-  /// `opus_256k` or `aac256` for Optimised (5.3 R7), a device format's wire
-  /// for a fill at lower res (5.3 H3), or null for the file as it is.
+  /// `opus_192k` or `aac256` for Optimised (5.3 R7), a device format's wire
+  /// for a fill at a smaller quality (5.3 H3), or null for the file as it
+  /// is.
   final String? variant;
 
+  /// Fetched to be kept as a file ([planFill]): such a converted copy
+  /// carries the tags and the cover, one made for a listener doesn't.
+  final bool toKeep;
+
   /// The cache's name for the file: its hash, else its location and path;
-  /// a converted copy has its own.
-  String get key =>
-      variant == null ? streamKey(copy!) : '${streamKey(copy!)}.$variant';
+  /// a converted copy has its own, and one more when it is to be kept.
+  String get key => variant == null
+      ? streamKey(copy!)
+      : '${streamKey(copy!)}.$variant${toKeep ? '.keep' : ''}';
 
   /// The extension of what streams.
   String get ext => variant == null
       ? copy!.format
       : switch (variantFormat(variant)) {
-          FormatProfile.opus256 => 'mp4',
+          final f? when f.isOpus => 'mp4',
           final f? when !f.isLossy => 'flac',
           _ => 'aac',
         };
 
   /// Streams as Optimised, whatever format that is here.
   bool get optimised => switch (variantFormat(variant)) {
-    FormatProfile.opus256 || FormatProfile.aac256 => true,
+    StreamQuality.optimised || FormatProfile.aac256 => true,
     _ => false,
   };
 
-  /// The quality shown: "Opus 256" for a converted copy.
+  /// The quality shown: "Opus 192" for a converted copy.
   String get label => variant == null
       ? copy!.label
       : variantFormat(variant)?.transferLabel ?? 'Converted';
@@ -755,7 +812,7 @@ extension QualityMenuJson on QualityMenu {
 
 /// What the person chose for streaming (5.3 stream quality), the same on
 /// the phone and the computer. There are two qualities: Original, the file
-/// as it is, and Optimised, a smaller copy made as it streams (Opus 256,
+/// as it is, and Optimised, a smaller copy made as it streams (Opus 192,
 /// or AAC 256 where Opus can't be made or played).
 ///
 /// Unmetered networks stream originals; metered ones Optimised unless
@@ -772,7 +829,7 @@ class StreamQuality {
   /// [FormatProfile.original] or [optimised]. Null: the setting.
   final FormatProfile? pick;
 
-  static const optimised = FormatProfile.opus256;
+  static const optimised = FormatProfile.opus192;
 
   static const originalsPref = 'stream_originals_metered';
   static const pickPref = 'stream_quality_override';
@@ -850,7 +907,7 @@ class StreamQuality {
               : [
                   sends.transferLabel,
                   if (copy?.duration case final d? when d > 0)
-                    '~${megabytes((d * 256000 / 8).round())}',
+                    '~${megabytes((d * (sends.bitrateKbps ?? 256) * 125).round())}',
                 ].join(' · '),
           chosen: !pinned && now != null,
         ),
@@ -942,7 +999,7 @@ StreamPlan planStream(
 
   bool decodes(FormatProfile f) =>
       can == null ||
-      (f == FormatProfile.opus256
+      (f.isOpus
           ? can.contains('opus')
           : f.isLossy
           ? can.contains('m4a') || can.contains('aac')

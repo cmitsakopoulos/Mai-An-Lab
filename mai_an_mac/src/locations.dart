@@ -147,6 +147,22 @@ class MacLocations {
         folderAway(_cat.db, at.id, mount: _mountOf(at.id), writing: true);
   }
 
+  /// Whether a folder of this computer that is here now is on another disk
+  /// than [path].
+  bool onOtherDisk(String path) {
+    final own = HostOs.current.mountOf(path);
+    if (own == null) return false;
+    for (final l in _cat.locations()) {
+      final root = l['root'] as String?;
+      if (root == null || l['kind'] == 'phone' || away(l['id'] as int)) {
+        continue;
+      }
+      final m = HostOs.current.mountOf(root);
+      if (m != null && m != own) return true;
+    }
+    return false;
+  }
+
   /// Remembers where each folder that is here is mounted, to know later
   /// that its drive has gone.
   void sawMounts() {

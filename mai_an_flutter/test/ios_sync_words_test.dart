@@ -175,7 +175,7 @@ void main() {
         findsOneWidget,
       );
 
-      final about = find.bySemanticsLabel('About Sync this phone');
+      final about = find.bySemanticsLabel('About What it keeps');
       await tester.scrollUntilVisible(
         about,
         200,
@@ -388,7 +388,7 @@ void main() {
     m.streamer = SongStreamer(
       cache: StreamCache(dir),
       copies: (_) async => [],
-      devices: () => [],
+      devices: ({fill = false}) => [],
       metered: () async => false,
       pref: (k) => prefs[k],
       savePref: (k, v) async => prefs[k] = v,

@@ -19,28 +19,23 @@ void main() {
       await k.setMode(KeepMode.own);
       expect(k.mode, KeepMode.picked);
       expect(k.choice, SyncChoice.independent);
-      // Independent keeps originals whatever format is stored; the stored
-      // one is remembered as the lower-res quality.
-      await k.setFormat(FormatProfile.aac256);
-      expect(prefs[KeepHere.formatPref], 'aac_256k');
-      expect(k.format, FormatProfile.original);
-      expect(k.lowerFormat, FormatProfile.aac256);
-      // Every song: Mirror with Original, Mirror at lower res otherwise.
+      // The quality is a choice of its own (5.3), whatever is kept.
+      await k.setFormat(FormatProfile.opus192);
+      expect(prefs[KeepHere.qualityPref], FormatProfile.opus192.wire);
+      expect(k.format, FormatProfile.opus192);
       await k.setMode(KeepMode.all);
-      expect(k.choice, SyncChoice.mirrorLower);
-      expect(k.format, FormatProfile.aac256);
-      await k.setFormat(FormatProfile.cd);
-      expect(prefs[KeepHere.formatPref], 'flac_16');
-      expect(k.format, FormatProfile.cd);
-      // Unsupported or corrupted format prefs fall back safely to original.
-      prefs[KeepHere.formatPref] = 'bogus';
-      expect(k.format, FormatProfile.original);
       expect(k.choice, SyncChoice.mirror);
-      expect(k.lowerFormat, FormatProfile.aac256);
-      await k.setFormat(FormatProfile.hiRes);
-      expect(prefs[KeepHere.formatPref], 'original');
+      expect(k.format, FormatProfile.opus192);
+      // Unsupported or corrupted formats fall back safely to original.
+      prefs[KeepHere.qualityPref] = 'bogus';
       expect(k.format, FormatProfile.original);
+      await k.setFormat(FormatProfile.hiRes);
+      expect(prefs[KeepHere.qualityPref], 'original');
       expect(KeepHere.reading((key) => prefs[key]).choice, SyncChoice.mirror);
+      // Files here are only touched once that is asked for.
+      expect(k.swap, isFalse);
+      await k.setSwap(true);
+      expect(k.swap, isTrue);
 
       expect(await k.mark(['b', 'a'], on: true), 2);
       expect(await k.mark(['a'], on: true), 0);
@@ -52,4 +47,17 @@ void main() {
       expect(k.keep, isEmpty);
     },
   );
+
+  test('Mirror at lower res becomes Mirror in that quality', () {
+    final prefs = <String, Object?>{
+      KeepHere.modePref: 'all',
+      'library_keep_format': 'aac_256k',
+    };
+    final k = KeepHere.reading((key) => prefs[key]);
+    expect(k.choice, SyncChoice.mirror);
+    expect(k.format, FormatProfile.aac256);
+    // Under Independent it wasn't in use.
+    prefs[KeepHere.modePref] = 'picked';
+    expect(k.format, FormatProfile.original);
+  });
 }

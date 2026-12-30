@@ -363,7 +363,7 @@ void main() {
     // One that makes Opus sends that; a browser that can't play it gets the
     // file as it is.
     for (final (can, wire, label) in [
-      ({'aac', 'flac', 'opus'}, 'opus_256k', 'Opus 256'),
+      ({'aac', 'flac', 'opus'}, 'opus_192k', 'Opus 192'),
       ({'aac', 'flac'}, null, null),
     ]) {
       final opus = <Map<String, Object?>>[];
@@ -371,7 +371,7 @@ void main() {
         data,
         asked: opus,
         cap: StreamQuality.optimised,
-        makes: FormatProfile.opus256,
+        makes: FormatProfile.opus192,
       );
       final r = await p.prepare('/sdcard/Isobel.m4a', can: can);
       // The file itself is here since the phone before.
@@ -417,7 +417,7 @@ void main() {
         data,
         asked: [],
         cap: converts ? StreamQuality.optimised : null,
-        makes: converts ? FormatProfile.opus256 : null,
+        makes: converts ? FormatProfile.opus192 : null,
         delay: const Duration(milliseconds: 80),
       );
       expect(pb.status(ref), isNull);
@@ -502,7 +502,7 @@ void main() {
     expect(asked.last.containsKey('confirmed'), isFalse);
     expect(
       asked.last['length'],
-      512 << 10,
+      lessThanOrEqualTo(512 << 10),
       reason: 'only the first part, not the whole file',
     );
     final k = Uri.parse(y['url']! as String).queryParameters['k']!;

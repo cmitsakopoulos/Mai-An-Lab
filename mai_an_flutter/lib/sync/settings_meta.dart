@@ -103,13 +103,13 @@ const kSettingMeta = <String, SettingMeta>{
   // Sync & Remote
   'companion.sync': SettingMeta(
     'sync',
-    keywords: ['mirror', 'independent', 'keep', 'lower res', 'storage'],
+    keywords: ['mirror', 'independent', 'keep', 'storage'],
     def: 'independent',
   ),
-  'companion.sync_lower': SettingMeta(
+  'companion.sync_quality': SettingMeta(
     'sync',
-    keywords: ['quality', 'format', 'aac', 'cd', 'convert', 'mirror'],
-    def: 'aac_256k',
+    keywords: ['quality', 'format', 'opus', 'aac', 'cd', 'convert', 'smaller'],
+    def: 'original',
   ),
   'companion.stream_songs': SettingMeta(
     'sync',

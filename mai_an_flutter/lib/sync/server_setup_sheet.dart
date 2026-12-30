@@ -40,7 +40,7 @@ class _ServerSetupSheetState extends State<ServerSetupSheet> {
   bool _saving = false;
 
   SyncChoice _choice = SyncChoice.mirror;
-  FormatProfile _lower = FormatProfile.aac256;
+  FormatProfile _quality = FormatProfile.original;
   ServerPlace? _place;
 
   @override
@@ -89,7 +89,7 @@ class _ServerSetupSheetState extends State<ServerSetupSheet> {
     });
     final why = await widget.manager.setUpServer(
       _choice,
-      lower: _choice == SyncChoice.mirrorLower ? _lower : null,
+      quality: _quality,
       place: _place?.path,
     );
     if (!mounted) return;
@@ -127,18 +127,22 @@ class _ServerSetupSheetState extends State<ServerSetupSheet> {
   );
 
   String _keeps(SyncChoice c) => switch (c) {
-    SyncChoice.mirror => switch (_library) {
-      final b? when b > 0 =>
-        'Every song, as the original file: ${sizeLabel(b)} now.',
-      _ => 'Every song, as the original file.',
-    },
-    SyncChoice.mirrorLower =>
-      c == _choice
-          ? 'Every song, converted to ${_lower.shortLabel}.'
-          : 'Every song, converted smaller.',
+    SyncChoice.mirror => 'Every song in the library.',
     SyncChoice.independent =>
       'What you add to it and the songs you mark for it. The rest streams.',
   };
+
+  String get _qualityLine {
+    if (_quality.transcodes) {
+      return '${_quality.subtitle}. An MP3 or AAC stays as it is.';
+    }
+    final size = switch (_library) {
+      final b? when b > 0 => ': ${sizeLabel(b)} now',
+      _ => '',
+    };
+    return 'The files as they are$size. What your other devices\' smaller '
+        'copies are made from.';
+  }
 
   String _room(ServerPlace p) => [
     if (!p.writable)
@@ -153,7 +157,10 @@ class _ServerSetupSheetState extends State<ServerSetupSheet> {
   /// Said before it is chosen, not once the disk is full.
   String? get _tooSmall {
     final free = _place?.free, need = _library;
-    if (_choice != SyncChoice.mirror || free == null || need == null) {
+    if (_choice != SyncChoice.mirror ||
+        _quality.transcodes ||
+        free == null ||
+        need == null) {
       return null;
     }
     return need > free
@@ -206,18 +213,17 @@ class _ServerSetupSheetState extends State<ServerSetupSheet> {
                       subtitle: _keeps(c),
                       onTap: () => setState(() => _choice = c),
                     ),
-                  if (_choice == SyncChoice.mirrorLower)
-                    SettingsPickerTile<FormatProfile>(
-                      leading: const SettingsIcon(Icons.high_quality_rounded),
-                      title: 'Quality',
-                      subtitle: _lower.shortLabel,
-                      value: _lower,
-                      options: [
-                        for (final f in SyncChoice.lowerFormats)
-                          SettingsOption(f, f.shortLabel, subtitle: f.subtitle),
-                      ],
-                      onChanged: (f) => setState(() => _lower = f),
-                    ),
+                  SettingsPickerTile<FormatProfile>(
+                    leading: const SettingsIcon(Icons.high_quality_rounded),
+                    title: 'Quality',
+                    subtitle: _qualityLine,
+                    value: _quality,
+                    options: [
+                      for (final f in FormatProfile.deviceFormats)
+                        SettingsOption(f, f.shortLabel, subtitle: f.subtitle),
+                    ],
+                    onChanged: (f) => setState(() => _quality = f),
+                  ),
                 ],
               ),
               if (s.places.isNotEmpty) ...[

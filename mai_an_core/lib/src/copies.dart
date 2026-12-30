@@ -54,7 +54,8 @@ String qualityLabel(Map<String, Object?> f) {
     return fmt;
   }
   final kbps = (f['bitrate'] as num?)?.toInt();
-  return kbps == null || kbps <= 0 ? fmt : '$fmt $kbps';
+  final name = fmt == 'OPUS' ? 'Opus' : fmt;
+  return kbps == null || kbps <= 0 ? name : '$name $kbps';
 }
 
 /// One file of a song, on one device.

@@ -7,7 +7,6 @@ import 'package:mai_an_core/catalogue.dart'
     show
         DeviceRole,
         StreamQuality,
-        FormatProfile,
         KeepMode,
         LyricsLookupError,
         freeUpOrder,
@@ -1210,57 +1209,33 @@ class UiServer {
           return _bad(req, e.message, 409);
         }
         return _ok(req, {'role': server.role.name});
-      // Sync this computer (5.0 D.3, 5.2 C7, 5.3 H2): `choice` is mirror,
-      // lower (with `format`, the quality) or independent. `mode` and a
-      // `format` alone stay for older pages.
+      // What this computer keeps (`choice`), and in which quality
+      // (`format`): either, or both.
       case '/api/layout':
         final b = await _body(req);
-        final c = b['choice'];
-        final m = b['mode'];
-        final rawFmt = b['format'];
-        if (c == null && m == null && rawFmt == null) {
-          return _bad(req, 'Pick how this computer syncs');
-        }
-        FormatProfile? fmt;
-        if (rawFmt != null) {
-          fmt = FormatProfile.tryParse(rawFmt);
-          if (fmt == null || !FormatProfile.deviceFormats.contains(fmt)) {
-            return _bad(req, 'Pick a valid storage format');
-          }
+        final c = b['choice'], f = b['format'];
+        if (c == null && f == null) return _bad(req, LibraryLayout.pickOne);
+        final quality = LibraryLayout.quality(f);
+        if (f != null && quality == null) {
+          return _bad(req, LibraryLayout.pickQuality);
         }
         if (c != null) {
-          if (c is! String || !LibraryLayout.choices.contains(c)) {
-            return _bad(req, 'Pick Mirror, Mirror at lower res or Independent');
+          if (!LibraryLayout.choices.contains(c)) {
+            return _bad(req, LibraryLayout.pickOne);
           }
-          if (c == 'lower' && fmt == FormatProfile.original) {
-            return _bad(req, 'Pick a lower quality');
-          }
-          server.layout.setChoice(c, lower: c == 'lower' ? fmt : null);
+          server.layout.setChoice(c as String, quality: quality);
         } else {
-          if (m != null) {
-            if (m is! String || !KeepMode.values.any((k) => k.name == m)) {
-              return _bad(req, 'Pick how this computer syncs');
-            }
-            server.layout.mode = KeepMode.parse(m);
-          }
-          if (fmt != null) server.layout.format = fmt;
+          server.layout.format = quality!;
         }
         await server.sayRecord(force: true);
         return _ok(req, server.layout.toPage());
-      // A quality picked: Mirror at lower res in it; Original is Mirror.
-      case '/api/layout/format':
-        final b = await _body(req);
-        final parsed = FormatProfile.tryParse(b['format']);
-        if (parsed == null || !FormatProfile.deviceFormats.contains(parsed)) {
-          return _bad(req, 'Pick a valid storage format');
-        }
-        if (parsed == FormatProfile.original) {
-          server.layout.setChoice('mirror');
-        } else {
-          server.layout.setChoice('lower', lower: parsed);
-        }
-        await server.sayRecord(force: true);
-        return _ok(req, server.layout.toPage());
+      // Copies on this computer's own disk, for while the music's drive is
+      // away (5.3).
+      case '/api/quick-copies':
+        final on = (await _body(req))['on'];
+        if (on is! bool) return _bad(req, 'Say on: true or false');
+        server.setQuickCopies(on);
+        return _ok(req, server.quick.toPage());
       // This computer's stream cache limit and Clear (5.0 D2.10).
       case '/api/stream-cache/limit':
         final b = await _body(req);

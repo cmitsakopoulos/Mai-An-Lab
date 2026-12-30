@@ -15,6 +15,7 @@ export 'src/inbox.dart';
 export 'src/sync.dart';
 export 'src/sync_link.dart';
 export 'src/sync_show.dart';
+export 'src/keep_look.dart';
 export 'src/layout.dart';
 export 'src/roles.dart';
 export 'src/introduce.dart';

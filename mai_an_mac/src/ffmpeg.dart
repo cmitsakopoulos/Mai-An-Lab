@@ -18,6 +18,8 @@ enum Quality {
   aac320(FormatProfile.high),
   aac256(FormatProfile.aac256),
   opus256(FormatProfile.opus256),
+  opus192(FormatProfile.opus192),
+  opus160(FormatProfile.opus160),
   aac192(FormatProfile.aac192);
 
   const Quality(this.profile);
@@ -39,6 +41,8 @@ enum Quality {
     FormatProfile.high => aac320,
     FormatProfile.aac256 => aac256,
     FormatProfile.opus256 => opus256,
+    FormatProfile.opus192 => opus192,
+    FormatProfile.opus160 => opus160,
     FormatProfile.aac192 => aac192,
     FormatProfile.aacVbr => aacVbrMax,
   };
@@ -135,7 +139,7 @@ class Ffmpeg {
   final bool hasOpus;
 
   /// Whether this ffmpeg can make [f].
-  bool makes(FormatProfile f) => f != FormatProfile.opus256 || hasOpus;
+  bool makes(FormatProfile f) => !f.isOpus || hasOpus;
 
   /// The `nice` this runs under (see [background]), or null.
   final String? nice;
@@ -160,7 +164,7 @@ class Ffmpeg {
     null => Process.run(path, args),
   };
 
-  /// Converts [src] to Opus 256 as [m] lays it out, its packets coming on
+  /// Converts [src] to Opus as [m] lays it out, its packets coming on
   /// `stdout` one after another as they are made. The song is made exactly
   /// as long as [m] says: a file whose own length is a little off ends in
   /// silence or loses its last instant.
@@ -169,7 +173,9 @@ class Ffmpeg {
       ...['-hide_banner', '-loglevel', 'error', '-nostdin', '-i', src],
       ...['-map', '0:a:0', '-af'],
       'aresample=${OpusMp4.rate},apad,atrim=end_sample=${m.samples}',
-      ...FormatProfile.opus256.ffmpegEncoderArgs(),
+      ...FormatProfile.values
+          .firstWhere((f) => f.isOpus && f.bitrateKbps == m.kbps)
+          .ffmpegEncoderArgs(),
       ...['-f', 'data', 'pipe:1'],
     ];
     return switch (nice) {
@@ -375,6 +381,9 @@ class Ffmpeg {
     if (!File(src).existsSync()) {
       throw StateError('ffmpeg source not found: $src');
     }
+    if (!makes(profile)) {
+      throw StateError("This computer's ffmpeg doesn't make Opus");
+    }
     final srcProbe = await probeAudio(src);
     final ext = profile.extension ?? 'm4a';
     // Written under a unique temp name and renamed: a second request or a
@@ -498,7 +507,7 @@ void _verifyOutput({
       );
     }
   } else if (profile.extension == 'm4a') {
-    final codec = profile == FormatProfile.opus256 ? 'opus' : 'aac';
+    final codec = profile.isOpus ? 'opus' : 'aac';
     if (outProbe.codec != codec) {
       throw StateError(
         'ffmpeg output verification failed: expected $codec, '

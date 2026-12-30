@@ -53,8 +53,8 @@ void main() {
     expect(want(FormatProfile.aac192).map((w) => w.uid), [u1]);
     expect(
       keptAbove(b.cat, device: b.uid, kept: area, target: FormatProfile.aac192),
-      1,
-      reason: 'Three at 256 is above AAC 192: Convert copies offers it',
+      0,
+      reason: 'Three is an AAC already: a second conversion loses twice',
     );
     // Without the area nothing is weighed for quality.
     expect(
@@ -147,6 +147,16 @@ void main() {
     expect(aboveFormat(q('aac', kbps: 260), FormatProfile.aac256), isFalse);
     expect(aboveFormat(q('mp3', kbps: 320), FormatProfile.aac256), isTrue);
     expect(aboveFormat(q('flac'), FormatProfile.original), isFalse);
+    // Opus is made from lossless files only, and counts as the AAC it
+    // sounds like.
+    expect(aboveFormat(q('flac'), FormatProfile.opus192), isTrue);
+    expect(aboveFormat(q('mp3', kbps: 320), FormatProfile.opus160), isFalse);
+    expect(fileTier(q('opus', kbps: 192)), 256);
+    expect(formatTier(FormatProfile.opus192), 256);
+    // What is kept is made from lossless files only, whatever the format.
+    expect(convertsToKeep(q('flac'), FormatProfile.aac256), isTrue);
+    expect(convertsToKeep(q('mp3', kbps: 320), FormatProfile.aac256), isFalse);
+    expect(convertsToKeep(q('flac'), FormatProfile.original), isFalse);
     expect(variantFormat('aac256'), FormatProfile.aac256);
     expect(variantFormat('aac_192k'), FormatProfile.aac192);
     expect(variantFormat('original'), isNull);
@@ -201,7 +211,7 @@ void main() {
       expect(p.ext, 'aac');
       expect(p.label, 'AAC 192');
       expect(p.sha, isNull);
-      expect(p.key, endsWith('.aac_192k'));
+      expect(p.key, endsWith('.aac_192k.keep'));
       await p.sources.single.fetch(0, 10);
       expect(asked, ['mac:aac_192k']);
     });

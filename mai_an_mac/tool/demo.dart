@@ -496,7 +496,7 @@ Future<void> _livePhone(
           : s < 8
           ? StreamStage.starting
           : StreamStage.playing,
-      into: 'Opus 256',
+      into: 'Opus 192',
       arrived: s < 4 || s >= 8 ? null : (s - 4) / 4,
       from: from,
       ahead: 60,
@@ -533,7 +533,7 @@ Future<void> _livePhone(
           'stream': streamed().toJson(),
           'loading': streamed().stage != StreamStage.playing,
           if (!original()) 'optimised': true,
-          'label': original() ? 'FLAC 24/96' : 'Opus 256',
+          'label': original() ? 'FLAC 24/96' : 'Opus 192',
         },
         'art': i == 0 ? 'dec0de00c0fe' : null,
         'can': ['shuffle', 'repeat', 'play_paths'],
@@ -647,9 +647,9 @@ Future<void> _livePhone(
                 'chosen': !small,
               },
               {
-                'value': 'opus_256k',
+                'value': 'opus_192k',
                 'title': 'Optimised',
-                'detail': 'Opus 256 · ~7 MB',
+                'detail': 'Opus 192 · ~5 MB',
                 'chosen': small,
               },
             ],

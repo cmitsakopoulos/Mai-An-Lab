@@ -9,7 +9,7 @@ import '../../ui/tokens.dart';
 /// its Optimised copy is made, colour fills the pill behind the original's
 /// name. How far the copy is isn't known, so the colour stays around the
 /// middle until it is made; only then it goes all the way, and one sweep
-/// turns "FLAC 24/96" into "Opus 256". While the song is on its way a light
+/// turns "FLAC 24/96" into "Opus 192". While the song is on its way a light
 /// fills the pill from the left, by how much really came. Any other wait is
 /// a light that passes over it. No words: they are in the menu behind it.
 class QualityMorph extends StatefulWidget {

@@ -338,6 +338,7 @@ class DownloadCompletionPipeline {
               requestedTier: request.requestedTier,
               hasFfmpeg: false,
               isPhone: isPhone,
+              byHand: request.source == 'library',
             );
       final shouldConvert = plan.convertLocally || plan.convertOnReceiver;
 

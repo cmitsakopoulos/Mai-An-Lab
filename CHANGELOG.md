@@ -230,19 +230,35 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   condition is the same everywhere: the VPN is on, and Mai An checks it
   before every login. *(Untested with a VPN on Linux.)*
 - **Sync this device** (phone, Companion, server): one choice per device,
-  **Mirror** (every song, original files), **Mirror at lower res** (every
-  song, converted: CD, High, AAC 256 or AAC 192) or **Independent** (songs
-  added here and songs you mark; everything else streams). It replaces
+  **Mirror** (every song) or **Independent** (songs added here and songs you
+  mark; everything else streams). In which quality is a second choice, with
+  what the library takes in each: the files as they are, CD, Opus 256, 192
+  or 160, High, AAC 256 or AAC 192. Opus 192 is the suggestion for a phone.
+  Kept copies are made from lossless files only; an MP3 or AAC stays as it
+  is. A bar shows what is here and what is to come. It replaces
   Local, Hybrid and Streamed. Turning on server mode asks which one; a
   headless server takes `maian serve --sync`. The Companion can set the
   phone's choice. Nothing is deleted when you change it.
+- **Swap the songs already here** (Android). A switch, off until you turn it
+  on: each song whose lossless file a computer or your server holds gets a
+  copy in the quality you chose, and the larger file on the phone goes once
+  that copy is here whole. Plays, playlists and edits stay, and songs without a
+  lossless file keep theirs. It runs on Wi-Fi or the cable, while the battery
+  is above 30% or charging, and leaves the song you are playing alone.
+  *(Untested on devices.)*
+- **Music on an external drive** (server and Companion). The server keeps an
+  Opus copy of each song on its own disk, so songs start at once and play
+  while the drive sleeps or is unplugged. Songs that arrive meanwhile wait on
+  that disk and go to the drive when it is back. The page says when the drive
+  isn't connected. *(Untested with a real drive.)*
 - **One way to fill a device.** Songs a device should hold are streamed in
   the background from the best device in reach, converted by that device
   when it can, and kept, on the phone and on the Mac. It waits for Wi-Fi
   or the cable, and the phone refuses background copies on mobile data
   whatever Stream songs says. Kept copies below the chosen quality are
   replaced automatically once a better copy is reachable; making copies
-  smaller stays a manual Convert copies. Every song that moves shows in the
+  smaller stays a manual Convert copies, which says so when an MP3 or AAC
+  would lose quality a second time, or the switch above. Every song that moves shows in the
   stream log.
 - **Keep, one way in.** *Download* on a song that isn't on the phone is
   now *Keep on this phone*: it comes on its own over Wi-Fi or the cable
@@ -257,7 +273,7 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   phone links to the server first, and slow paths stream smaller copies.
 
 - **Two streaming qualities: Original and Optimised** (phone and Companion).
-  Original is the file as it is. Optimised is Opus 256: far smaller than
+  Original is the file as it is. Optimised is Opus 192: far smaller than
   lossless, and close to it by ear. The computer and the Android phone convert
   while they send, so a song starts without waiting for its copy. Where Opus
   can't be made or played (an iPhone, an older version on the other device),
@@ -270,14 +286,14 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   formats on both devices.
 - **You can see how a streamed song is doing** (phone and Companion). While
   its Optimised copy is made, colour fills the quality button; its name
-  changes to "Opus 256" when the copy is made. Then a light fills it by how
+  changes to "Opus 192" when the copy is made. Then a light fills it by how
   much of the start has arrived. A light passes over the button while the
   device is reached. The seek bar's lighter part is what has arrived. Words
   come only for trouble, or once a wait passes five seconds. When the
   original is too much for the connection, one tap switches to Optimised.
   The quality menu shows on top what plays, and what it is waiting for.
   The Companion's quality button names the file itself, "FLAC 24/96" or
-  "Opus 256", instead of an HQ icon.
+  "Opus 192", instead of an HQ icon.
 - **The quality of a song playing on the computer, from the phone.** The
   quality button now works there too: Original or Optimised for songs streamed
   from the phone, or another copy of the song. It plays on while the other one

@@ -169,13 +169,13 @@ void main() {
       stage: StreamStage.converting,
       from: 'Studio Mac',
     );
-    streamsAs = 'Opus 256';
+    streamsAs = 'Opus 192';
     changes.value++;
     await tester.pump();
     await tester.pump();
     // The original's name stays until the copy is ready.
     expect(find.text('FLAC 24/96'), findsOneWidget);
-    expect(find.text('Opus 256'), findsNothing);
+    expect(find.text('Opus 192'), findsNothing);
     for (var i = 0; i < 4; i++) {
       await tester.pump(const Duration(milliseconds: 120));
       await _shot(tester, 'pill_$i');
@@ -207,7 +207,7 @@ void main() {
     await tester.tapAt(const Offset(200, 40));
     await seen(tester);
     // Made, and on its way: the copy's name, and how much of it came.
-    expect(find.text('Opus 256'), findsOneWidget);
+    expect(find.text('Opus 192'), findsOneWidget);
     expect(find.text('FLAC 24/96'), findsNothing);
     for (final part in [25, 60, 90]) {
       status = status!.arriving(part, 100);
@@ -222,7 +222,7 @@ void main() {
     );
     changes.value++;
     await tester.pumpAndSettle();
-    expect(find.text('Opus 256'), findsOneWidget);
+    expect(find.text('Opus 192'), findsOneWidget);
     expect(find.text('FLAC 24/96'), findsNothing);
     await _shot(tester, 'pill_done');
     await tester.pumpWidget(const SizedBox());
@@ -234,7 +234,7 @@ void main() {
     await tester.pumpWidget(app(NowPlaying(player: p)));
     await tester.pump();
     status = const StreamStatus(stage: StreamStage.converting, from: 'Mac');
-    streamsAs = 'Opus 256';
+    streamsAs = 'Opus 192';
     changes.value++;
     await seen(tester);
     status = const StreamStatus(stage: StreamStage.starting, from: 'Mac');
@@ -242,7 +242,7 @@ void main() {
     changes.value++;
     await seen(tester);
     expect(find.text('FLAC 24/96'), findsOneWidget);
-    expect(find.text('Opus 256'), findsNothing);
+    expect(find.text('Opus 192'), findsNothing);
     status = null;
     changes.value++;
     await tester.pumpAndSettle();
@@ -293,7 +293,7 @@ void main() {
     await seen(tester);
     await _shot(tester, 'weak');
     await tester.tap(find.text('Weak connection · Use Optimised'));
-    expect(picked, [FormatProfile.opus256]);
+    expect(picked, [FormatProfile.opus192]);
     status = null;
     await seen(tester);
     expect(find.textContaining('Weak'), findsNothing);
@@ -340,10 +340,10 @@ void main() {
   testWidgets('the menu: what plays, two qualities, and the way back to the '
       'app\'s choice', (tester) async {
     await start(tester);
-    streamsAs = 'Opus 256';
+    streamsAs = 'Opus 192';
     await tester.pumpWidget(app(NowPlaying(player: p)));
     await seen(tester);
-    expect(find.text('Opus 256'), findsOneWidget, reason: 'the pill');
+    expect(find.text('Opus 192'), findsOneWidget, reason: 'the pill');
     Future<void> open() async {
       await tester.tap(find.byType(QualityButton));
       await tester.pumpAndSettle();
@@ -351,7 +351,7 @@ void main() {
 
     await open();
     await _shot(tester, 'menu');
-    expect(find.text('Optimised · Opus 256'), findsOneWidget);
+    expect(find.text('Optimised · Opus 192'), findsOneWidget);
     expect(find.text('From Studio Mac'), findsOneWidget);
     expect(find.text('FLAC 24/96\n112 MB'), findsOneWidget);
     expect(ticked(), 'Auto');
@@ -425,8 +425,8 @@ void main() {
             'i': 0,
             'from': phones ? 'phone' : 'mac',
             'holder': phones ? 'Pixel' : null,
-            'optimised': quality.pick == FormatProfile.opus256,
-            'label': quality.pick == null ? 'FLAC 24/96' : 'Opus 256',
+            'optimised': quality.pick == FormatProfile.opus192,
+            'label': quality.pick == null ? 'FLAC 24/96' : 'Opus 192',
             'format': 'flac',
             'stream': ?stream,
           },
@@ -468,10 +468,10 @@ void main() {
     await tester.tap(find.text('Optimised'));
     await hear();
     expect(sent, [
-      {'op': 'quality', 'quality': 'opus_256k'},
+      {'op': 'quality', 'quality': 'opus_192k'},
     ]);
     expect(picked, isEmpty, reason: 'this phone\'s own stays as it is');
-    expect(find.text('Opus 256'), findsOneWidget, reason: 'the pill');
+    expect(find.text('Opus 192'), findsOneWidget, reason: 'the pill');
     expect(find.byIcon(Icons.tune_rounded), findsOneWidget);
 
     await open();
@@ -500,7 +500,7 @@ void main() {
     await seen(tester);
     await tester.tap(find.textContaining('Use Optimised'));
     await hear();
-    expect(sent.last, {'op': 'quality', 'quality': 'opus_256k'});
+    expect(sent.last, {'op': 'quality', 'quality': 'opus_192k'});
     stream = null;
     quality = const StreamQuality();
 

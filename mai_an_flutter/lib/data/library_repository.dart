@@ -4,7 +4,13 @@ import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show SongCopy, SongLyrics, FileFacts, hasLosslessCopyElsewhere;
+    show
+        FileFacts,
+        FormatProfile,
+        KeepLook,
+        SongCopy,
+        SongLyrics,
+        hasLosslessCopyElsewhere;
 import 'package:sqlite3/sqlite3.dart';
 import 'package:mai_an_core/download_history.dart';
 import 'package:mai_an_core/song_match.dart'
@@ -407,6 +413,24 @@ class LibraryRepository {
     int limit = 200,
   }) =>
       _db.run((db) => fillWantedJob(db, mode, keep, target, keptPrefix, limit));
+
+  /// What this phone holds, what [mode] and [keep] ask for as [target], and
+  /// the room each of [formats] would take.
+  Future<KeepLook> keepLook(
+    String mode,
+    List<String> keep, {
+    required FormatProfile target,
+    required List<FormatProfile> formats,
+  }) async {
+    final as = target.wire, wires = [for (final f in formats) f.wire];
+    return KeepLook.fromJson(
+      await _db.run((db) => keepLookJob(db, mode, keep, as, wires)),
+    );
+  }
+
+  /// Whether this phone's file at [path] is in the library.
+  Future<bool> listsPath(String path) =>
+      _db.run((db) => catalogueOf(db).fileAt(phoneLocation(db), path) != null);
 
   /// Of the files [ids] a better kept copy replaced, the paths here that
   /// may go (5.3 H3).

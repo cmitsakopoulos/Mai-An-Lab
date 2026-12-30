@@ -89,9 +89,7 @@ enum FormatProfile {
     maxSampleRate: 48000,
   ),
 
-  /// Opus 256 kbps in an MP4: "Optimised" when streaming (5.3). About as
-  /// good as AAC or MP3 at 320, and quicker to make. Only streamed: no
-  /// file is kept as it.
+  /// Opus 256 kbps in an MP4, at a constant bitrate ([OpusMp4]).
   opus256(
     wire: 'opus_256k',
     label: 'Opus 256',
@@ -104,6 +102,41 @@ enum FormatProfile {
     isLossy: true,
     transcodes: true,
     bitrateKbps: 256,
+    sampleRate: 48000,
+    maxSampleRate: 48000,
+  ),
+
+  /// Opus 192 kbps: what a smaller copy is unless another is chosen, and
+  /// "Optimised" when streaming (5.3). Hard to tell from the original.
+  opus192(
+    wire: 'opus_192k',
+    label: 'Opus 192',
+    shortLabel: 'Opus 192',
+    tierLabel: 'Opus 192',
+    transferLabel: 'Opus 192',
+    subtitle: 'Opus 192 kbps',
+    extension: 'm4a',
+    mimeType: 'audio/mp4',
+    isLossy: true,
+    transcodes: true,
+    bitrateKbps: 192,
+    sampleRate: 48000,
+    maxSampleRate: 48000,
+  ),
+
+  /// Opus 160 kbps, the smallest offered.
+  opus160(
+    wire: 'opus_160k',
+    label: 'Opus 160',
+    shortLabel: 'Opus 160',
+    tierLabel: 'Opus 160',
+    transferLabel: 'Opus 160',
+    subtitle: 'Opus 160 kbps',
+    extension: 'm4a',
+    mimeType: 'audio/mp4',
+    isLossy: true,
+    transcodes: true,
+    bitrateKbps: 160,
     sampleRate: 48000,
     maxSampleRate: 48000,
   ),
@@ -222,6 +255,13 @@ enum FormatProfile {
   /// to lossy).
   bool get preservesLossless => !isLossy;
 
+  /// Opus, which an iPhone doesn't play from an MP4 and a phone's own
+  /// converter doesn't make.
+  bool get isOpus => switch (this) {
+    opus256 || opus192 || opus160 => true,
+    _ => false,
+  };
+
   /// Whether this profile is one of the three download tiers.
   bool get isDownloadTier => tierKey != null;
 
@@ -243,14 +283,28 @@ enum FormatProfile {
   /// Valid `general.default_quality` / tier keys (`'mp3'`, `'cd'`, `'hires'`).
   static const Set<String> downloadTierKeys = {'mp3', 'cd', 'hires'};
 
-  /// Per-device "Keep files here as" choices (5.2 C7).
+  /// The qualities a device can keep its songs in (5.2 C7), the only list
+  /// of them: every screen, the command line and the settings read it.
   static const List<FormatProfile> deviceFormats = [
     original,
     cd,
+    opus256,
+    opus192,
+    opus160,
     high,
     aac256,
     aac192,
   ];
+
+  /// [deviceFormats] for a device; an iPhone plays no Opus.
+  static List<FormatProfile> keepable({bool iphone = false}) => [
+    for (final f in deviceFormats)
+      if (!iphone || !f.isOpus) f,
+  ];
+
+  /// The one suggested when songs should take less room.
+  static FormatProfile suggested({bool iphone = false}) =>
+      iphone ? aac256 : opus192;
 
   /// Profiles selectable for host transfers.
   static const List<FormatProfile> transferProfiles = [
@@ -279,6 +333,9 @@ enum FormatProfile {
     'aac_256k': 'AAC 256',
     'aac_192k': 'AAC 192',
     'aac_vbr_max': 'AAC VBR',
+    'opus_256k': 'Opus 256',
+    'opus_192k': 'Opus 192',
+    'opus_160k': 'Opus 160',
   };
 
   /// Parse a wire key, download tier key, or common alias. Returns `null`
@@ -295,6 +352,8 @@ enum FormatProfile {
       'aac_320k' || 'mp3' || 'high' => high,
       'aac_256k' => aac256,
       'opus_256k' => opus256,
+      'opus_192k' => opus192,
+      'opus_160k' => opus160,
       'aac_192k' => aac192,
       'aac_vbr_max' || 'aac_vbr' => aacVbr,
       _ => null,
@@ -380,11 +439,9 @@ enum FormatProfile {
   /// - [cd] converts lossless files that are not already <= 16-bit / 44.1 kHz
   ///   FLAC (e.g. 24-bit or > 44.1 kHz FLAC, WAV, ALAC), and never upsamples
   ///   lossy files.
-  /// - Fixed-bitrate AAC profiles ([high], [aac256], [aac192]) convert
-  ///   lossless files and lossy files whose bitrate exceeds [bitrateKbps],
-  ///   leaving lower-or-equal bitrate lossy files (e.g. 256 kbps MP3 under
-  ///   High) untouched.
-  /// - [aacVbr] converts lossless files only.
+  /// - Lossy profiles convert lossless files only: made from an MP3 or an
+  ///   AAC they would lose a second time. Such a file stays as it is, unless
+  ///   it is converted by hand ([smallerByHand]).
   bool needsConversion(AudioQuality source) {
     if (!transcodes) return false;
     if (this == cd) {
@@ -397,15 +454,16 @@ enum FormatProfile {
           source.sampleRate! <= 44100;
       return !alreadyCdFlac;
     }
-    if (source.lossless) return true;
-    final targetKbps = bitrateKbps;
-    if (targetKbps != null &&
-        source.bitRate != null &&
-        source.bitRate! > targetKbps) {
-      return true;
-    }
-    return false;
+    return source.lossless;
   }
+
+  /// [needsConversion], or a lossy file of a higher bitrate than this one:
+  /// only for Convert copies, which says what a second loss means first.
+  bool smallerByHand(AudioQuality source) =>
+      needsConversion(source) ||
+      (!source.lossless &&
+          isLossy &&
+          (source.bitRate ?? 0) > (bitrateKbps ?? 1 << 30));
 
   /// Whether storing [source] under this profile yields a lossless copy that
   /// can satisfy the last-copy rule for a lossless song (5.2 C7).
@@ -428,11 +486,11 @@ enum FormatProfile {
     if (this == cd) {
       return const ['-c:a', 'flac', '-sample_fmt', 's16', '-ar', '44100'];
     }
-    if (this == opus256) {
+    if (isOpus) {
       // [OpusMp4] counts on every packet being the same size.
-      return const [
-        ...['-c:a', 'libopus', '-b:a', '256k', '-vbr', 'off'],
-        ...['-frame_duration', '20', '-ar', '48000', '-ac', '2'],
+      return [
+        ...['-c:a', 'libopus', '-b:a', '${bitrateKbps}k', '-vbr', 'off'],
+        ...const ['-frame_duration', '20', '-ar', '48000', '-ac', '2'],
       ];
     }
     final encoder = hasAacAt ? 'aac_at' : 'aac';
@@ -463,7 +521,7 @@ enum FormatProfile {
   List<String> ffmpegContainerArgs() => extension == 'm4a'
       ? [
           // By its name ffmpeg makes an M4A for iPods, which takes no Opus.
-          if (this == opus256) ...const ['-f', 'mp4'],
+          if (isOpus) ...const ['-f', 'mp4'],
           ...const ['-movflags', '+faststart'],
         ]
       : const [];
@@ -494,7 +552,7 @@ enum FormatProfile {
       ),
       '-map',
       '0:a:0',
-      if (includeArt && this != opus256) ...const [
+      if (includeArt) ...const [
         '-map',
         '0:v:0?',
         '-c:v',
@@ -602,6 +660,8 @@ class ConversionPlan {
       '${reason != null ? ', reason: $reason' : ''})';
 }
 
+const _phoneNoOpusReason = 'Kept as it is: a computer makes the Opus copy';
+
 const _phoneNoFlacResamplerReason =
     'Kept lossless as-is: this phone has no FLAC resampler';
 
@@ -613,7 +673,9 @@ int _formatCeilingRank(FormatProfile p) => switch (p) {
   FormatProfile.high => 70,
   FormatProfile.opus256 => 65,
   FormatProfile.aac256 => 60,
+  FormatProfile.opus192 => 58,
   FormatProfile.aac192 => 50,
+  FormatProfile.opus160 => 48,
 };
 
 /// Resolve the effective download target from a device's "Keep files here as"
@@ -677,6 +739,13 @@ ConversionPlan planTransferConversion({
     return ConversionPlan(target: targetFormat, site: ConversionSite.receiver);
   }
   if (receiverIsPhone) {
+    if (targetFormat.isOpus) {
+      return ConversionPlan(
+        target: targetFormat,
+        site: ConversionSite.none,
+        reason: _phoneNoOpusReason,
+      );
+    }
     if (targetFormat.isLossy) {
       return ConversionPlan(
         target: targetFormat,
@@ -710,13 +779,16 @@ ConversionPlan planLocalDownloadConversion({
   FormatProfile? requestedTier,
   required bool hasFfmpeg,
   bool isPhone = false,
+  bool byHand = false,
 }) {
   final target = effectiveDownloadFormat(
     deviceFormat: deviceFormat,
     requestedTier: requestedTier,
-    source: source,
+    source: byHand ? null : source,
   );
-  if (!target.needsConversion(source)) {
+  if (!(byHand
+      ? target.smallerByHand(source)
+      : target.needsConversion(source))) {
     return const ConversionPlan(
       target: FormatProfile.original,
       site: ConversionSite.none,
@@ -726,6 +798,14 @@ ConversionPlan planLocalDownloadConversion({
     return ConversionPlan(target: target, site: ConversionSite.local);
   }
   if (isPhone) {
+    // It waits for a computer to hold it, which then makes the copy.
+    if (target.isOpus) {
+      return ConversionPlan(
+        target: target,
+        site: ConversionSite.none,
+        reason: _phoneNoOpusReason,
+      );
+    }
     if (target.isLossy) {
       return ConversionPlan(target: target, site: ConversionSite.local);
     }

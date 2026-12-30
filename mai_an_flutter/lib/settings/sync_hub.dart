@@ -1,19 +1,17 @@
 import 'dart:async';
 import 'dart:io';
 
-import '../convert/transcoder.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show DeviceRecord, DeviceRole, FormatProfile, StreamQuality, SyncStep;
+    show DeviceRecord, DeviceRole, StreamQuality, SyncStep;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/notify.dart';
 import '../data/library_repository.dart' show kFeaturesVersion;
 import '../sync/companion_client.dart' show defaultCompanionPort;
 import '../sync/dsp_offload.dart';
-import '../sync/keep_here.dart' show SyncChoice;
 import '../sync/known_computers.dart';
 import '../sync/link_cost.dart';
 import '../sync/offload_library.dart';
@@ -32,6 +30,7 @@ import '../library/library_dialogs.dart' show confirmDelete;
 import '../network/forget_device.dart';
 import '../ui/anchored_menu.dart';
 import '../ui/tokens.dart';
+import 'keep_sections.dart';
 import 'settings_kit.dart';
 import 'settings_page.dart';
 
@@ -595,7 +594,12 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         connection,
         _devicesSection(),
         ?reachable,
-        ?_keepSection(),
+        if (m.known.all.isNotEmpty || m.isConnected)
+          KeepSections(
+            manager: m,
+            freeUp: widget.freeUp,
+            releasePath: widget.releasePath,
+          ),
         ?_streamSection(),
         if (widget.library != null) offload,
         ?problems,
@@ -797,104 +801,6 @@ class SyncHubGroupState extends State<SyncHubGroup> {
                 'or a direct path on Wi-Fi'
           : 'Ready on the computer',
       onTap: _downloadTransfers,
-    );
-  }
-
-  /// Sync this phone (5.3 H2): Mirror, Mirror at lower res or Independent,
-  /// what this phone holds. Stream songs below decides alone whether the
-  /// rest streams, and on mobile data.
-  Widget? _keepSection() {
-    if (m.known.all.isEmpty && !m.isConnected) return null;
-    final st = m.streamer;
-    if (st == null) return _keepBody(null);
-    return ListenableBuilder(
-      listenable: st,
-      builder: (context, _) => _keepBody(st),
-    );
-  }
-
-  String _formatLine(FormatProfile f) => Platform.isIOS
-      ? TranscodeCapabilities.forPlatform().deviceOptionSubtitle(f)
-      : f.subtitle;
-
-  Widget _keepBody(SongStreamer? st) {
-    final keep = m.keepHere;
-    final now = keep.choice;
-    final kept = keep.keep.length;
-    Future<void> choose(SyncChoice c, {FormatProfile? lower}) async {
-      await m.setSyncChoice(c, lower: lower);
-      if (mounted) setState(() {});
-    }
-
-    Widget choice(SyncChoice c) => SettingsTile(
-      leading: SettingsIcon(
-        c == now ? Icons.radio_button_checked : Icons.radio_button_off,
-        color: c == now ? null : context.tones.dim,
-      ),
-      title: c.label,
-      // The one picked stands out, not the two that can be tapped.
-      titleColor: c == now
-          ? Theme.of(context).colorScheme.primary
-          : context.tones.text,
-      subtitle: switch (c) {
-        SyncChoice.mirrorLower when c == now =>
-          'Every song in the library, kept here as '
-              '${keep.storedFormat.shortLabel}.',
-        SyncChoice.independent when c == now =>
-          '${c.line} ${kept == 0 ? 'None marked yet.' : '$kept song${kept == 1 ? '' : 's'} marked.'}',
-        _ => c.line,
-      },
-      onTap: c == now ? null : () => choose(c),
-    );
-    return SettingsSection(
-      header: 'Sync this phone',
-      info:
-          'Every device sees every song; this is which files this phone '
-          'holds. Mirror holds every song as the original file. Mirror at '
-          'lower res holds every song converted smaller, in the quality you '
-          'pick. Independent holds what you add here and the songs you mark '
-          '(their ⋯ menu, Keep on this phone); the rest is grey and streams. '
-          'Songs come on Wi-Fi or '
-          '${_iphone ? 'with the computer on your Personal Hotspot' : 'the cable'} '
-          'only, never over mobile data. '
-          'Changing this never deletes a song: Free up space does that, and '
-          'never removes a song you marked. Whether songs stream, and over '
-          'mobile data, is Stream songs alone. Each device chooses for '
-          'itself.',
-      children: [
-        for (final c in SyncChoice.values) choice(c),
-        if (now == SyncChoice.mirrorLower)
-          SettingsPickerTile<FormatProfile>(
-            leading: const SettingsIcon(Icons.high_quality_rounded),
-            title: 'Quality',
-            subtitle:
-                '${keep.storedFormat.shortLabel} · ${_formatLine(keep.storedFormat)}',
-            value: keep.storedFormat,
-            options: [
-              for (final f in SyncChoice.lowerFormats)
-                SettingsOption(f, f.shortLabel, subtitle: _formatLine(f)),
-            ],
-            onChanged: (f) => choose(SyncChoice.mirrorLower, lower: f),
-          ),
-        if (widget.freeUp case final lib?)
-          SettingsTile(
-            leading: const SettingsIcon(Icons.cleaning_services_rounded),
-            title: 'Free up space',
-            subtitle: now != SyncChoice.independent
-                ? 'Not while this phone mirrors the library: what went would '
-                      'come back.'
-                : 'Removes music another device holds the very same file '
-                      'of, the longest unplayed first. Marked songs stay.',
-            onTap: now != SyncChoice.independent
-                ? null
-                : () => freeUpSpace(
-                    context,
-                    lib,
-                    keep: keep.keep,
-                    release: widget.releasePath,
-                  ),
-          ),
-      ],
     );
   }
 

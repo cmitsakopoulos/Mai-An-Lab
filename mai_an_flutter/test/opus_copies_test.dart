@@ -28,9 +28,9 @@ class _Fake implements OpusPackets {
     if (_at == breaks) throw StateError('Broken file');
     sleep(each);
     final n = left < 50 ? left : 50;
-    final b = Uint8List(n * OpusMp4.packetBytes);
+    final b = Uint8List(n * _packet);
     for (var i = 0; i < b.length; i++) {
-      b[i] = (_at + i ~/ OpusMp4.packetBytes) % 251;
+      b[i] = (_at + i ~/ _packet) % 251;
     }
     _at += n;
     return b;
@@ -39,6 +39,9 @@ class _Fake implements OpusPackets {
   @override
   void close() {}
 }
+
+/// A packet at 192 kbps.
+const _packet = 480;
 
 OpusPackets _quick(String path) => _Fake(10);
 OpusPackets _slow(String path) =>
@@ -72,7 +75,7 @@ void main() {
     final m = OpusMp4(60 * OpusMp4.rate);
     expect(copy.size, m.size);
     expect(copy.here, lessThan(copy.size));
-    await copy.upTo(m.header.length + 640);
+    await copy.upTo(m.header.length + 480);
     expect(file.readSync(m.header.length), m.header);
     await copy.done;
     expect(file.lengthSync(), m.size);
@@ -160,7 +163,7 @@ void main() {
         'sha': 'aa',
         'start': 0,
         'length': m.header.length,
-        'as': 'opus_256k',
+        'as': 'opus_192k',
       });
       expect((first['total'], first['length']), (m.size, m.header.length));
       expect(first['sha'], isNull);
@@ -169,11 +172,11 @@ void main() {
       // The end, which isn't made yet.
       final last = await svc.range({
         'sha': 'aa',
-        'start': m.size - 640,
+        'start': m.size - 480,
         'length': 5000,
-        'as': 'opus_256k',
+        'as': 'opus_192k',
       });
-      expect(last['length'], 640);
+      expect(last['length'], 480);
       expect(sent.last, everyElement((m.packets - 1) % 251));
       await expectLater(
         svc.range({'sha': 'aa', 'start': 0, 'length': 9, 'as': 'aac_256k'}),

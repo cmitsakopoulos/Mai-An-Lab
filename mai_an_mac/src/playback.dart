@@ -10,6 +10,7 @@ import 'ffmpeg.dart';
 import 'copy_format.dart';
 import 'home.dart';
 import 'os/os.dart';
+import 'quick_copies.dart';
 import 'rpc.dart';
 
 /// Play anywhere (Library 4.0 step 2.9): which file plays a song on this
@@ -263,6 +264,34 @@ class MacPlayback {
     return p != null && File(p).existsSync();
   }
 
+  /// The copy of a file of this computer on its own disk, for while the
+  /// drive with the music is away (5.3).
+  ({File file, bool asIs})? Function(SongCopy c)? quick;
+
+  /// How the first of this computer's own files among [all] with a quick
+  /// copy plays: the file it stands for, and what it is itself.
+  ({SongCopy of, String format, bool lossless, String label})? _quickOf(
+    Iterable<SongCopy> all,
+  ) {
+    for (final c in all) {
+      if (!c.here || c.root == null) continue;
+      if (quick?.call(c) case final q?) {
+        return q.asIs
+            ? (of: c, format: c.format, lossless: c.lossless, label: c.label)
+            : (
+                of: c,
+                format: 'opus',
+                lossless: false,
+                label: QuickCopies.format.transferLabel,
+              );
+      }
+    }
+    return null;
+  }
+
+  /// The computers whose music drive is away.
+  final smaller = SmallerFor();
+
   /// This computer's copies of [songId] that are there now, best first
   /// (5.0 D2.3: core's [copiesOf] and [qualityRank]).
   List<SongCopy> copies(int songId) => [
@@ -329,6 +358,21 @@ class MacPlayback {
               'This browser can\'t play ${fmt.toUpperCase()}, '
               'and converting it needs ffmpeg '
               '(${HostOs.current.installHint('ffmpeg')})',
+        });
+      } else if (_quickOf(all) case final q?
+          when ffmpeg != null || can.contains(q.format)) {
+        final direct = can.contains(q.format);
+        item.addAll({
+          'from': 'mac',
+          'file': q.of.fileId,
+          'location': q.of.location,
+          'loc': q.of.locationUid,
+          'path': q.of.path,
+          'format': q.format,
+          'lossless': q.lossless,
+          'label': q.label,
+          'dur': q.of.duration ?? item['dur'],
+          'url': '/api/play/file?id=${q.of.fileId}${direct ? '' : '&as=flac'}',
         });
       } else if (_wholeHere(all) case final c?) {
         // Kept whole here already: plays without its device.
@@ -484,7 +528,7 @@ class MacPlayback {
         );
       }
     }
-    return out;
+    return background ? out : smaller.of(out);
   }
 
   // ── Songs skipped before they came ──
@@ -778,8 +822,12 @@ class MacPlayback {
     final pin = _named(all, loc, path);
     if (loc != null && pin == null) return {'error': 'That copy is gone'};
     if (pin != null && pin.here) {
-      if (!present(pin)) return {'error': 'The file isn\'t there now'};
-      final fmt = pin.format, direct = can.isEmpty || can.contains(fmt);
+      final q = present(pin) ? null : _quickOf([pin]);
+      if (q == null && !present(pin)) {
+        return {'error': 'The file isn\'t there now'};
+      }
+      final fmt = q?.format ?? pin.format,
+          direct = can.isEmpty || can.contains(fmt);
       if (!direct && ffmpeg == null) {
         return {'error': 'This browser can\'t play ${fmt.toUpperCase()}'};
       }
@@ -787,6 +835,11 @@ class MacPlayback {
         'url': '/api/play/file?id=${pin.fileId}${direct ? '' : '&as=flac'}',
         'from': 'mac',
         ..._about(pin),
+        if (q != null) ...{
+          'format': q.format,
+          'lossless': q.lossless,
+          'label': q.label,
+        },
       };
     }
     // A copy kept whole here plays from the cache, whether or not its
@@ -847,9 +900,19 @@ class MacPlayback {
         ? _dropped
         : {'error': '$e', if (StreamRefused.by(e)) 'refused': true};
     SongStream st;
+    final away = smaller.noted;
     try {
       _opens(ref, plan);
-      st = await open(plan);
+      try {
+        st = await open(plan);
+      } catch (e) {
+        // The drive with the file is away: the smaller copy of it plays, or
+        // another device's, whichever was asked for (5.3).
+        if (smaller.noted == away || e is StreamDropped) rethrow;
+        plan = _plan(all, can);
+        _opens(ref, plan);
+        st = await open(plan);
+      }
       if (plan.variant != null) onConverted?.call(plan);
     } catch (e) {
       if (plan.variant == null || StreamNotNow.by(e)) return failed(e);
@@ -867,11 +930,13 @@ class MacPlayback {
     final c = plan.copy!, key = plan.key;
     // A converted copy has its own format, whatever the file was (5.3).
     final as = variantFormat(plan.variant);
-    final fmt = switch (as) {
-      null => c.format,
-      FormatProfile.opus256 => 'opus',
-      _ => as.isLossy ? 'aac' : 'flac',
-    };
+    final fmt = as == null
+        ? c.format
+        : as.isOpus
+        ? 'opus'
+        : as.isLossy
+        ? 'aac'
+        : 'flac';
     if (can.isNotEmpty && !can.contains(fmt)) {
       try {
         await st.fill();
@@ -1063,11 +1128,11 @@ class MacPlayback {
   }
 
   /// The first of [all] held elsewhere whose copy converted to [f] (5.3
-  /// H3: a fill at lower res) is whole in the stream cache.
+  /// H3: a fill at a smaller quality) is whole in the stream cache.
   SongCopy? _wholeVariant(List<SongCopy> all, FormatProfile f) {
     if (!f.transcodes) return null;
     for (final c in all) {
-      if (!c.here && _isWholeKey('${streamKey(c)}.${f.wire}')) return c;
+      if (!c.here && _isWholeKey(fillKey(c, f))) return c;
     }
     return null;
   }
@@ -1325,7 +1390,7 @@ class MacPlayback {
       await Directory(dir).create(recursive: true);
       final dest = freeNameFor(dir, convertedCopy(c, format));
       if (place(dest) == null) return null;
-      final f = await streamCache.take('${streamKey(c)}.${format.wire}', dest);
+      final f = await streamCache.take(fillKey(c, format), dest);
       if (f != null) return f.path;
     }
     final hit = await cachedCopy(streamCache, all);
@@ -1576,7 +1641,8 @@ class MacPlayback {
   /// has gone.
   Future<File?> fileFor(int id, {bool asFlac = false}) async {
     final r = _cat.db.select(
-      'SELECT f.path, f.size, f.mtime, l.root, l.kind FROM files f '
+      'SELECT f.path, f.size, f.mtime, l.root, l.kind, l.uid AS loc '
+      'FROM files f '
       'JOIN locations l ON l.id = f.location_id WHERE f.id = ?',
       [id],
     );
@@ -1585,8 +1651,18 @@ class MacPlayback {
     }
     final at = safePathAt(r.first['root'] as String, r.first['path'] as String);
     if (at == null) return null;
-    final src = File(at);
-    if (!src.existsSync()) return null;
+    var src = File(at);
+    if (!src.existsSync()) {
+      final c = ownFile(
+        _cat,
+        here: _me,
+        loc: r.first['loc'] as String?,
+        path: r.first['path'] as String,
+      );
+      final near = c == null ? null : quick?.call(c);
+      if (near == null) return null;
+      src = near.file;
+    }
     if (!asFlac) return src;
     final st = src.statSync();
     final key = '$id-${st.size}-${st.modified.millisecondsSinceEpoch}';

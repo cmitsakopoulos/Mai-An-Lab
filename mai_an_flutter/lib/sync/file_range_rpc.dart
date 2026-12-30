@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart'
 import 'package:mai_an_core/catalogue.dart'
     show
         FormatProfile,
+        StreamQuality,
         GrowingCopy,
         LinkPace,
         StreamWatch,
@@ -49,7 +50,7 @@ String get fillWaitsForWifi =>
 ///   the parts are of the file converted to that AAC ([convert]); `total`
 ///   is the converted size. Refused as unavailable when the phone can't
 ///   convert now: the computer then asks for the file as it is.
-/// - `as: opus_256k` (version 3): the same of its Opus copy ([opus]), whose
+/// - `as: opus_192k` (version 3): the same of its Opus copy ([opus]), whose
 ///   parts go out while the rest of it is still being made.
 class FileRangeService {
   FileRangeService({
@@ -176,8 +177,11 @@ class FileRangeService {
       );
     }
     final make = convert, copies = opus;
-    final asOpus = as == FormatProfile.opus256;
-    if (as != null && (asOpus ? copies == null : make == null)) {
+    final asOpus = as != null && as.isOpus;
+    if (as != null &&
+        (asOpus
+            ? copies == null || as != StreamQuality.optimised
+            : make == null)) {
       throw const RpcException(
         RpcException.unavailable,
         'This phone sends songs only as they are',

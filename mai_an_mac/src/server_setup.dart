@@ -73,22 +73,20 @@ class ServerSetup {
     );
   }
 
-  /// Answers both: `choice` as `/api/layout` takes it (with `format` for
-  /// `lower`), `place` the path of one of the [places]. Throws
+  /// Answers both: `choice` as `/api/layout` takes it (with `format`, else
+  /// the original files), `place` the path of one of the [places]. Throws
   /// [ArgumentError] on an answer it can't take, changing nothing, and
   /// [StateError] once it was answered.
   Future<void> answer(Map<String, Object?> b) async {
     if (!due) throw StateError(_closed);
     final choice = b['choice'];
     if (choice is! String || !LibraryLayout.choices.contains(choice)) {
-      throw ArgumentError('Pick Mirror, Mirror at lower res or Independent');
+      throw ArgumentError(LibraryLayout.pickOne);
     }
-    final lower = b['format'] == null
-        ? FormatProfile.aac256
-        : FormatProfile.tryParse(b['format']);
-    if (choice == 'lower' && !LibraryLayout.lowerFormats.contains(lower)) {
-      throw ArgumentError('Pick a lower quality');
-    }
+    final quality = b['format'] == null
+        ? FormatProfile.original
+        : LibraryLayout.quality(b['format']);
+    if (quality == null) throw ArgumentError(LibraryLayout.pickQuality);
     final place = (await places())
         .where((x) => b['place'] == null ? x.now : x.path == b['place'])
         .firstOrNull;
@@ -102,7 +100,7 @@ class ServerSetup {
     // Two phones answering at once: the first one counts.
     if (!due) throw StateError(_closed);
     if (!place.now) server.settings.set('receive_dir', place.path);
-    server.layout.setChoice(choice, lower: choice == 'lower' ? lower : null);
+    server.layout.setChoice(choice, quality: quality);
     server.finishFirstRun();
     server.note('Set up from a phone: $choice, music in ${place.path}');
     await server.sayRecord(force: true);

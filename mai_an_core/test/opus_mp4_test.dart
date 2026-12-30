@@ -8,10 +8,11 @@ const _moov = '6d766864000000000000000000000000000003e800007530';
 
 void main() {
   test('a song\'s size follows from its length alone', () {
-    final m = OpusMp4.of(30)!;
+    final m = OpusMp4.of(30, kbps: 256)!;
     expect((m.samples, m.packets), (1440000, 1501));
     expect(m.audioBytes, 960640);
     expect(m.size, m.header.length + 960640);
+    expect(OpusMp4.of(30)!.audioBytes, 1501 * 480);
     // Just under, at and over a whole packet.
     expect(OpusMp4(960 * 100 - 312).packets, 100);
     expect(OpusMp4(960 * 100 - 311).packets, 101);
@@ -24,7 +25,7 @@ void main() {
   });
 
   test('the header points at the packets behind it', () {
-    final h = OpusMp4.of(30)!.header;
+    final h = OpusMp4.of(30, kbps: 256)!.header;
     String hex(Iterable<int> b) =>
         b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
     final all = hex(h);

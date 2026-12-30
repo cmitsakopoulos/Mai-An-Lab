@@ -91,7 +91,7 @@ class StreamStatus {
   /// What the original is, "FLAC 24/96": also while a copy of it plays.
   final String? file;
 
-  /// What the Optimised copy is, "Opus 256", while it is made and sent.
+  /// What the Optimised copy is, "Opus 192", while it is made and sent.
   final String? into;
 
   /// How much of the first part came, as a fraction, while it is on the way

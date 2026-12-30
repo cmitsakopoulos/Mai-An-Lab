@@ -119,6 +119,13 @@ Devices & Sync → Find it nearby** lists it. Type its PIN, then choose what it
 keeps and which disk its music goes on. The installer prints the PIN, and
 `maian pin` shows it again.
 
+Its music can be on an external drive. Mai An then keeps an Opus 192 copy of
+each song on the computer's own disk (about 90 MB an hour), so songs start at once
+and play while the drive sleeps or is unplugged. Songs that arrive meanwhile wait
+there for the drive. **Settings → Household → Quick copies** shows how far it is,
+and turns it off. The drive has to be opened when the computer starts, not when
+someone logs in: give it a line in `/etc/fstab`, with `nofail`.
+
 Five wrong PINs in a row pause pairing, for a minute at first and longer each
 time. `maian pin --new`, or New PIN on the page, opens it again at once.
 

@@ -275,7 +275,7 @@ const streamed = n => !!n.stream || n.from === 'phone' || n.from === 'computer';
 /// What the song's own file is: "FLAC 24/96", or "FLAC" when no more is known.
 const fileSays = n => (n.stream && n.stream.file) || (n.optimised ? '' : n.label) || (n.format && !n.optimised ? String(n.format).toUpperCase() : '');
 
-/// What plays, in a few words: "Optimised · Opus 256", "Original · FLAC".
+/// What plays, in a few words: "Optimised · Opus 192", "Original · FLAC".
 function qualitySays(n) {
   const what = (n.optimised && n.label) || fileSays(n);
   if (n.optimised) return 'Optimised' + (what ? ' · ' + what : '');
@@ -289,8 +289,8 @@ async function streamOptimised(b) {
   if (!n) return;
   b.disabled = true;
   try {
-    if (n.mac) { if ((await post('/api/play/quality', {quality: 'opus_256k'}))._ok) await macReplan(); }
-    else await rpcCall('player.quality', {quality: 'opus_256k'}, {timeoutMs: 60000});
+    if (n.mac) { if ((await post('/api/play/quality', {quality: 'opus_192k'}))._ok) await macReplan(); }
+    else await rpcCall('player.quality', {quality: 'opus_192k'}, {timeoutMs: 60000});
   } catch (e) { notify(e.message || String(e), {kind: 'problem'}); } finally { b.disabled = false; }
 }
 

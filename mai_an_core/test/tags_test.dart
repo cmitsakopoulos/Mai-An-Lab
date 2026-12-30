@@ -31,7 +31,12 @@ void main() {
     discnumber: 1,
   );
 
-  for (final name in ['tagged.flac', 'tagged.m4a', 'id3v24_utf8.mp3']) {
+  for (final name in [
+    'tagged.flac',
+    'tagged.m4a',
+    'covered_opus.m4a',
+    'id3v24_utf8.mp3',
+  ]) {
     test('reads and rewrites $name', () async {
       final f = File('test/fixtures/$name').copySync('${tmp.path}/$name');
       final before = TinyTag.get(f.path);
@@ -57,4 +62,20 @@ void main() {
       expect(facts.duration, after.duration);
     });
   }
+
+  test('Opus in an MP4 is read as Opus, before and after tagging', () async {
+    final f = File(
+      'test/fixtures/covered_opus.m4a',
+    ).copySync('${tmp.path}/o.m4a');
+    Future<void> check() async {
+      final t = TinyTag.get(f.path);
+      final q = fileFactsOf(t, codec: 'M4A');
+      expect((q.codec, q.sampleRate, q.channels), ('OPUS', 48000, 2));
+      expect(q.bitrate, closeTo(192, 8));
+    }
+
+    await check();
+    await tagFile(f.path, meta);
+    await check();
+  });
 }

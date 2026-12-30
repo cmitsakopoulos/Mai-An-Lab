@@ -422,7 +422,7 @@ void main() {
     final streamer = SongStreamer(
       cache: cache,
       copies: (_) async => [],
-      devices: () => [],
+      devices: ({fill = false}) => [],
       metered: () async => false,
       pref: (_) => null,
       savePref: (_, _) async {},
@@ -550,7 +550,7 @@ void main() {
     expect(find.text('Heavy jobs away from home'), findsNothing);
   });
 
-  testWidgets('Sync this phone: Mirror, lower res, Independent (5.3 H2)', (
+  testWidgets('what this phone keeps, and in which quality (5.3)', (
     tester,
   ) async {
     make(tester, enabled: true);
@@ -562,7 +562,7 @@ void main() {
     m.streamer = SongStreamer(
       cache: _NetworkCache(dir),
       copies: (_) async => [],
-      devices: () => [],
+      devices: ({fill = false}) => [],
       metered: () async => false,
       pref: (k) => streamPrefs[k],
       savePref: (k, v) async => streamPrefs[k] = v,
@@ -578,7 +578,7 @@ void main() {
     // The connection's snackbar leaves first (it may cover the section).
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
-    expect(find.text('SYNC THIS PHONE'), findsOneWidget);
+    expect(find.text('WHAT IT KEEPS'), findsOneWidget);
     // None of the old words are left.
     for (final old in [
       'Local',
@@ -588,6 +588,7 @@ void main() {
       'Keeps on this phone',
       'Keep files here as',
       'HOW YOUR LIBRARY WORKS',
+      'Mirror at lower res',
     ]) {
       expect(find.text(old), findsNothing, reason: old);
     }
@@ -600,11 +601,10 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('Quality'), findsNothing);
     await m.keepHere.mark(['u1', 'u2'], on: true);
 
     Future<void> choose(String label) async {
-      final f = find.text(label);
+      final f = find.text(label).last;
       await tester.ensureVisible(f);
       await tester.pumpAndSettle();
       await tester.tap(f);
@@ -614,45 +614,37 @@ void main() {
     await choose('Mirror');
     expect(m.keepHere.choice, SyncChoice.mirror);
     expect(host.prefs[KeepHere.modePref], 'all');
-    expect(host.prefs[KeepHere.formatPref], 'original');
     // A choice is only what's held: Stream songs stays Always.
     expect(streamPrefs[StreamMode.pref], 'always');
-    expect(find.text('Quality'), findsNothing);
-    expect(
-      find.text(
-        'Not while this phone mirrors the library: what went would come back.',
-      ),
-      findsOneWidget,
-    );
+    // What went would come back.
+    expect(find.text('Free up space'), findsNothing);
 
-    // Mirror at lower res: AAC 256 at first, and its quality picker.
-    await choose('Mirror at lower res');
-    expect(m.keepHere.choice, SyncChoice.mirrorLower);
-    expect(m.keepHere.format, FormatProfile.aac256);
-    expect(host.prefs[KeepHere.formatPref], 'aac_256k');
-    expect(
-      find.text('Every song in the library, kept here as AAC 256.'),
-      findsOneWidget,
-    );
-    final quality = find.text('Quality');
-    await tester.ensureVisible(quality);
-    await tester.tap(quality);
-    await tester.pumpAndSettle();
-    expect(find.text('Original'), findsNothing); // that is Mirror
-    await tester.tap(find.text('CD'));
-    await tester.pumpAndSettle();
-    expect(m.keepHere.format, FormatProfile.cd);
-    expect(host.prefs[KeepHere.formatPref], 'flac_16');
+    // Every quality, one suggested; as they are until another is picked.
+    expect(m.keepHere.format, FormatProfile.original);
+    expect(find.text('Swap the songs already here'), findsNothing);
+    await choose('Quality');
+    for (final f in FormatProfile.deviceFormats) {
+      expect(find.text(f.shortLabel), findsWidgets, reason: f.wire);
+    }
+    expect(find.textContaining('Suggested'), findsOneWidget);
+    await choose('Opus 192');
+    expect(m.keepHere.format, FormatProfile.opus192);
+    expect(host.prefs[KeepHere.qualityPref], 'opus_192k');
     expect(streamPrefs[StreamMode.pref], 'always');
 
-    // Independent keeps originals and remembers the lower quality.
+    // The files here are left alone until it is asked for.
+    expect(m.keepHere.swap, isFalse);
+    await choose('Swap the songs already here');
+    expect(m.keepHere.swap, isTrue);
+    await choose('Swap the songs already here');
+    expect(m.keepHere.swap, isFalse);
+
+    // The quality is its own: Independent keeps it.
     await choose('Independent');
     expect(m.keepHere.choice, SyncChoice.independent);
     expect(m.keepHere.mode, KeepMode.picked);
-    expect(m.keepHere.format, FormatProfile.original);
-    expect(m.keepHere.lowerFormat, FormatProfile.cd);
+    expect(m.keepHere.format, FormatProfile.opus192);
     expect(find.textContaining('2 songs marked.'), findsOneWidget);
-    expect(find.text('Quality'), findsNothing);
 
     // Free up space (5.0 D.5): how much, then the run, marks kept.
     final tile = find.text('Free up space');

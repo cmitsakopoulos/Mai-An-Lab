@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show FormatProfile, StreamStage, StreamStatus;
+    show StreamQuality, StreamStage, StreamStatus;
 
 import '../../stream/stream_path.dart' show streamedSong;
 import '../player_controller.dart';
@@ -143,8 +143,8 @@ class StreamSays extends ValueNotifier<StreamView> {
 
   /// Switches what streams to Optimised, from the same second.
   void makeEasier() => unawaited(
-    PlayerTransport(player).remote?.pickQuality(FormatProfile.opus256) ??
-        player.pickQuality?.call(player.currentPath, FormatProfile.opus256),
+    PlayerTransport(player).remote?.pickQuality(StreamQuality.optimised) ??
+        player.pickQuality?.call(player.currentPath, StreamQuality.optimised),
   );
 
   @override

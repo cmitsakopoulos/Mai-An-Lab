@@ -1344,8 +1344,13 @@ class Catalogue {
     final old = fileAt(locationId, oldPath);
     if (old == null ||
         songIdByUid(songUid) != old.songId ||
-        fileAt(locationId, newPath) != null) {
+        (newPath != oldPath && fileAt(locationId, newPath) != null)) {
       throw StateError('The library changed during conversion.');
+    }
+    // An M4A made from an M4A keeps its name: the same file, other bytes.
+    if (newPath == oldPath) {
+      _updateFacts(old.fileId, facts);
+      return;
     }
     final added =
         db.select('SELECT added FROM files WHERE id = ?', [

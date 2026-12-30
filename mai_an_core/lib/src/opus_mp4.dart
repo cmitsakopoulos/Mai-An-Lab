@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-/// A song in Opus 256 inside an MP4, laid out before a byte of it is
+/// A song in Opus inside an MP4, laid out before a byte of it is
 /// converted (5.3).
 ///
 /// At a constant bitrate every Opus packet is the same size, so a song's
@@ -10,21 +10,26 @@ import 'dart:typed_data';
 /// Ogg the player looks at the end of the file before it starts, which
 /// would wait for the whole conversion.)
 class OpusMp4 {
-  OpusMp4(this.samples) : assert(samples >= shortest);
+  OpusMp4(this.samples, {this.kbps = 192})
+    : assert(samples >= shortest),
+      assert(kbps * 5 % 2 == 0);
 
   /// For a song of [seconds]; null when it is too short to lay out, or its
   /// length isn't known.
-  static OpusMp4? of(double? seconds) {
+  static OpusMp4? of(double? seconds, {int kbps = 192}) {
     if (seconds == null || !seconds.isFinite) return null;
     final n = (seconds * rate).round();
-    return n < shortest || n > longest ? null : OpusMp4(n);
+    return n < shortest || n > longest ? null : OpusMp4(n, kbps: kbps);
   }
 
   static const rate = 48000;
 
-  /// The samples of a packet (20 ms), and its bytes at 256 kbit/s.
+  /// The samples of a packet (20 ms).
   static const packetSamples = 960;
-  static const packetBytes = 640;
+
+  /// The song's bitrate, and what a packet of it takes: 480 bytes at 192.
+  final int kbps;
+  int get packetBytes => kbps * 5 ~/ 2;
 
   /// What libopus puts in front of the song, for the player to leave out.
   static const lead = 312;

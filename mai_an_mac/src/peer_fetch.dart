@@ -13,7 +13,7 @@ import 'ffmpeg.dart';
 /// Since 5.3 (H3) each comes on the stream path: streamed whole into the
 /// stream cache ([streamIn]) from the best device that holds it, another
 /// computer or the phone, then kept from there ([fromCache]), converted
-/// when this computer keeps a lower res. One way for every song, logged as
+/// when this computer keeps its songs smaller. One way for every song, logged as
 /// a stream. A song kept here below the quality wanted comes again
 /// ([add]'s `replaces`): the old kept file goes once the new one is in
 /// ([drop]).

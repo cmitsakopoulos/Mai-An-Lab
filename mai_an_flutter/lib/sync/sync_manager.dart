@@ -10,6 +10,7 @@ import 'package:mai_an_core/catalogue.dart'
         DeviceRole,
         FillWhy,
         FormatProfile,
+        KeepLook,
         KeepMode,
         LinkPace,
         SongCopy,
@@ -17,11 +18,15 @@ import 'package:mai_an_core/catalogue.dart'
         StreamFailed,
         StreamNotNow,
         StreamQuality,
+        StreamSmaller,
+        SwapWant,
+        kFileAway,
         parseDeviceKeepFormat;
 
 import '../data/library_repository.dart' show LibraryRepository;
 import '../core/progress_notify.dart';
 import '../downloads/household_downloads.dart';
+import '../library/grey_actions.dart' show sizeLabel;
 import '../stream/streamer.dart' show SongStreamer;
 import 'app_update.dart';
 import 'update_check.dart';
@@ -658,33 +663,70 @@ class CompanionSyncManager extends ChangeNotifier {
   /// What this phone keeps of the library (5.0 D.3, 5.2 C7).
   late final KeepHere keepHere = KeepHere(_pref, _savePref);
 
-  /// Sync this phone (5.3 H2): Mirror, Mirror at lower res (in [lower], or
-  /// the quality chosen last) or Independent. Nothing is deleted: songs
-  /// already here stay until Free up space removes those not marked. The
-  /// missing ones come on Wi-Fi or the cable.
-  Future<void> setSyncChoice(SyncChoice choice, {FormatProfile? lower}) async {
+  /// What this phone keeps (5.3 H2). Nothing is deleted: songs already
+  /// here stay until Free up space removes those not marked. The missing
+  /// ones come on Wi-Fi or the cable.
+  Future<void> setSyncChoice(SyncChoice choice) async {
+    // Read first: it may still follow from the mode, as it did before.
+    await keepHere.setFormat(keepHere.format);
     await keepHere.setMode(
       choice == SyncChoice.independent ? KeepMode.picked : KeepMode.all,
     );
-    switch (choice) {
-      case SyncChoice.mirror:
-        await keepHere.setFormat(FormatProfile.original);
-      case SyncChoice.mirrorLower:
-        await keepHere.setFormat(lower ?? keepHere.lowerFormat);
-      case SyncChoice.independent:
-        break; // the lower quality is remembered for next time
-    }
     await _publishKeepFormat(keepHere.format);
+    unawaited(lookAgain());
     unawaited(fillKeep());
   }
 
-  /// Updates this phone's keep format (5.2 C7), writes it to this phone's
-  /// catalogue device record so it syncs across the household, and starts
-  /// a sync round when connected.
+  /// What this phone holds and what its choice comes to, as last looked at
+  /// ([lookAgain]). Null until then.
+  KeepLook? keepLook;
+  Future<void>? _looking;
+  bool _lookNext = false;
+
+  /// Looks at [keepLook] again, and is done once it says how things were
+  /// after this was asked.
+  Future<void> lookAgain() {
+    _lookNext = true;
+    return _looking ??= _lookWhileAsked().whenComplete(() => _looking = null);
+  }
+
+  Future<void> _lookWhileAsked() async {
+    try {
+      while (_lookNext) {
+        _lookNext = false;
+        final repo = librarySync?.repository();
+        if (repo == null) return;
+        keepLook = await _look(repo);
+        notifyListeners();
+      }
+    } catch (e) {
+      debugPrint('What this phone holds: $e');
+    }
+  }
+
+  Future<KeepLook> _look(LibraryRepository repo) => repo.keepLook(
+    keepHere.mode.name,
+    keepHere.keep.toList(),
+    target: keepHere.format,
+    formats: FormatProfile.keepable(iphone: _iphone),
+  );
+
+  /// Whether larger files here give way to copies in the quality chosen.
+  Future<void> setSwap(bool on) async {
+    await keepHere.setSwap(on);
+    notifyListeners();
+    if (on) unawaited(fillKeep());
+  }
+
+  /// The quality this phone keeps songs in from now on (5.2 C7): written to
+  /// its catalogue device record so it syncs across the household. Files
+  /// here already stay as they are.
   Future<void> setKeepFormat(FormatProfile format) async {
     final clean = parseDeviceKeepFormat(format);
     await keepHere.setFormat(clean);
     await _publishKeepFormat(clean);
+    unawaited(lookAgain());
+    unawaited(fillKeep());
   }
 
   Future<void> _publishKeepFormat(FormatProfile clean) async {
@@ -724,6 +766,9 @@ class CompanionSyncManager extends ChangeNotifier {
   /// Songs the fill couldn't bring this session ([fillKeep]): each is
   /// tried once, so a broken one doesn't hold up the rest.
   final _fillFailed = <String>{};
+
+  /// The same for the swap ([_swapRound]).
+  final _swapFailed = <String>{};
   bool _filling = false;
   bool _fillAgain = false;
 
@@ -757,11 +802,14 @@ class CompanionSyncManager extends ChangeNotifier {
       do {
         _fillAgain = false;
         kept += await _fillRound(repo, st, later);
+        if (kept > 0) unawaited(lookAgain());
+        if (!_fillAgain) await _swapRound(repo, st, later);
       } while (_fillAgain);
     } finally {
       _filling = false;
     }
     if (kept > 0) await librarySync?.onChanged?.call();
+    if (keepLook != null) unawaited(lookAgain());
     return kept;
   }
 
@@ -841,6 +889,105 @@ class CompanionSyncManager extends ChangeNotifier {
     if (tried > fillBatch && !_fillCancelled) _fillAgain = true;
     return kept;
   }
+
+  /// Whether the battery is good for swapping now; null: it always is. Set
+  /// by main.
+  Future<bool> Function()? swapMay;
+
+  /// Swaps larger files here for copies in the quality chosen, when asked to
+  /// ([KeepHere.swap]): after the songs to fill, one at a time, the largest
+  /// gain first, and only while the path is free and the battery good for
+  /// it. A song that can't be swapped keeps its file ([SongStreamer.swap]).
+  Future<void> _swapRound(
+    LibraryRepository repo,
+    SongStreamer st,
+    Set<String> later,
+  ) async {
+    if (_iphone) return;
+    final gone = await st.mendSwaps(repo.listsPath);
+    if (gone != null) await repo.deleteTracksByPaths([gone]);
+    final format = keepHere.format;
+    if (!keepHere.swap || !format.transcodes || !isConnected) return;
+    // Songs whose lossless file is on a computer in reach that converts.
+    final reach = {
+      for (final d in streamDevices(fill: true))
+        if (d.connected && d.fetchConverted != null) d.uid,
+    };
+    final want = [
+      for (final w in reach.isEmpty ? <SwapWant>[] : (await _look(repo)).swap)
+        if (w.from.any(reach.contains) &&
+            !_swapFailed.contains(w.uid) &&
+            !later.contains(w.uid))
+          w,
+    ];
+    if (want.isEmpty) return;
+    ProgressNotifier? card;
+    var swapped = 0, freed = 0;
+    _swapCancelled = false;
+    final since = Stopwatch()..start();
+    for (final (i, w) in want.indexed) {
+      // A song to keep goes first; so does a change of mind.
+      if (_fillAgain || _swapCancelled || !isConnected) break;
+      if (!keepHere.swap || keepHere.format != format) break;
+      await refreshLinkCost();
+      if (heavy(automatic: true) != HeavyVerdict.go) break;
+      if (!(await swapMay?.call() ?? true)) break;
+      card ??= ProgressNotifier(
+        'swap',
+        'Making songs here smaller',
+        onCancel: () => _swapCancelled = true,
+        look: transferLook(
+          'swap',
+          toComputer: false,
+          live: want.length >= liveSongs,
+        ),
+      );
+      card.update(i, want.length, '${i + 1} of ${want.length}');
+      try {
+        final path = await st.swap(
+          w,
+          format: format,
+          commit: (track) => repo.replaceConverted(
+            w.uid,
+            w.path,
+            track,
+            losslessToLossy: format.isLossy,
+            allowLast: false,
+          ),
+        );
+        swapped++;
+        freed += w.size - await File(path).length();
+        unawaited(lookAgain());
+        // The library shown has the old name: at once.
+        if (path != w.path) await librarySync?.onChanged?.call();
+      } on StreamNotNow catch (e) {
+        later.add(w.uid);
+        debugPrint('Swap: ${w.uid} not now: ${e.message}');
+        // The drive with the lossless files is away: so for the others.
+        if (StreamSmaller.by(e)) break;
+      } catch (e) {
+        _swapFailed.add(w.uid);
+        debugPrint('Swap: ${w.uid} stays: $e');
+      }
+      // Long, so the library shown keeps up.
+      if (since.elapsed > const Duration(minutes: 1) && swapped > 0) {
+        since.reset();
+        await librarySync?.onChanged?.call();
+      }
+    }
+    card?.finish(
+      swapped == 0
+          ? ''
+          : '${_plural(swapped, 'song')} smaller, ${sizeLabel(freed)} freed',
+    );
+    if (swapped > 0) {
+      await librarySync?.onChanged?.call();
+      await lookAgain();
+    }
+  }
+
+  /// Cancel on the swap's card: until the next round.
+  bool _swapCancelled = false;
 
   /// Cancel on the fill's card: this call stops; the next one starts over.
   bool _fillCancelled = false;
@@ -1314,7 +1461,9 @@ class CompanionSyncManager extends ChangeNotifier {
   /// The devices a streamed song can come from: the computer in use
   /// (connected) first, then the other paired computers at their last
   /// address, tried only when it stops answering.
-  List<StreamDevice> streamDevices() {
+  ///
+  /// [fill]: for songs to keep, not to hear.
+  List<StreamDevice> streamDevices({bool fill = false}) {
     final c = client, cur = currentComputer;
     final curUid = _computerUidNow();
     final curName = cur?.name ?? 'the computer';
@@ -1348,12 +1497,19 @@ class CompanionSyncManager extends ChangeNotifier {
     // HTTP status) is the link's, noted for [live].
     Future<({Uint8List bytes, int total})> part(
       Future<CompanionClient> Function() to,
+      String uid,
       Future<({Uint8List bytes, int total})> Function(CompanionClient) ask,
     ) async {
       final client = await to();
       try {
         return await ask(client);
-      } on CompanionHttpError {
+      } on CompanionHttpError catch (e) {
+        // Its music's drive is unplugged or asleep: it may hold a smaller
+        // copy on its own disk, which plays for a while.
+        if (e.status == kFileAway) {
+          if (!fill) streamer?.smaller.note(uid);
+          throw StreamSmaller(e.message);
+        }
         rethrow;
       } catch (_) {
         lostOn = client;
@@ -1362,11 +1518,13 @@ class CompanionSyncManager extends ChangeNotifier {
     }
 
     Future<({Uint8List bytes, int total})> Function(SongCopy, int, int) via(
-      Future<CompanionClient> Function() to, {
+      Future<CompanionClient> Function() to,
+      String uid, {
       String? holder,
     }) =>
         (copy, start, length) => part(
           to,
+          uid,
           (c) => c.fileRange(
             sha: copy.sha,
             loc: copy.locationUid,
@@ -1374,6 +1532,7 @@ class CompanionSyncManager extends ChangeNotifier {
             start: start,
             length: length,
             holder: holder,
+            fill: fill,
             onBytes: tells(copy, start),
             timeout: Duration(seconds: holder != null ? 45 : 20),
           ),
@@ -1389,6 +1548,7 @@ class CompanionSyncManager extends ChangeNotifier {
       try {
         return await part(
           to,
+          uid,
           (c) => c.fileRange(
             sha: copy.sha,
             loc: copy.locationUid,
@@ -1397,6 +1557,7 @@ class CompanionSyncManager extends ChangeNotifier {
             length: length,
             as: as,
             holder: holder,
+            fill: fill,
             onBytes: tells(copy, start),
             // The end can be asked for while the rest is still made.
             timeout: Duration(seconds: start == 0 ? 120 : 60),
@@ -1404,10 +1565,11 @@ class CompanionSyncManager extends ChangeNotifier {
         );
       } on CompanionHttpError catch (e) {
         // The computer's own answer: asking again gives the same one.
-        if (e.status == 400 && as == FormatProfile.opus256.wire) {
-          _noOpus.add(uid); // From before Opus: AAC is asked for instead.
+        if (e.status == 400 && as == StreamQuality.optimised.wire) {
+          _noOpus.add(uid); // Its ffmpeg makes none: AAC instead.
           throw StreamFailed(e.message);
         }
+        if (e.status == 422) throw StreamFailed(e.message); // This song only.
         if (e.status == 409) {
           _noConvert.add(uid);
           throw StreamFailed(e.message);
@@ -1415,11 +1577,11 @@ class CompanionSyncManager extends ChangeNotifier {
         rethrow;
       }
     };
-    // What Optimised is from a computer: Opus 256, else AAC 256, which an
+    // What Optimised is from a computer: Opus 192, else AAC 256, which an
     // iPhone plays too.
     FormatProfile optimised(String uid) => _iphone || _noOpus.contains(uid)
         ? FormatProfile.aac256
-        : FormatProfile.opus256;
+        : StreamQuality.optimised;
     // The highest quality streamed (5.3 stream quality): originals on the
     // home network and on an unmetered direct path; Optimised on a metered
     // one, and when only the relay is left.
@@ -1437,7 +1599,7 @@ class CompanionSyncManager extends ChangeNotifier {
           name: cur?.name ?? 'The computer',
           connected: true,
           direct: cost != null && !cost.relayed,
-          fetch: via(live),
+          fetch: via(live, curUid),
           cap: cap,
           optimised: optimised(curUid),
           fetchConverted: _noConvert.contains(curUid)
@@ -1458,7 +1620,7 @@ class CompanionSyncManager extends ChangeNotifier {
             connected: true,
             cap: cap,
             optimised: optimised(k.uid),
-            fetch: via(live, holder: k.uid),
+            fetch: via(live, k.uid, holder: k.uid),
             fetchConverted: _noConvert.contains(k.uid)
                 ? null
                 : converted(live, k.uid, holder: k.uid),
@@ -1476,7 +1638,11 @@ class CompanionSyncManager extends ChangeNotifier {
         _deviceName ?? CompanionClient.defaultDeviceName,
       );
       out.add(
-        StreamDevice(uid: k.uid, name: k.name, fetch: via(() async => other)),
+        StreamDevice(
+          uid: k.uid,
+          name: k.name,
+          fetch: via(() async => other, k.uid),
+        ),
       );
     }
     return out;
@@ -1548,7 +1714,7 @@ class CompanionSyncManager extends ChangeNotifier {
   /// Computers that said they can't convert songs (no ffmpeg), this run.
   final Set<String> _noConvert = {};
 
-  /// Those from before Opus 256 (5.3).
+  /// Those whose ffmpeg makes no Opus (5.3).
   final Set<String> _noOpus = {};
 
   /// Stands in for the real path in tests.
@@ -3081,7 +3247,7 @@ class CompanionSyncManager extends ChangeNotifier {
   /// Answers it. Null once it is set up, else why not, in words.
   Future<String?> setUpServer(
     SyncChoice choice, {
-    FormatProfile? lower,
+    FormatProfile quality = FormatProfile.original,
     String? place,
   }) async {
     final c = client;
@@ -3091,7 +3257,7 @@ class CompanionSyncManager extends ChangeNotifier {
     try {
       await c.setUpServer({
         'choice': choice.wire,
-        'format': ?lower?.wire,
+        'format': quality.wire,
         'place': ?place,
       });
     } on CompanionHttpError catch (e) {

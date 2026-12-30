@@ -402,7 +402,7 @@ class _QualityButtonState extends State<QualityButton> {
         if (e.chosen) streamsAt = e.title;
       }
       final yours = q != null && q.yours && streamsAt != null;
-      // What plays, by its type: "FLAC 24/96", or "Opus 256" for a copy.
+      // What plays, by its type: "FLAC 24/96", or "Opus 192" for a copy.
       final label =
           widget.player.streamsAs?.call(_path ?? '') ??
           now?.title ??

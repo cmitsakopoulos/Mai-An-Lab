@@ -1,4 +1,4 @@
-//! A lossless song as Opus 256, packet by packet, as fast as it is asked
+//! A lossless song as Opus 192, packet by packet, as fast as it is asked
 //! for: the phone sends a song it holds to the computer while it is still
 //! being converted (5.3).
 //!
@@ -22,7 +22,7 @@ use resample::Resampler;
 
 pub const RATE: u64 = 48000;
 pub const PACKET_SAMPLES: usize = 960;
-pub const PACKET_BYTES: usize = 640;
+pub const PACKET_BYTES: usize = 480;
 /// What libopus puts in front of the song.
 pub const LEAD: u64 = 312;
 
