@@ -123,6 +123,30 @@ void main() {
     expect(q('SELECT * FROM files'), hasLength(1));
   });
 
+  test('FLAC in an M4A once taken for AAC is read again, once', () async {
+    await file('aac.m4a', title: 'Isobel');
+    File('test/fixtures/tagged_flac.m4a').copySync('$root/flac.m4a');
+    scanLocation(cat, loc);
+    List<Object?> flac() => q(
+      "SELECT codec, bit_depth, sample_rate FROM files WHERE path = 'flac.m4a'",
+    ).single.values.toList();
+    expect(flac(), ['FLAC', 24, 96000]);
+    final song = q("SELECT song_id FROM files WHERE path = 'flac.m4a'").single;
+    expect(scanLocation(cat, loc).unchanged, 2);
+
+    // As an older version listed it.
+    db.execute(
+      "UPDATE files SET codec = 'M4A', bitrate = NULL, bit_depth = NULL, "
+      "sample_rate = NULL WHERE path = 'flac.m4a'",
+    );
+    var r = scanLocation(cat, loc);
+    expect((r.read, r.unchanged), (1, 1), reason: 'the AAC is left alone');
+    expect(flac(), ['FLAC', 24, 96000]);
+    expect(q("SELECT song_id FROM files WHERE path = 'flac.m4a'").single, song);
+    r = scanLocation(cat, loc);
+    expect((r.read, r.unchanged), (0, 2));
+  });
+
   test('an unplugged drive is offline and keeps its files', () async {
     await file('a.flac');
     scanLocation(cat, loc);

@@ -1289,6 +1289,14 @@ class Catalogue {
       'THEN COALESCE((SELECT name FROM devices WHERE uid = l.device), l.name) '
       'ELSE l.name END)';
 
+  /// Files (of `files`, by its own column names) that may be FLAC in an M4A,
+  /// listed before FLAC there was recognised: no bitrate and no bit depth,
+  /// and too many bytes a second for AAC. A scan reads them again.
+  static const maybeFlacWhere =
+      "(UPPER(COALESCE(codec, '')) IN ('M4A', 'MP4') "
+      'AND bit_depth IS NULL AND bitrate IS NULL '
+      'AND COALESCE(size * 8.0 / NULLIF(duration, 0), 0) > 500000)';
+
   static const staleWhere =
       'f.written_rev < s.meta_rev AND f.origin IS NULL AND NOT EXISTS '
       "(SELECT 1 FROM proposals p WHERE p.file_id = f.id AND p.state = 'open')";

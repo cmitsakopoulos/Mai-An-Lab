@@ -296,6 +296,21 @@ void main() {
         expect(await type(playing(adts, codec: 'mp3')), 'audio/mpeg');
       });
 
+      test('FLAC in an M4A is told apart from a FLAC file', () async {
+        final bare = starting([...'fLaC'.codeUnits, 0, 0, 0, 0x22]);
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        for (final here in [true, false]) {
+          expect(
+            await type(playing(m4a, codec: 'flac', bitDepth: 24, here: here)),
+            'audio/mp4',
+          );
+          expect(
+            await type(playing(bare, codec: 'flac', bitDepth: 24, here: here)),
+            'audio/flac',
+          );
+        }
+      });
+
       test('a copy converted to AAC is still an M4A', () async {
         debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
         final src = playing(

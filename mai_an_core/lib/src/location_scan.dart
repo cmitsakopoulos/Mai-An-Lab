@@ -139,12 +139,14 @@ LocationScanResult scanLocation(
 
   final known = <String, ({int? size, double? mtime})>{
     for (final r in db.select(
-      'SELECT path, size, mtime FROM files WHERE location_id = ?',
+      'SELECT path, size, mtime, ${Catalogue.maybeFlacWhere} AS again '
+      'FROM files WHERE location_id = ?',
       [locationId],
     ))
       r['path'] as String: (
         size: r['size'] as int?,
-        mtime: (r['mtime'] as num?)?.toDouble(),
+        // Read again: it may be FLAC that an older version took for AAC.
+        mtime: r['again'] == 1 ? null : (r['mtime'] as num?)?.toDouble(),
       ),
   };
 

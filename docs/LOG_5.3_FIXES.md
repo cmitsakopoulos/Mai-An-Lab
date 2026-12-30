@@ -8,6 +8,12 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## FLAC in an M4A (M34, 2026-12-30)
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| M34 | FLAC in an MP4 (`fLaC`, with STREAMINFO in `dfLa`) is read as FLAC, with its rate, depth and channels, and a bitrate from its size; `fileFactsOf` gives codec `FLAC`, as it gives `OPUS`. Before, it was `M4A` with no depth, so it counted as AAC. Rows listed that way (`Catalogue.maybeFlacWhere`: no bitrate, no depth, over 500 kbit/s) are read again by the next scan, on the phone and the computer. Tags are still written by the file's extension. | `mai_an_core/lib/src/tinytag.dart`, `scan_tags.dart`, `catalogue.dart`, `location_scan.dart`, `lib/data/scan_writes.dart`, `lib/stream/song_audio_source.dart` | all | Shared Dart. The iPhone's player is told `audio/mp4` for these by the first bytes, `audio/flac` for a FLAC file. Not tried on a device |
+
 ## What a device keeps, Opus 192, and music on a drive (M28–M33, 2026-12-30)
 
 | ID | Change | Files | Platforms | iOS |

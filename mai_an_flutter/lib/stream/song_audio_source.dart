@@ -27,20 +27,31 @@ String audioMime(String format) => switch (format.toLowerCase()) {
 /// The MIME type of a file of [format], whose bytes [read] gives. "aac" is
 /// the name of a bare AAC file (ADTS) and of AAC in an M4A, converted copies
 /// among them. AVFoundation goes by the type and can't open the first as
-/// audio/mp4, so on iPhone the first bytes say which it is. Android finds
-/// out by itself.
+/// audio/mp4, so on iPhone the first bytes say which it is. They do for
+/// FLAC too, which can be in an M4A. Android finds out by itself.
 Future<String> _typeOf(
   String format,
   Stream<List<int>> Function(int start, int end) read,
 ) async {
   final type = audioMime(format);
-  if (format.toLowerCase() != 'aac' ||
+  final flac = format.toLowerCase() == 'flac';
+  if (!flac && format.toLowerCase() != 'aac' ||
       defaultTargetPlatform != TargetPlatform.iOS) {
     return type;
+  }
+  if (flac) {
+    final head = [await for (final part in read(0, 8)) ...part];
+    return _isMp4(head) ? 'audio/mp4' : type;
   }
   final head = [await for (final part in read(0, 3)) ...part];
   return _bareAac(head) ? 'audio/aac' : type;
 }
+
+/// Whether a file starting with [head] is an MP4: its first box is `ftyp`.
+bool _isMp4(List<int> head) => switch (head) {
+  [_, _, _, _, 0x66, 0x74, 0x79, 0x70, ...] => true,
+  _ => false,
+};
 
 /// Whether a file starting with [head] is bare AAC: an ADTS frame (twelve
 /// bits set, then a layer of 0, which MP3 never has), or an ID3 tag before

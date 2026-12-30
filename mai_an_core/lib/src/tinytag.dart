@@ -573,6 +573,7 @@ class _MP4 extends TinyTag {
                 'mp4a': _parseMp4a,
                 'alac': _parseAlac,
                 'Opus': _parseOpus,
+                'fLaC': _parseFlac,
               },
             },
           },
@@ -622,15 +623,16 @@ class _MP4 extends TinyTag {
     // Both tags and duration, always (TinyTag.get's defaults).
     _traverseAtoms(fh, _combinedTree());
     final d = duration ?? 0;
-    if (_opus && bitrate == null && d > 0 && _soundBytes > 0) {
+    if (_rateless && bitrate == null && d > 0 && _soundBytes > 0) {
       _f['bitrate'] = _soundBytes * 8 / d / 1000;
     }
     _durationParsed = _parseDuration;
     _tagsParsed = _parseTags;
   }
 
-  /// Opus in the file (it doesn't say its bitrate), and the bytes of sound.
-  bool _opus = false;
+  /// Opus or FLAC in the file (neither says its bitrate), and the bytes of
+  /// sound.
+  bool _rateless = false;
   int _soundBytes = 0;
 
   /// (atom type, header size, atom size or null).
@@ -710,7 +712,7 @@ class _MP4 extends TinyTag {
               }
             } else if (fieldname == 'codec') {
               _f['mime_type'] = 'audio/mp4; codecs="$value"';
-              _opus = value == 'opus';
+              _rateless = value == 'opus' || value == 'flac';
             } else {
               _setField(fieldname, value);
             }
@@ -879,6 +881,34 @@ class _MP4 extends TinyTag {
     final channels = _at(data, 17);
     if (channels > 0) yield ('channels', channels);
     yield ('samplerate', 48000);
+  }
+
+  /// FLAC in an MP4: what the sound is stands in the STREAMINFO block of the
+  /// `dfLa` box, after the 28 bytes every sound entry starts with. The
+  /// entry's own rate is not used: it can't say one above 65535 Hz.
+  static Iterable<_Field> _parseFlac(Uint8List data) sync* {
+    yield ('codec', 'flac');
+    yield ('is_lossless', true);
+    var at = 28;
+    while (at + 8 <= data.length) {
+      final size = _u32be(data, at);
+      if (size < 8) return;
+      // Box header, version and flags, then the block's own header; the
+      // first block is always STREAMINFO.
+      const head = 8 + 4 + 4;
+      if (_startsWith(_sl(data, at + 4), _ascii('dfLa'))) {
+        if (at + head + 18 > data.length || _at(data, at + 12) & 0x7f != 0) {
+          return;
+        }
+        final info = _u64be(data, at + head + 10);
+        final samplerate = (info >>> 44) & ((1 << 20) - 1);
+        if (samplerate > 0) yield ('samplerate', samplerate);
+        yield ('channels', ((info >>> 41) & 0x7) + 1);
+        yield ('bitdepth', ((info >>> 36) & 0x1F) + 1);
+        return;
+      }
+      at += size;
+    }
   }
 
   static Iterable<_Field> _parseAlac(Uint8List data) sync* {

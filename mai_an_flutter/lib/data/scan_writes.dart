@@ -1,4 +1,4 @@
-import 'package:mai_an_core/catalogue.dart' show FileFacts;
+import 'package:mai_an_core/catalogue.dart' show Catalogue, FileFacts;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/py_text.dart';
@@ -174,13 +174,17 @@ void Function(Database) updateTracksMetadataJob(
 // again, which gives the same ids.
 
 /// `get_path_mtime_map`. A row without `added_date` (older databases) maps
-/// to null, which the scanner treats as changed.
+/// to null, which the scanner treats as changed. So does an M4A that may be
+/// FLAC an older version took for AAC.
 Map<String, double?> pathMtimeMapJob(Database db) => {
   for (final r in db.select(
-    'SELECT path, added FROM files WHERE location_id = ?',
+    'SELECT path, added, ${Catalogue.maybeFlacWhere} AS again '
+    'FROM files WHERE location_id = ?',
     [phoneLocation(db)],
   ))
-    r['path'] as String: (r['added'] as num?)?.toDouble(),
+    r['path'] as String: r['again'] == 1
+        ? null
+        : (r['added'] as num?)?.toDouble(),
 };
 
 /// The phone's files whose song was deleted from the library (here or on
