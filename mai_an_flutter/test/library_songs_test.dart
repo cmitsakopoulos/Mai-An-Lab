@@ -125,7 +125,7 @@ void main() {
     expect(artist, isNotEmpty);
     expect(album, isNotEmpty);
     lib.setQuery('song');
-    lib.setShowAll(false);
+    lib.setScope(LibraryScope.here);
     expect(lib.greyOfArtist(3), same(artist));
     expect(lib.greyOfAlbum(_album(4)), same(album));
   });

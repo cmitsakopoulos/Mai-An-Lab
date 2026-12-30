@@ -15,6 +15,7 @@ class ActivityPill extends StatefulWidget {
     this.onSnack,
     this.onOpenAudioSettings,
     this.onOpenDevices,
+    this.onOpenDownloads,
     this.grouped = true,
   });
 
@@ -24,6 +25,9 @@ class ActivityPill extends StatefulWidget {
 
   /// Opens Devices & Sync, from a transfer's pill (L7).
   final VoidCallback? onOpenDevices;
+
+  /// Opens the Downloads page, from the pill of the songs coming here.
+  final VoidCallback? onOpenDownloads;
   final bool grouped;
 
   /// Whether [ActivityPill] currently occupies space above the mini player.
@@ -152,7 +156,9 @@ extension on _ActivityPillState {
       grouped: widget.grouped,
       progress: s.paused ? 0 : f,
       progressColor: s.paused ? context.tones.dim : accent,
-      onTap: widget.onOpenDevices,
+      onTap: s.job == 'fill'
+          ? widget.onOpenDownloads ?? widget.onOpenDevices
+          : widget.onOpenDevices,
       leading: _IconBadge(
         color: accent,
         child: _FlowArrow(

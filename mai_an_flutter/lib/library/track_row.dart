@@ -18,6 +18,7 @@ class TrackRow extends StatelessWidget {
     this.onLongPress,
     this.selected,
     this.trailing,
+    this.bright = false,
   });
 
   /// library.py ROW_H.
@@ -46,8 +47,11 @@ class TrackRow extends StatelessWidget {
   final bool? selected;
 
   /// In place of the duration: a playlist row's drag handle and remove
-  /// button.
+  /// button, or how far a song on its way here is.
   final Widget? trailing;
+
+  /// A song this phone lacks isn't dimmed: it is on its way, or just came.
+  final bool bright;
 
   /// The subtitle rules of `_track_row`: "Unknown" and a value equal to the
   /// title are left out, and the album when the row sits under it.
@@ -108,7 +112,7 @@ class TrackRow extends StatelessWidget {
       playing: playing,
       moves: moves,
       depth: depth,
-      dimmed: grey,
+      dimmed: grey && !bright,
       selected: selected,
       trailing: end,
       onTap: onTap,

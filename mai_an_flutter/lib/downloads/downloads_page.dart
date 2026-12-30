@@ -4,9 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:mai_an_core/download_history.dart';
 import 'package:mai_an_core/download_jobs.dart' as remote;
 
+import '../data/library_repository.dart' show Track;
 import '../library/browse_controller.dart' show LibraryView;
+import '../library/coming_ui.dart';
+import '../library/library_controller.dart';
 import '../soulseek/soulseek_ui.dart'
     show SoulseekDownloadRow, ResumeDirectDownloads;
+import '../sync/coming.dart';
+import '../sync/sync_manager.dart' show CompanionSyncManager;
 import '../ui/anchored_menu.dart';
 import '../ui/iphone_sides.dart';
 import '../ui/page_header.dart';
@@ -23,6 +28,8 @@ Future<void> openDownloadsPage(
   required void Function(String text) onSnack,
   void Function(LibraryView view, String name)? onOpenInLibrary,
   void Function(String query, String source)? onSearchAgain,
+  CompanionSyncManager? sync,
+  LibraryController? library,
 }) => Navigator.of(context).push(
   MaterialPageRoute<void>(
     builder: (_) => DownloadsPage(
@@ -30,11 +37,14 @@ Future<void> openDownloadsPage(
       onSnack: onSnack,
       onOpenInLibrary: onOpenInLibrary,
       onSearchAgain: onSearchAgain,
+      sync: sync,
+      library: library,
     ),
   ),
 );
 
-/// Full-screen Downloads page with two sections: **Now** (live queue, Soulseek
+/// Full-screen Downloads page: **From your devices**, the library's songs on
+/// their way here, while there are any; then **Now** (live queue, Soulseek
 /// transfers, household jobs) and **History** (household-wide synced records,
 /// newest first, grouped by day).
 class DownloadsPage extends StatefulWidget {
@@ -44,7 +54,14 @@ class DownloadsPage extends StatefulWidget {
     required this.onSnack,
     this.onOpenInLibrary,
     this.onSearchAgain,
+    this.sync,
+    this.library,
   });
+
+  /// For the songs on their way here from the household's other devices, over
+  /// the rest.
+  final CompanionSyncManager? sync;
+  final LibraryController? library;
 
   final DownloadQueue queue;
   final void Function(String text) onSnack;
@@ -178,7 +195,11 @@ class _DownloadsPageState extends State<DownloadsPage> {
     return Scaffold(
       backgroundColor: context.tones.bg,
       body: ListenableBuilder(
-        listenable: Listenable.merge([widget.queue, widget.queue.household]),
+        listenable: Listenable.merge([
+          widget.queue,
+          widget.queue.household,
+          widget.sync?.coming,
+        ]),
         builder: (context, _) {
           final jobs = widget.queue.jobs;
           final transfers = widget.queue.soulseek?.transfers ?? const [];
@@ -188,6 +209,11 @@ class _DownloadsPageState extends State<DownloadsPage> {
               widget.queue.household?.history ?? const <DownloadRecord>[];
           final hasNow =
               jobs.isNotEmpty || transfers.isNotEmpty || addressed.isNotEmpty;
+          final fromDevices =
+              widget.library?.grey.any(
+                (t) => widget.sync?.coming.of(t.songUid) != null,
+              ) ??
+              false;
           final now = DateTime.now();
 
           final known = _known ??= {for (final rec in history) rec.id};
@@ -277,11 +303,20 @@ class _DownloadsPageState extends State<DownloadsPage> {
                 return ListView(
                   padding: EdgeInsets.fromLTRB(hPad, top + 8, hPad, 32),
                   children: [
-                    const _SectionTitle('Now'),
+                    if ((widget.sync, widget.library) case (
+                      final sync?,
+                      final library?,
+                    ))
+                      _FromDevices(
+                        sync: sync,
+                        library: library,
+                        say: widget.onSnack,
+                      ),
+                    if (hasNow || !fromDevices) const _SectionTitle('Now'),
                     if (widget.queue.soulseek case final s? when s.isIPhone)
                       ResumeDirectDownloads(session: s),
                     ..._now.of(changed: () => setState(() {}), [
-                      if (!hasNow)
+                      if (!hasNow && !fromDevices)
                         Padding(
                           key: const ValueKey('nothing'),
                           padding: const EdgeInsets.symmetric(vertical: 12),
@@ -344,6 +379,78 @@ class _DownloadsPageState extends State<DownloadsPage> {
       ),
     );
   }
+}
+
+/// The library's songs coming to this phone from the household's other
+/// devices: how far they are, those that failed first, the one under way, and
+/// the next few.
+class _FromDevices extends StatelessWidget {
+  const _FromDevices({
+    required this.sync,
+    required this.library,
+    required this.say,
+  });
+  final CompanionSyncManager sync;
+  final LibraryController library;
+  final void Function(String) say;
+
+  static const _shown = 30;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([sync.coming, library]),
+    builder: (context, _) {
+      final by = <ComingState, List<Track>>{};
+      for (final t in library.grey) {
+        if (sync.coming.of(t.songUid) case final s?) (by[s] ??= []).add(t);
+      }
+      final songs = [
+        for (final s in [
+          ComingState.failed,
+          ComingState.now,
+          ComingState.waiting,
+        ])
+          ...?by[s],
+      ];
+      final more = songs.length - _shown;
+      return Reveal(
+        child: songs.isEmpty && !sync.coming.paused
+            ? null
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const _SectionTitle('From your devices'),
+                  ComingCard(
+                    sync: sync,
+                    songs: library.grey,
+                    say: say,
+                    margin: const EdgeInsets.only(bottom: 8),
+                  ),
+                  for (final t in songs.take(_shown))
+                    ComingRow(
+                      key: ValueKey('coming-${t.songUid}'),
+                      sync: sync,
+                      track: t,
+                      say: say,
+                    ),
+                  if (more > 0)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: Text(
+                        'and $more more',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: context.tones.dim,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 12),
+                ],
+              ),
+      );
+    },
+  );
 }
 
 class _SectionTitle extends StatelessWidget {

@@ -191,17 +191,15 @@ void main() {
     // What a play can use is only what is here.
     expect(lib.visible.map((t) => t.title), ['Here']);
 
-    // The tick in the Sort menu: off lists only what is here, and it stays
-    // off whatever the sort.
-    Future<void> tick() async {
-      await tester.tap(find.byTooltip('Sort'));
-      await settle();
-      await tester.tap(find.text('Show tracks not on this phone'));
+    // The chips over the list: On this phone lists only what is here, and
+    // stays whatever the sort.
+    Future<void> chip(LibraryScope scope) async {
+      await tester.tap(find.text(scope.label));
       await settle();
     }
 
-    await tick();
-    expect(lib.showAll, isFalse);
+    await chip(LibraryScope.here);
+    expect(lib.scope, LibraryScope.here);
     expect(find.text('Here'), findsOneWidget);
     expect(find.text('On the computer'), findsNothing);
     expect(find.text('1 of 4 tracks'), findsOneWidget);
@@ -209,10 +207,23 @@ void main() {
     await settle();
     await tester.tap(find.text(LibrarySort.values.last.label));
     await settle();
-    expect(lib.showAll, isFalse);
+    expect(lib.scope, LibraryScope.here);
     expect(find.text('1 of 4 tracks'), findsOneWidget);
-    await tick();
-    expect(lib.showAll, isTrue);
+
+    // Not on this phone: what is missing, and one button for all of it that
+    // can come.
+    await chip(LibraryScope.away);
+    expect(find.text('Here'), findsNothing);
+    expect(find.text('Only Mac'), findsOneWidget);
+    expect(find.text('3 of 4 tracks'), findsOneWidget);
+    expect(find.text('Download the rest'), findsOneWidget);
+    expect(find.text('2 songs · 41.0 MB'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Download'));
+    await settle();
+    expect(spy.asked.single.uids, unorderedEquals(['u-flac', 'u-bea']));
+    spy.asked.clear();
+    await chip(LibraryScope.all);
+    expect(lib.scope, LibraryScope.all);
     expect(find.text('On the computer'), findsOneWidget);
     expect(find.text('4 tracks'), findsOneWidget);
 
@@ -337,13 +348,21 @@ void main() {
     );
     await lib.load();
     expect(lib.scope, LibraryScope.here);
-    expect(lib.showAll, isFalse);
     expect(lib.rows.map((t) => t.title), ['Here']);
-    lib.setShowAll(true);
-    lib.setShowAll(true);
+    lib.setScope(LibraryScope.all);
+    lib.setScope(LibraryScope.all);
     expect(told, [LibraryScope.all]);
     expect(lib.rows, hasLength(4));
-    // The old three-way bar's 'away' reads as All.
+    // The songs that are missing are for now: the app opens without them.
+    lib.setScope(LibraryScope.away);
+    expect(lib.rows, hasLength(3));
+    expect(lib.visible, isEmpty);
+    expect(told, [LibraryScope.all]);
+    lib.setQuery('only mac');
+    expect(lib.rows.map((t) => t.title), ['Only Mac']);
+    lib.setQuery('');
+    lib.setScope(LibraryScope.all);
+    // A saved 'away', from the bar of 4.5, reads as All.
     expect(LibraryScope.parse('away'), LibraryScope.all);
     expect(LibraryScope.parse('nonsense'), LibraryScope.all);
     expect(LibraryScope.parse(null), LibraryScope.all);

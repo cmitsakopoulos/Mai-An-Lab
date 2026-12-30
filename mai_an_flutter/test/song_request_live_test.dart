@@ -283,6 +283,11 @@ void main() {
         await m.keepHere.mark([uid], on: false);
         expect(await m.fillKeep(), 0, reason: 'not marked');
 
+        // Cancel before it came: its mark goes, so it doesn't start again.
+        await m.keepHere.mark([uid], on: true);
+        expect(await m.stopComing(), [uid]);
+        expect(await m.fillKeep(), 0, reason: 'cancelled');
+
         // 5.3 H4: Keep on this phone marks it, and the fill brings it on the
         // stream path, now (the cable counts as free).
         expect(await m.keepSongs([uid]), KeepWhen.now);
@@ -294,6 +299,8 @@ void main() {
           reason: 'Keep on this phone brought nothing:\n$out',
         );
         await m.fillKeep();
+        expect(m.coming.running, isFalse);
+        expect(m.coming.failed, isEmpty);
         expect(host.q.items, isEmpty, reason: 'still no transfer');
         expect(
           await count(

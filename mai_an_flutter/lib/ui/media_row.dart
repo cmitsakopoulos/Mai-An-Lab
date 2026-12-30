@@ -159,6 +159,13 @@ class MediaRow extends StatelessWidget {
       ),
     );
     // Not here: the row is there but dimmed, until the file is.
-    return dimmed ? Opacity(opacity: 0.55, child: row) : row;
+    // It brightens as it comes.
+    return AnimatedOpacity(
+      opacity: dimmed ? 0.55 : 1,
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : Tokens.motionSlow,
+      child: row,
+    );
   }
 }

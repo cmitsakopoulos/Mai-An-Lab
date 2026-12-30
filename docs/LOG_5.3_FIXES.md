@@ -8,7 +8,7 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
-## Moving files between devices (T1–, 2026-12-30)
+## Moving files between devices (T1–T8, 2026-12-30)
 
 Asked for: as easy to understand as Spotify, and pretty. Songs a phone lacks
 could only be ticked one tap at a time.
@@ -18,6 +18,11 @@ could only be ticked one tap at a time.
 | T1 | Hold a song and keep moving: every row passed over is ticked, moving back lets go of it, from a ticked row it unticks, and near the top or bottom edge the list scrolls on. Held and let go it opens its menu, as before, but on letting go. The gesture is the list's (`SweepSelect`), so it lives on when the row it began on has scrolled away; rows say where they are (`SweepRow`). Songs, the views that open in place, and playlists that can be edited. | `lib/ui/sweep_select.dart`, `library/live_track_row.dart`, `library_screen.dart`, `playlist_page.dart` | all | Shared Dart |
 | T2 | The selection bar has two rows: the count with what the missing songs weigh and Select all (the songs listed), then each action with its name. With nothing ticked but songs this phone lacks it is one Download button. Select in a song's menu no longer clears what is ticked. | `lib/ui/selection_bar.dart`, `library/selection.dart` | all | Shared Dart |
 | T3 | Sizes of songs to download are those in the quality this phone keeps, not of the best file (`keptBytes`, which Settings' sizes use too). | `mai_an_core/lib/src/keep_look.dart`, `lib/library/grey_actions.dart`, `lib/data/grey_songs.dart` | all | Shared Dart |
+| T4 | The songs on their way here have a state each (`ComingSongs`: waiting, now with how much, came, failed with why), written by the fill and shown on the song's own row: a cloud, a ring that fills, a tick, Try again. The button downloads and cancels with one tap. | `lib/sync/coming.dart`, `library/coming_ui.dart`, `live_track_row.dart` | all | Shared Dart |
+| T5 | Cancel takes the marks away (`stopComing`), so the songs don't come back with the next fill; the one under way stops at its next part (`SongStreamer.stopFill`). Mirror has no marks: there it pauses until Go on. A song that failed can be tried again (`resumeComing`); it used to wait, unsaid, for the app to be restarted. | `lib/sync/sync_manager.dart`, `lib/stream/streamer.dart` | all | Shared Dart |
+| T6 | One count and one card for a whole batch, not one per 50 songs, and the library is read again every minute while songs come. | `sync_manager.dart` (`fillKeep`) | all | Shared Dart |
+| T7 | Songs: chips for All, On this phone and Not on this phone, in the place of the tick in Sort (4.5 D10). They scroll away with the list, which is why the bar went then. Not on this phone has a card to download all of it, or what the search found. It isn't remembered: the app opens with one of the other two. | `library_controller.dart` (`LibraryScope`), `library_screen.dart` | all | Shared Dart |
+| T8 | Downloads page: *From your devices*, with the same card, failed songs first and a button for each. The pill over the player opens it. | `lib/downloads/downloads_page.dart`, `lib/ui/activity_pill.dart` | all | Shared Dart |
 
 ## FLAC in an M4A (M34, 2026-12-30)
 

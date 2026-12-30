@@ -413,6 +413,7 @@ class SongStreamer extends ChangeNotifier {
     FormatProfile format = FormatProfile.original,
     bool again = false,
   }) async {
+    _stopped.remove(uid);
     final all = await copies(uid);
     if (!again) {
       if (all.any((c) => c.here)) return false;
@@ -447,14 +448,25 @@ class SongStreamer extends ChangeNotifier {
   @visibleForTesting
   static Duration fillWait = const Duration(seconds: 1);
 
+  /// Songs told to stop while they were being fetched ([stopFill]).
+  final _stopped = <String>{};
+
+  /// Lets go of [uid] if [fill] is fetching it: at its next part, with
+  /// [StreamNotNow]. What is here of it stays in the cache for the next time.
+  void stopFill(String uid) => _stopped.add(uid);
+
+  /// How much of a song [fill] fetches is here, 0 to 1.
+  void Function(String uid, double part)? onFill;
+
   Future<bool> _fillWith(String uid, StreamPlan p, FormatProfile f) async {
-    await _bring(p);
+    await _bring(p, uid: uid);
+    if (_stopped.remove(uid)) throw const StreamNotNow('Cancelled');
     if (p.variant == null) return (await keep([uid], format: f)).contains(uid);
     return _keepWhole(uid, p.key, convertedCopy(p.copy!, f));
   }
 
   /// Fetches [p] into the cache whole, in the background.
-  Future<void> _bring(StreamPlan p) async {
+  Future<void> _bring(StreamPlan p, {String? uid}) async {
     final key = p.key;
     if (key == _playing || key == _ahead) {
       throw const StreamNotNow('Playing now: kept once it is whole');
@@ -464,7 +476,15 @@ class SongStreamer extends ChangeNotifier {
       final s = await _openStream(p, fill: true);
       try {
         var tries = 0;
-        while (!await s.fill(stop: () => _playerStreaming)) {
+        bool stop() {
+          if (uid != null && s.total > 0) {
+            onFill?.call(uid, s.fetched / s.total);
+          }
+          return _playerStreaming || _stopped.contains(uid);
+        }
+
+        while (!await s.fill(stop: stop)) {
+          if (_stopped.remove(uid)) throw const StreamNotNow('Cancelled');
           if (_playerStreaming) {
             await Future<void>.delayed(fillWait);
           } else if (++tries > 1) {

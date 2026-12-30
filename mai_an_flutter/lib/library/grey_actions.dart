@@ -80,11 +80,13 @@ String keepWhenLabel(KeepWhen w) => switch (w) {
 
 /// Keep [songs] (grey rows) on this phone (5.3 H4): marks those a
 /// connected computer holds and starts the fill. Those that can't come are
-/// left out and said so. [say] shows the outcome.
+/// left out and said so. [say] shows the outcome; with [quiet] only what the
+/// screen doesn't show already: that they don't come now, or not all of them.
 Future<void> keepGrey(
   CompanionSyncManager? sync,
   List<Track> songs, {
   required void Function(String) say,
+  bool quiet = false,
 }) async {
   final missing = [
     for (final t in songs)
@@ -109,6 +111,7 @@ Future<void> keepGrey(
   }
   final when = await sync.keepSongs([for (final t in can) t.songUid!]);
   final left = missing.length - can.length;
+  if (quiet && when == KeepWhen.now && left == 0) return;
   final what = can.length == 1
       ? "'${can.single.title}'"
       : songsLabel(can, sync.keepHere.format);

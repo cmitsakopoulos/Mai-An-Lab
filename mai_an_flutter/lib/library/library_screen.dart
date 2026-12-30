@@ -21,6 +21,7 @@ import '../ui/reveal.dart';
 import '../ui/tokens.dart';
 import 'browse_controller.dart';
 import 'browse_view.dart';
+import 'coming_ui.dart';
 import '../convert/transcoder.dart';
 import 'convert_copies.dart';
 import 'grey_actions.dart';
@@ -40,6 +41,7 @@ import 'track_row.dart';
 import '../ui/anchored_menu.dart';
 import '../ui/frost.dart';
 import '../ui/selection_bar.dart';
+import '../ui/sliding_segmented.dart';
 import '../ui/sweep_select.dart';
 import '../ui/page_header.dart';
 import '../ui/glass_search_bar.dart';
@@ -57,6 +59,7 @@ class LibraryScreen extends StatefulWidget {
     this.onOpenSettings,
     this.sync,
     this.onRedownloadTrack,
+    this.onOpenDownloads,
   });
 
   final LibraryController controller;
@@ -84,6 +87,9 @@ class LibraryScreen extends StatefulWidget {
   /// Long-press → Redownload (Different Quality): opens Search tab on Tracks
   /// with `"<title> <artist>"`.
   final ValueChanged<Track>? onRedownloadTrack;
+
+  /// The Downloads page, from the card of what is coming.
+  final VoidCallback? onOpenDownloads;
 
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
@@ -365,6 +371,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         onAlbumMenu: _albumMenu,
                         onArtistMenu: _artistMenu,
                         onGreyTrack: _greySheet,
+                        coming: widget.sync?.coming,
+                        onComing: _comingTap,
                         onPlayGenre: _playGenre,
                         selection: selection,
                         playlists: playlists,
@@ -499,65 +507,111 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Widget _tracksList({
     required double topPadding,
     required double bottomPadding,
-  }) => ListView.builder(
+  }) => CustomScrollView(
     key: PageStorageKey('library-tracks-${browse.listing}'),
-    padding: EdgeInsets.only(top: topPadding, bottom: bottomPadding),
-    // A fixed extent lets Flutter lay out only the visible rows and
-    // jump-scroll without measuring the rest.
-    itemExtent: TrackRow.heightOf(context),
-    itemCount: controller.rows.length,
-    itemBuilder: (context, i) {
-      final t = controller.rows[i];
-      return LiveTrackRow(
-        track: t,
-        player: widget.player,
-        selection: selection,
-        onPlay: () => _play(t),
-        onMenu: () => _trackMenu(t),
-        onGrey: () => _greySheet(t),
-      );
-    },
+    slivers: [
+      SliverPadding(
+        padding: EdgeInsets.only(top: topPadding),
+        sliver: SliverToBoxAdapter(child: Builder(builder: _listHeader)),
+      ),
+      SliverPadding(
+        padding: EdgeInsets.only(bottom: bottomPadding),
+        sliver: SliverFadeOnChange(
+          of: controller.scope,
+          // A fixed extent lets Flutter lay out only the visible rows and
+          // jump-scroll without measuring the rest.
+          sliver: SliverFixedExtentList.builder(
+            itemExtent: TrackRow.heightOf(context),
+            itemCount: controller.rows.length,
+            itemBuilder: (context, i) {
+              final t = controller.rows[i];
+              return LiveTrackRow(
+                track: t,
+                player: widget.player,
+                selection: selection,
+                onPlay: () => _play(t),
+                onMenu: () => _trackMenu(t),
+                onGrey: () => _greySheet(t),
+                coming: widget.sync?.coming,
+                onComing: _comingTap,
+              );
+            },
+          ),
+        ),
+      ),
+    ],
   );
 
-  /// library.py `_open_sort_menu`: the options depend on the view. Tracks
-  /// and Albums share one sort, as in Flet. Tracks also has the tick for
-  /// songs not on this phone (4.5), kept whatever the sort.
-  static const _showAllItem = #showAll;
+  VoidCallback? _comingTap(Track t) => comingTap(widget.sync, t, say: _snack);
 
+  /// Over the songs, and scrolling away with them: which ones are listed, and
+  /// for those this phone lacks what is coming and a button for the rest.
+  Widget _listHeader(BuildContext context) {
+    final hPad = Tokens.pagePad(context), scope = controller.scope;
+    final sync = widget.sync;
+    if (controller.greyCount == 0) return const SizedBox.shrink();
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
+          child: SlidingSegmented<LibraryScope>(
+            segments: [
+              for (final s in LibraryScope.values)
+                Segment(value: s, label: s.label),
+            ],
+            selected: scope,
+            onSelect: (s) {
+              widget.haptics.trigger('select');
+              controller.setScope(s);
+            },
+            accent: Theme.of(context).colorScheme.primary,
+            height: 36,
+            frosted: false,
+          ),
+        ),
+        if (sync != null)
+          Reveal(
+            child: scope != LibraryScope.away
+                ? null
+                : ComingCard(
+                    sync: sync,
+                    songs: controller.closestMatch ? const [] : controller.rows,
+                    found: !controller.isGeneralView,
+                    offer: true,
+                    say: _snack,
+                    onOpen: widget.onOpenDownloads,
+                    margin: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
+                  ),
+          ),
+      ],
+    );
+  }
+
+  /// library.py `_open_sort_menu`: the options depend on the view. Tracks
+  /// and Albums share one sort, as in Flet.
   Widget _sortMenu() {
     Widget menu<T extends Object>(
       List<T> values,
       T current,
       String Function(T) label,
-      ValueChanged<T> onSelected, {
-      bool showAllTick = false,
-    }) => Builder(
+      ValueChanged<T> onSelected,
+    ) => Builder(
       // The menu grows out of the button, so it needs the button's context.
       builder: (anchor) => HeaderAction(
         icon: Icons.sort_rounded,
         tooltip: 'Sort',
         onPressed: () async {
-          final picked = await showAnchoredMenu<Object>(
+          final picked = await showAnchoredMenu<T>(
             anchor,
             selected: current,
             items: [
               for (final v in values)
-                AnchoredMenuItem<Object>(value: v, label: label(v)),
-              if (showAllTick)
-                AnchoredMenuItem<Object>(
-                  value: _showAllItem,
-                  label: 'Show tracks not on this phone',
-                  checked: controller.showAll,
-                  dividerBefore: true,
-                ),
+                AnchoredMenuItem<T>(value: v, label: label(v)),
             ],
           );
-          if (!mounted || picked == null) return;
-          if (picked is T) {
-            onSelected(picked);
-          } else {
-            controller.setShowAll(!controller.showAll);
-          }
+          if (mounted && picked != null) onSelected(picked);
         },
       ),
     );
@@ -567,7 +621,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
         controller.sort,
         (s) => s.label,
         controller.setSort,
-        showAllTick: controller.greyCount > 0 || !controller.showAll,
       ),
       LibraryView.albums => menu(
         LibrarySort.values,
@@ -841,7 +894,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _keepGrey(List<Track> songs) =>
-      keepGrey(widget.sync, songs, say: _snack);
+      keepGrey(widget.sync, songs, say: _snack, quiet: true);
 
   void _trackMenu(Track t) {
     final player = widget.player.value;

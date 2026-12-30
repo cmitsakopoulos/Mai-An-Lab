@@ -29,17 +29,21 @@ import 'track_query.dart';
 enum LoadState { loading, ready, error }
 
 /// Which songs the Songs tab lists (4.5): the library is the same on every
-/// device, the files are not. A tick in the Sort menu, kept whatever the
-/// sort. (A saved 'away', from the old three-way bar, reads as All.)
+/// device, the files are not. Chips over the list, kept whatever the sort.
+/// [away], the songs this phone lacks, is for finding some to download: the
+/// app doesn't open with it again (and a saved 'away', from the bar of 4.5,
+/// reads as All).
 enum LibraryScope {
-  all,
-  here;
+  all('All'),
+  here('On this phone'),
+  away('Not on this phone');
+
+  const LibraryScope(this.label);
+  final String label;
 
   /// The scope saved as [name], or All.
-  static LibraryScope parse(String? name) => values.firstWhere(
-    (s) => s.name == name?.trim(),
-    orElse: () => LibraryScope.all,
-  );
+  static LibraryScope parse(String? name) =>
+      name?.trim() == here.name ? here : all;
 }
 
 /// State for the Tracks tab. In Flet the view mutated controls and called
@@ -192,6 +196,7 @@ class LibraryController extends ChangeNotifier
   final void Function(LibraryScope)? onScope;
 
   /// Songs this phone lacks (grey rows), searched or not.
+  List<Track> get grey => _grey;
   int get greyCount => _grey.length;
 
   /// Songs in the library, here or not.
@@ -225,15 +230,10 @@ class LibraryController extends ChangeNotifier
   /// artist's own album count, which counts files at this phone.
   int greyOnlyAlbums(int artistId) => _byWho.greyOnlyAlbums(artistId);
 
-  /// Whether the Songs tab lists the songs this phone has no file for.
-  bool get showAll => _scope == LibraryScope.all;
-  void setShowAll(bool all) =>
-      setScope(all ? LibraryScope.all : LibraryScope.here);
-
   void setScope(LibraryScope scope) {
     if (scope == _scope) return;
     _scope = scope;
-    onScope?.call(scope);
+    if (scope != LibraryScope.away) onScope?.call(scope);
     _filter();
     notifyListeners();
   }
@@ -345,6 +345,8 @@ class LibraryController extends ChangeNotifier
   void _resort(List<Track> tracks, List<Track> grey) {
     _songs = null;
     _grey = grey;
+    // The last of them came: nothing is left to list there.
+    if (grey.isEmpty && _scope == LibraryScope.away) _scope = LibraryScope.all;
     _sorted = [for (final t in sortTracks(tracks, _sort)) (t, searchKey(t))];
     _everything = grey.isEmpty
         ? _sorted
@@ -361,6 +363,10 @@ class LibraryController extends ChangeNotifier
     final pool = switch (_scope) {
       LibraryScope.all => _everything,
       LibraryScope.here => _sorted,
+      LibraryScope.away => [
+        for (final row in _everything)
+          if (!row.$1.onPhone) row,
+      ],
     };
     if (words.isEmpty) {
       rows = [for (final (t, _) in pool) t];

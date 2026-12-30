@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../data/browse_queries.dart';
 import '../data/library_repository.dart';
 import '../player/player_controller.dart';
+import '../sync/coming.dart';
 import '../ui/sliding_segmented.dart';
 import '../ui/expandable_tile.dart';
 import '../ui/tokens.dart';
@@ -35,6 +36,8 @@ class BrowseList extends StatelessWidget {
     required this.onAlbumMenu,
     required this.onArtistMenu,
     required this.onGreyTrack,
+    this.coming,
+    this.onComing,
     required this.onPlayGenre,
     required this.selection,
     required this.playlists,
@@ -55,6 +58,10 @@ class BrowseList extends StatelessWidget {
 
   /// A song this phone lacks, tapped: where it is, Download.
   final void Function(Track track) onGreyTrack;
+
+  /// The songs on their way here, and a tap on one's download button.
+  final ComingSongs? coming;
+  final VoidCallback? Function(Track track)? onComing;
   final void Function(GenreRow genre) onPlayGenre;
   final SelectionController selection;
 
@@ -265,6 +272,8 @@ class _BrowseRowState extends State<_BrowseRow> {
           onPlay: () => _list.onPlayTrack(track, n.context),
           onMenu: () => _list.onTrackMenu(track),
           onGrey: () => _list.onGreyTrack(track),
+          coming: _list.coming,
+          onComing: _list.onComing,
         ),
       ),
       PlaylistNode(:final playlist) => _PlaylistTile(

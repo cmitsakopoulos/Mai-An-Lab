@@ -20,6 +20,13 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   **Select all**, names its buttons, and says how much space the songs you are
   about to download take, in the quality your phone keeps.
   *(Untested on devices.)*
+- **See every song on its way to your phone.** A song that isn't on the phone
+  has a cloud: tap it to download. It becomes a ring that fills, then a tick,
+  and the song lights up. Tap the ring to cancel. Songs has three chips, **All**,
+  **On this phone** and **Not on this phone**; the last one has one button to
+  download everything, or just what you searched for, and says how much space it
+  takes. The Downloads page lists what is coming **From your devices**.
+  *(Untested on devices.)*
 - **Pair once** (phone and Companion). Pair a new device with one of your
   devices and the others let it in by themselves; one that is off follows when
   it is back. Every device needs this version. A device you forget stays out.
@@ -740,6 +747,9 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **Cancelling downloads from your devices really cancels them** (phone). They
+  used to start again by themselves. A song that couldn't be fetched now says why
+  and has **Try again**; before, it silently waited until you restarted the app.
 - **Select in a song's menu keeps the songs you had ticked** (phone). It used to
   clear them all.
 - **FLAC inside an M4A is recognised** (phone, Companion and server). Some

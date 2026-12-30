@@ -31,6 +31,7 @@ import '../stream/streamer.dart' show SongStreamer;
 import 'app_update.dart';
 import 'update_check.dart';
 import 'background_uploads.dart';
+import 'coming.dart';
 import 'companion_client.dart';
 import 'friends_phone.dart';
 import 'party_phone.dart';
@@ -661,7 +662,19 @@ class CompanionSyncManager extends ChangeNotifier {
   late final GraphMemory graphMemory = GraphMemory(_pref, _savePref);
 
   /// What this phone keeps of the library (5.0 D.3, 5.2 C7).
-  late final KeepHere keepHere = KeepHere(_pref, _savePref);
+  late final KeepHere keepHere = KeepHere(_pref, (key, value) async {
+    await _savePref(key, value);
+    _nowKept();
+  });
+
+  /// The songs on their way here, one by one.
+  late final ComingSongs coming = ComingSongs()
+    ..choose(marked: keepHere.keep, all: keepHere.choice == SyncChoice.mirror);
+
+  void _nowKept() => coming.choose(
+    marked: keepHere.keep,
+    all: keepHere.choice == SyncChoice.mirror,
+  );
 
   /// What this phone keeps (5.3 H2). Nothing is deleted: songs already
   /// here stay until Free up space removes those not marked. The missing
@@ -672,6 +685,7 @@ class CompanionSyncManager extends ChangeNotifier {
     await keepHere.setMode(
       choice == SyncChoice.independent ? KeepMode.picked : KeepMode.all,
     );
+    coming.pause(on: false);
     await _publishKeepFormat(keepHere.format);
     unawaited(lookAgain());
     unawaited(fillKeep());
@@ -763,9 +777,17 @@ class CompanionSyncManager extends ChangeNotifier {
     }
   }
 
-  /// Songs the fill couldn't bring this session ([fillKeep]): each is
-  /// tried once, so a broken one doesn't hold up the rest.
-  final _fillFailed = <String>{};
+  /// Songs out of reach in this call of [fillKeep]: not asked again until
+  /// the next one, or until somebody asks for them.
+  final _fillLater = <String>{};
+
+  /// How many songs this call of [fillKeep] has fetched.
+  int _fillDone = 0;
+
+  /// How often the library is read again while songs come: a long batch
+  /// shouldn't be grey until its end.
+  static const _fillShows = Duration(minutes: 1);
+  final _fillShown = Stopwatch();
 
   /// The same for the swap ([_swapRound]).
   final _swapFailed = <String>{};
@@ -786,7 +808,7 @@ class CompanionSyncManager extends ChangeNotifier {
   /// goes. Out of reach now: tried again next round. Returns how many were
   /// kept.
   Future<int> fillKeep() async {
-    if (keepHere.mode == KeepMode.own) return 0;
+    if (keepHere.mode == KeepMode.own || coming.paused) return 0;
     final repo = librarySync?.repository();
     final st = streamer;
     if (repo == null || st == null) return 0;
@@ -796,21 +818,43 @@ class CompanionSyncManager extends ChangeNotifier {
     }
     _filling = true;
     var kept = 0;
-    // Out of reach in this call: not asked again until the next one.
-    final later = <String>{};
+    final later = _fillLater..clear();
+    _fillDone = 0;
+    _fillShown
+      ..reset()
+      ..start();
+    st.onFill = coming.got;
     try {
       do {
         _fillAgain = false;
         kept += await _fillRound(repo, st, later);
         if (kept > 0) unawaited(lookAgain());
-        if (!_fillAgain) await _swapRound(repo, st, later);
+        if (!_fillAgain) {
+          _endFill();
+          await _swapRound(repo, st, later);
+        }
       } while (_fillAgain);
     } finally {
       _filling = false;
+      _endFill();
     }
-    if (kept > 0) await librarySync?.onChanged?.call();
+    if (kept > 0) {
+      await librarySync?.onChanged?.call();
+      coming.listed();
+    }
     if (keepLook != null) unawaited(lookAgain());
     return kept;
+  }
+
+  /// One card for the whole call, however many rounds it takes.
+  ProgressNotifier? _fillCard;
+
+  void _endFill() {
+    coming.rest();
+    _fillCard?.finish(
+      _fillDone == 0 ? '' : 'Kept ${_plural(_fillDone, 'song')} on this phone',
+    );
+    _fillCard = null;
   }
 
   Future<int> _fillRound(
@@ -826,8 +870,10 @@ class CompanionSyncManager extends ChangeNotifier {
         keepHere.keep.toList(),
         target: format.wire,
         keptPrefix: root == null ? null : '$root/',
+        limit: 1 << 30,
       ))
-        if (!_fillFailed.contains(w['uid']) && !later.contains(w['uid'])) w,
+        if (!coming.failed.containsKey(w['uid']) && !later.contains(w['uid']))
+          w,
     ];
     if (want.isEmpty) return 0;
     // Streamed whole already: kept from the cache, no device needed
@@ -838,6 +884,7 @@ class CompanionSyncManager extends ChangeNotifier {
     ];
     final fromCache = await st.keep(missing, format: format);
     var kept = fromCache.length;
+    coming.arrived(fromCache);
     if (!isConnected) return kept;
     await refreshLinkCost();
     if (heavy(automatic: true) != HeavyVerdict.go) return kept;
@@ -845,32 +892,41 @@ class CompanionSyncManager extends ChangeNotifier {
       for (final w in want)
         if (!fromCache.contains(w['uid'])) w,
     ];
-    final total = stream.length < fillBatch ? stream.length : fillBatch;
+    final total = _fillDone + stream.length;
     // What comes over the link shows as it comes (5.3 H4): Keep on this
     // phone is what Download was, and a Mirror filling is no secret.
-    ProgressNotifier? card;
     var streamed = 0, tried = 0;
     _fillCancelled = false;
     for (final w in stream) {
       final uid = w['uid']! as String;
-      if (tried++ >= fillBatch ||
-          _fillCancelled ||
+      if (tried >= fillBatch) {
+        // More are waiting: which ones is asked again first.
+        _fillAgain = true;
+        break;
+      }
+      if (_fillCancelled ||
+          coming.paused ||
           !isConnected ||
           keepHere.mode == KeepMode.own) {
         break;
       }
-      card ??= ProgressNotifier(
+      // Cancelled since the round began.
+      if (!coming.wants(uid)) continue;
+      tried++;
+      (_fillCard ??= ProgressNotifier(
         'fill',
         'Keeping songs on this phone',
-        onCancel: () => _fillCancelled = true,
+        onCancel: () => unawaited(stopComing()),
         look: transferLook('fill', toComputer: false, live: total >= liveSongs),
-      );
-      card.update(tried - 1, total, '$tried of $total');
+      )).update(_fillDone, total, '${_fillDone + 1} of $total');
+      coming.begin(uid, done: _fillDone, total: total);
       final again = w['why'] == FillWhy.better.name;
       try {
         if (!await st.fill(uid, format: format, again: again)) continue;
         kept++;
         streamed++;
+        _fillDone++;
+        coming.arrived([uid]);
         final replaces = [for (final i in w['replaces']! as List) i as int];
         if (replaces.isNotEmpty) await _dropReplaced(repo, replaces, format);
       } on StreamNotNow catch (e) {
@@ -878,16 +934,63 @@ class CompanionSyncManager extends ChangeNotifier {
         later.add(uid);
         debugPrint('Fill: $uid not now: ${e.message}');
       } catch (e) {
-        _fillFailed.add(uid);
+        coming.fail(uid, e is StreamFailed ? e.message : 'It couldn’t be kept');
         debugPrint('Fill: $uid failed: $e');
       }
+      if (_fillShown.elapsed > _fillShows && streamed > 0) {
+        _fillShown.reset();
+        await librarySync?.onChanged?.call();
+        coming.listed();
+      }
     }
-    card?.finish(
-      streamed == 0 ? '' : 'Kept ${_plural(streamed, 'song')} on this phone',
-    );
-    // A full batch: more may be waiting.
-    if (tried > fillBatch && !_fillCancelled) _fillAgain = true;
     return kept;
+  }
+
+  /// Cancel: the songs [uids] (all that are still to come, when null) don't
+  /// come after all, and the one under way stops. Their marks go, so they
+  /// don't start again by themselves; Mirror has no marks, so there it holds
+  /// everything until [resumeComing]. Returns the songs whose marks went, for
+  /// Undo.
+  Future<List<String>> stopComing([Iterable<String>? uids]) async {
+    final now = coming.now;
+    if (coming.all) {
+      coming.pause(on: true);
+      if (now != null) streamer?.stopFill(now);
+      return const [];
+    }
+    final repo = librarySync?.repository();
+    final gone =
+        uids?.toSet() ??
+        {
+          if (repo != null)
+            for (final w in await repo.fillWanted(
+              keepHere.mode.name,
+              keepHere.keep.toList(),
+              target: keepHere.format.wire,
+              limit: 1 << 30,
+            ))
+              w['uid']! as String,
+        };
+    if (uids == null) _fillCancelled = true;
+    final marked = [
+      for (final uid in gone)
+        if (keepHere.isKept(uid)) uid,
+    ];
+    await keepHere.mark(marked, on: false);
+    coming.forgive(gone);
+    if (now != null && gone.contains(now)) streamer?.stopFill(now);
+    return marked;
+  }
+
+  /// Goes on with what [stopComing] held, or tries the songs [uids] that
+  /// failed again (all of them, when null).
+  Future<void> resumeComing([Iterable<String>? uids]) async {
+    final again = (uids ?? coming.failed.keys).toList();
+    coming
+      ..forgive(again)
+      ..pause(on: false);
+    _fillLater.removeAll(again);
+    unawaited(fillKeep());
   }
 
   /// Whether the battery is good for swapping now; null: it always is. Set
@@ -989,7 +1092,7 @@ class CompanionSyncManager extends ChangeNotifier {
   /// Cancel on the swap's card: until the next round.
   bool _swapCancelled = false;
 
-  /// Cancel on the fill's card: this call stops; the next one starts over.
+  /// Cancel on all songs: this call of the fill stops.
   bool _fillCancelled = false;
 
   /// When songs kept on this phone would come now (5.3 H4).
@@ -1006,6 +1109,10 @@ class CompanionSyncManager extends ChangeNotifier {
   Future<KeepWhen> keepSongs(List<String> uids) async {
     if (uids.isEmpty) return keepWhen;
     await keepHere.mark(uids, on: true);
+    _fillLater.removeAll(uids);
+    coming
+      ..forgive(uids)
+      ..pause(on: false);
     if (isConnected) await refreshLinkCost();
     final when = keepWhen;
     unawaited(fillKeep());

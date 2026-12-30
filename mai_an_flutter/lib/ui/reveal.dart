@@ -196,6 +196,24 @@ class _FadeOnChangeState extends State<FadeOnChange>
       FadeTransition(opacity: _eased, child: widget.child);
 }
 
+/// [FadeOnChange] for a part of a scrolling list.
+class SliverFadeOnChange extends FadeOnChange {
+  const SliverFadeOnChange({
+    super.key,
+    required super.of,
+    required Widget sliver,
+  }) : super(child: sliver);
+
+  @override
+  State<FadeOnChange> createState() => _SliverFadeOnChangeState();
+}
+
+class _SliverFadeOnChangeState extends _FadeOnChangeState {
+  @override
+  Widget build(BuildContext context) =>
+      SliverFadeTransition(opacity: _eased, sliver: widget.child);
+}
+
 /// Runs [controller] over and over, or holds it still with Reduce Motion. For
 /// `didChangeDependencies`.
 void repeatUnlessStill(BuildContext context, AnimationController controller) {

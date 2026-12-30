@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 
 import '../data/library_repository.dart';
 import '../player/player_controller.dart';
+import '../sync/coming.dart';
 import '../ui/sweep_select.dart';
+import 'coming_ui.dart';
 import 'selection.dart';
 import 'track_row.dart';
 
@@ -19,6 +21,8 @@ class LiveTrackRow extends StatefulWidget {
     required this.onPlay,
     required this.onMenu,
     required this.onGrey,
+    this.coming,
+    this.onComing,
     this.id,
     this.depth = 0,
     this.inAlbum = false,
@@ -37,6 +41,11 @@ class LiveTrackRow extends StatefulWidget {
   /// A tap on a song this phone lacks, or holding it.
   final VoidCallback onGrey;
 
+  /// The songs on their way here, for one this phone lacks, and what a tap
+  /// on its download button does now.
+  final ComingSongs? coming;
+  final VoidCallback? Function(Track t)? onComing;
+
   final int depth;
   final bool inAlbum;
 
@@ -46,7 +55,7 @@ class LiveTrackRow extends StatefulWidget {
 
 class _LiveTrackRowState extends State<LiveTrackRow> {
   PlayerController? _player;
-  late (bool playing, bool moves, bool? ticked) _shown;
+  late (bool playing, bool moves, bool? ticked, ComingState?, double?) _shown;
 
   @override
   void initState() {
@@ -58,7 +67,10 @@ class _LiveTrackRowState extends State<LiveTrackRow> {
   @override
   void didUpdateWidget(LiveTrackRow old) {
     super.didUpdateWidget(old);
-    if (old.player != widget.player || old.selection != widget.selection) {
+    if (old.player != widget.player ||
+        old.selection != widget.selection ||
+        old.coming != widget.coming ||
+        old.track.onPhone != widget.track.onPhone) {
       _leave(old);
       _listen(widget);
     }
@@ -73,12 +85,14 @@ class _LiveTrackRowState extends State<LiveTrackRow> {
 
   void _listen(LiveTrackRow w) {
     w.selection.addListener(_look);
+    if (!w.track.onPhone) w.coming?.addListener(_look);
     w.player.addListener(_changePlayer);
     _player = w.player.value?..addListener(_look);
   }
 
   void _leave(LiveTrackRow w) {
     w.selection.removeListener(_look);
+    w.coming?.removeListener(_look);
     w.player.removeListener(_changePlayer);
     _player?.removeListener(_look);
   }
@@ -95,21 +109,24 @@ class _LiveTrackRowState extends State<LiveTrackRow> {
     if (now != _shown) setState(() => _shown = now);
   }
 
-  (bool, bool, bool?) _now() {
+  (bool, bool, bool?, ComingState?, double?) _now() {
     final t = widget.track, p = _player, s = widget.selection;
     final playing =
         t.onPhone && p != null && !p.stopped && p.nowPlaying?.path == t.path;
+    final coming = t.onPhone ? null : widget.coming?.of(t.songUid);
     return (
       playing,
       playing && p.playing,
       s.active ? s.contains(SelectionController.keyOf(t)) : null,
+      coming,
+      coming == ComingState.now ? widget.coming!.part : null,
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final t = widget.track;
-    final (playing, moves, ticked) = _shown;
+    final (playing, moves, ticked, coming, part) = _shown;
     return SweepRow(
       id: widget.id ?? SelectionController.keyOf(t),
       onHold: t.onPhone ? widget.onMenu : widget.onGrey,
@@ -121,6 +138,15 @@ class _LiveTrackRowState extends State<LiveTrackRow> {
         playing: playing,
         moves: moves,
         selected: ticked,
+        bright: coming != null,
+        trailing:
+            widget.coming != null && !t.onPhone && (t.canGet || coming != null)
+            ? ComingButton(
+                state: coming,
+                part: part,
+                onTap: ticked == null ? widget.onComing?.call(t) : null,
+              )
+            : null,
         onTap: ticked != null
             ? () => widget.selection.toggle(t)
             : t.onPhone

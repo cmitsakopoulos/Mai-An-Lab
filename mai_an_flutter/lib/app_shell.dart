@@ -664,6 +664,8 @@ class AppShellState extends State<AppShell> {
         queue: q,
         onSnack: _snack,
         onOpenInLibrary: openInLibrary,
+        sync: widget.settings?.sync,
+        library: widget.library,
         onSearchAgain: widget.searchController == null
             ? null
             : (query, source) {
@@ -934,6 +936,10 @@ class AppShellState extends State<AppShell> {
                   onRedownloadTrack: widget.searchController == null
                       ? null
                       : _redownloadTrack,
+                  onOpenDownloads: switch (widget.downloads) {
+                    final q? => () => _openDownloadsNow(q, ''),
+                    _ => null,
+                  },
                 ),
               ),
             ],
@@ -986,6 +992,10 @@ class AppShellState extends State<AppShell> {
                       onOpenAudioSettings: widget.settings == null
                           ? null
                           : () => _openSettings?.call(SettingsPage.audio),
+                      onOpenDownloads: switch (widget.downloads) {
+                        final q? => () => _openDownloadsNow(q, ''),
+                        _ => null,
+                      },
                       onOpenDevices: switch (widget.settings) {
                         final deps? when deps.sync != null =>
                           () => openSettingsPage(

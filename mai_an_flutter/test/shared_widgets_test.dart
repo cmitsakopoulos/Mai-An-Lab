@@ -177,7 +177,10 @@ void main() {
     await tester.pumpWidget(host(const TrackRow(track: grey)));
     expect(find.byIcon(Icons.cloud_download_outlined), findsOneWidget);
     expect(find.text('Sine  ·  on Server'), findsOneWidget);
-    expect(tester.widget<Opacity>(find.byType(Opacity)).opacity, 0.55);
+    expect(
+      tester.widget<AnimatedOpacity>(find.byType(AnimatedOpacity)).opacity,
+      0.55,
+    );
 
     await tester.pumpWidget(
       host(TrackRow(track: _track, selected: true, onTap: () {})),
