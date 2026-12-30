@@ -277,5 +277,9 @@ void main() {
     await t.tap(find.text('Try again'));
     await t.pumpAndSettle();
     expect(find.text('4 songs are waiting'), findsOneWidget);
+    sync.coming.noRoom(on: true);
+    await t.pumpAndSettle();
+    expect(find.text('This phone is full'), findsOneWidget);
+    expect(find.text('Make some room for 4 more songs'), findsOneWidget);
   });
 }

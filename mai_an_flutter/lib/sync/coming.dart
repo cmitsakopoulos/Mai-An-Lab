@@ -1,4 +1,8 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
+import 'package:mai_an_core/catalogue.dart' show StreamFailed;
 
 /// Where a song on its way to this phone is.
 enum ComingState {
@@ -15,6 +19,28 @@ enum ComingState {
   failed,
 }
 
+/// What stopped a song on its way, when it isn't the song's own fault and the
+/// next one would meet the same.
+enum FillTrouble {
+  /// No room left on this phone.
+  full,
+
+  /// The link dropped.
+  link;
+
+  /// Null: [e] is about the song.
+  static FillTrouble? of(Object? e) => switch (e) {
+    // ENOSPC and EDQUOT, on Android and iOS.
+    FileSystemException(osError: OSError(errorCode: 28 || 69 || 122)) => full,
+    SocketException() ||
+    TimeoutException() ||
+    HttpException() ||
+    HandshakeException() => link,
+    StreamFailed(:final cause?) => of(cause),
+    _ => null,
+  };
+}
+
 /// The songs on their way to this phone, for everything that shows them: a
 /// grey song's own row, the download card and the Downloads page. The fill
 /// ([CompanionSyncManager.fillKeep]) writes it.
@@ -22,6 +48,7 @@ class ComingSongs extends ChangeNotifier {
   Set<String> _marked = const {};
   bool _all = false;
   bool _paused = false;
+  bool _full = false;
   String? _now;
   double? _part;
   int _done = 0, _total = 0;
@@ -34,6 +61,15 @@ class ComingSongs extends ChangeNotifier {
   /// Under Mirror nobody can say "not this song": Cancel holds them all
   /// until it is told to go on.
   bool get paused => _paused;
+
+  /// This phone has no room left: they wait until some is made.
+  bool get full => _full;
+
+  void noRoom({required bool on}) {
+    if (_full == on) return;
+    _full = on;
+    notifyListeners();
+  }
 
   /// The song being fetched, and how much of it is here (0 to 1).
   String? get now => _now;

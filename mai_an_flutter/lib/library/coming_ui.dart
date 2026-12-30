@@ -305,6 +305,19 @@ class ComingCard extends StatelessWidget {
         action: (coming.all ? 'Pause' : 'Cancel', _cancel),
       );
     }
+    if (coming.full) {
+      return _Card(
+        margin: margin,
+        color: context.warning,
+        icon: Icons.sd_storage_rounded,
+        title: 'This phone is full',
+        detail: waiting == 1
+            ? 'Make some room for 1 more song'
+            : 'Make some room for $waiting more songs',
+        onTap: onOpen,
+        action: ('Try again', () => sync.resumeComing()),
+      );
+    }
     if (coming.paused) {
       return _Card(
         margin: margin,

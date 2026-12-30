@@ -808,7 +808,10 @@ class CompanionSyncManager extends ChangeNotifier {
   /// goes. Out of reach now: tried again next round. Returns how many were
   /// kept.
   Future<int> fillKeep() async {
-    if (keepHere.mode == KeepMode.own || coming.paused) return 0;
+    if (keepHere.mode == KeepMode.own || coming.paused || coming.full) {
+      return 0;
+    }
+    _fillRetry?.cancel();
     final repo = librarySync?.repository();
     final st = streamer;
     if (repo == null || st == null) return 0;
@@ -831,7 +834,7 @@ class CompanionSyncManager extends ChangeNotifier {
         if (kept > 0) unawaited(lookAgain());
         if (!_fillAgain) {
           _endFill();
-          await _swapRound(repo, st, later);
+          if (!coming.full) await _swapRound(repo, st, later);
         }
       } while (_fillAgain);
     } finally {
@@ -846,13 +849,25 @@ class CompanionSyncManager extends ChangeNotifier {
     return kept;
   }
 
+  /// The link dropped while songs came: they go on by themselves once it is
+  /// back. This looks again for the time it comes back without anybody
+  /// noticing it was gone.
+  Timer? _fillRetry;
+  static const _fillRetries = Duration(seconds: 30);
+
   /// One card for the whole call, however many rounds it takes.
   ProgressNotifier? _fillCard;
 
   void _endFill() {
+    final ran = coming.running;
     coming.rest();
+    if (ran) _transfersChanged();
     _fillCard?.finish(
-      _fillDone == 0 ? '' : 'Downloaded ${_plural(_fillDone, 'song')}',
+      coming.full
+          ? 'This phone is full. Make room, then tap Try again.'
+          : _fillDone == 0
+          ? ''
+          : 'Downloaded ${_plural(_fillDone, 'song')}',
     );
     _fillCard = null;
   }
@@ -934,8 +949,28 @@ class CompanionSyncManager extends ChangeNotifier {
         later.add(uid);
         debugPrint('Fill: $uid not now: ${e.message}');
       } catch (e) {
-        coming.fail(uid, e is StreamFailed ? e.message : 'It couldn’t be kept');
         debugPrint('Fill: $uid failed: $e');
+        switch (FillTrouble.of(e)) {
+          // Not this song's fault, and the next would meet the same: they
+          // all wait, none of them failed.
+          case FillTrouble.full:
+            coming.noRoom(on: true);
+            return kept;
+          case FillTrouble.link:
+            later.add(uid);
+            _fillRetry?.cancel();
+            _fillRetry = Timer(_fillRetries, () {
+              if (isConnected) unawaited(fillKeep());
+            });
+            return kept;
+          case null when !isConnected:
+            later.add(uid);
+          case null:
+            coming.fail(
+              uid,
+              e is StreamFailed ? e.message : 'It couldn’t be kept',
+            );
+        }
       }
       if (_fillShown.elapsed > _fillShows && streamed > 0) {
         _fillShown.reset();
@@ -971,7 +1006,10 @@ class CompanionSyncManager extends ChangeNotifier {
             ))
               w['uid']! as String,
         };
-    if (uids == null) _fillCancelled = true;
+    if (uids == null) {
+      _fillCancelled = true;
+      coming.noRoom(on: false);
+    }
     final marked = [
       for (final uid in gone)
         if (keepHere.isKept(uid)) uid,
@@ -988,6 +1026,7 @@ class CompanionSyncManager extends ChangeNotifier {
     final again = (uids ?? coming.failed.keys).toList();
     coming
       ..forgive(again)
+      ..noRoom(on: false)
       ..pause(on: false);
     _fillLater.removeAll(again);
     unawaited(fillKeep());
@@ -1112,6 +1151,7 @@ class CompanionSyncManager extends ChangeNotifier {
     _fillLater.removeAll(uids);
     coming
       ..forgive(uids)
+      ..noRoom(on: false)
       ..pause(on: false);
     if (isConnected) await refreshLinkCost();
     final when = keepWhen;
@@ -2059,12 +2099,14 @@ class CompanionSyncManager extends ChangeNotifier {
   }
 
   /// Something is moving between this phone and the Mac: a download from
-  /// it, a send to it, an offload or a backup upload. Like music playing,
+  /// it, the songs to keep here, a send to it, an offload or a backup
+  /// upload. Like music playing,
   /// that keeps the link (and the remote tunnel) with the app in the
   /// background or swiped away, until it ends: each shows a progress
   /// notification, whose foreground service keeps the process.
   bool get _transferring =>
       _busy > 0 ||
+      coming.running ||
       (_inFlightIds.isNotEmpty &&
           _clock.elapsed - _lastActivity < _inFlightGrace);
 
@@ -4371,6 +4413,7 @@ class CompanionSyncManager extends ChangeNotifier {
     _cablePort?.removeListener(_cableChanged);
     _gen++;
     _telling?.cancel();
+    _fillRetry?.cancel();
     _changeTimer?.cancel();
     unawaited(_libraryChanges?.cancel());
     _stopListener();

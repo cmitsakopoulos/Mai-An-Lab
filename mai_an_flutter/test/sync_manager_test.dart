@@ -1498,6 +1498,27 @@ void main() {
       },
     );
 
+    test('songs coming here keep the link with the screen off, until the '
+        'last one', () {
+      fakeAsync((async) {
+        pair();
+        final m = make(async);
+        m.start();
+        async.flushMicrotasks();
+        m.coming.begin('a', done: 0, total: 900);
+        host.background = true;
+        m.handleAppBackground();
+        async.elapse(const Duration(minutes: 40));
+        expect(m.isAsleep, isFalse);
+        expect(m.isConnected, isTrue);
+        m.coming.rest();
+        async.elapse(const Duration(minutes: 40));
+        expect(m.isAsleep, isTrue);
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
     test('stay reachable: the background keeps the link, never idles', () {
       fakeAsync((async) {
         pair();

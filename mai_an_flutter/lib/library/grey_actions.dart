@@ -1,5 +1,7 @@
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, visibleForTesting;
 import 'package:flutter/material.dart';
+import 'package:maian_native/maian_native.dart';
 import 'package:mai_an_core/catalogue.dart'
     show CopyChoice, FormatProfile, StreamFailed, keptBytes;
 
@@ -130,6 +132,13 @@ Future<void> keepGrey(
   );
 }
 
+/// The room left on this phone, in bytes; null when it doesn't say.
+@visibleForTesting
+Future<int?> Function() freeRoom = () async {
+  final v = (await MaianNative.deviceHealth())?['storage_free'];
+  return v is num ? v.toInt() : null;
+};
+
 bool get _iphone => defaultTargetPlatform == TargetPlatform.iOS;
 
 /// Whether [songs] take less room in a smaller quality: some are lossless.
@@ -156,12 +165,15 @@ Future<bool> pickQuality(
         !{best, FormatProfile.opus256, FormatProfile.original}.contains(now))
       (now, now.shortLabel, 'Picked in Devices & Sync'),
   ];
+  final free = await freeRoom();
+  if (!context.mounted) return false;
   final picked = await showFrostedSheet<FormatProfile>(
     context: context,
     showDragHandle: true,
     isScrollControlled: true,
     builder: (sheet) {
       final accent = sheet.palette.accent;
+      final danger = sheet.danger;
       return SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
@@ -181,7 +193,8 @@ Future<bool> pickQuality(
               Text(
                 songs.length == 1
                     ? 'For this song and the next ones.'
-                    : 'For these ${songs.length} songs and the next ones.',
+                    : 'For these ${songs.length} songs and the next ones.'
+                          '${free == null ? '' : ' ${sizeLabel(free)} free on this phone.'}',
                 style: TextStyle(color: sheet.tones.dim, fontSize: 13),
               ),
               const SizedBox(height: 14),
@@ -212,14 +225,19 @@ Future<bool> pickQuality(
                           if (title != f.shortLabel &&
                               f != FormatProfile.original)
                             f.shortLabel,
-                          line,
+                          free != null && bytesHere(songs, f) > free
+                              ? 'More than this phone has room for'
+                              : line,
                         ].join(' · '),
                         style: TextStyle(color: sheet.tones.dim, fontSize: 12),
                       ),
                       trailing: Text(
                         sizeLabel(bytesHere(songs, f)),
                         style: TextStyle(
-                          color: sheet.tones.text,
+                          // More than there is room for.
+                          color: free != null && bytesHere(songs, f) > free
+                              ? danger
+                              : sheet.tones.text,
                           fontSize: 14,
                           fontWeight: FontWeight.w600,
                           fontFeatures: const [FontFeature.tabularFigures()],

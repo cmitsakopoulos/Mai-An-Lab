@@ -8,7 +8,7 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
-## Moving files between devices (T1–T14, 2026-12-30)
+## Moving files between devices (T1–T17, 2026-12-30)
 
 Asked for: as easy to understand as Spotify, and pretty. Songs a phone lacks
 could only be ticked one tap at a time.
@@ -29,6 +29,9 @@ could only be ticked one tap at a time.
 | T12 | The first download asks for the quality, once, with what the songs weigh in each (`pickQuality`): unset meant Original, so a new phone fetched the FLACs whole, about nine times the size of Opus 192. A tap on the download card opens it again. Not asked for songs that weigh the same either way. | `grey_actions.dart`, `coming_ui.dart`, `keep_here.dart` (`qualityPicked`) | all | Shared Dart |
 | T13 | An album has the button of its songs (`ComingAll`): cloud, ring, tick, and a tap cancels that album alone. A playlist has the download card, and its missing songs have their own buttons. | `coming_ui.dart`, `browse_view.dart`, `playlist_page.dart` | all | Shared Dart |
 | T14 | First run: the devices step speaks of a computer, not a Mac, and can scan the QR code, which works from anywhere. | `onboarding/first_run.dart` | all | Shared Dart |
+| T15 | A phone with no room left stops at the first song that doesn't fit and says so (*This phone is full*, Try again); each of the rest was fetched and failed in turn. The quality question says how much is free and marks what doesn't fit. | `sync/coming.dart` (`FillTrouble`), `sync_manager.dart`, `grey_actions.dart` | all | Shared Dart; the free space is asked on Android |
+| T16 | A link that drops while songs come is not the songs' failure: they wait, and go on when it is back or half a minute later. | `sync_manager.dart` (`_fillRound`) | all | Shared Dart |
+| T17 | Songs coming here count as a transfer, so the link stays with the screen off until the last one; it went after a while unless music played. | `sync_manager.dart` (`_transferring`) | all | Shared Dart |
 
 ## FLAC in an M4A (M34, 2026-12-30)
 

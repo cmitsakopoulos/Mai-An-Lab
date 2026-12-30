@@ -8,16 +8,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mai_an_core/catalogue.dart' show FormatProfile;
+import 'package:mai_an_core/catalogue.dart' show FormatProfile, StreamFailed;
 import 'package:mai_an_lab/core/haptics.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/library/browse_controller.dart';
 import 'package:mai_an_lab/library/coming_ui.dart';
+import 'package:mai_an_lab/library/grey_actions.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/library/library_screen.dart';
 import 'package:mai_an_lab/player/player_controller.dart';
 import 'package:mai_an_lab/settings/settings_search.dart';
+import 'package:mai_an_lab/stream/streamer.dart';
 import 'package:mai_an_lab/sync/coming.dart';
+import 'package:mai_an_lab/sync/library_sync.dart';
+import 'package:mai_an_lab/sync/link_cost.dart';
 import 'package:mai_an_lab/sync/sync_manager.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 
@@ -32,6 +36,54 @@ class _Host implements SyncHost {
   Future<void> savePref(String key, Object? value) async => prefs[key] = value;
   @override
   bool inBackground = false;
+  @override
+  dynamic noSuchMethod(Invocation i) => null;
+}
+
+/// The real fill, with a computer that is always there and a streamer that
+/// does what [answer] says.
+class _Filling extends CompanionSyncManager {
+  _Filling(LibraryRepository repo)
+    : super(_Host(), listenerFactory: (f) => FakeListener(f, [])) {
+    librarySync = LibrarySyncer(
+      repository: () => repo,
+      deviceName: () async => 'Pixel',
+    );
+  }
+  bool up = true;
+  @override
+  bool get isConnected => up;
+  @override
+  Future<LinkCost?> refreshLinkCost() async => null;
+  @override
+  HeavyVerdict heavy({required bool automatic}) => HeavyVerdict.go;
+}
+
+class _Streamer implements SongStreamer {
+  final asked = <String>[];
+  Future<bool> Function(String uid) answer = (_) async => true;
+  @override
+  void Function(String uid, double part)? onFill;
+  @override
+  Future<String> Function()? receiveDir;
+  @override
+  Future<Set<String>> keep(
+    Iterable<String> uids, {
+    FormatProfile format = FormatProfile.original,
+  }) async => const {};
+  @override
+  Future<bool> fill(
+    String uid, {
+    FormatProfile format = FormatProfile.original,
+    bool again = false,
+  }) {
+    asked.add(uid);
+    return answer(uid);
+  }
+
+  @override
+  Future<String?> mendSwaps(Future<bool> Function(String path) listed) async =>
+      null;
   @override
   dynamic noSuchMethod(Invocation i) => null;
 }
@@ -119,6 +171,54 @@ void main() {
     });
   }
 
+  test('the phone is full: the rest waits, and nothing failed', () async {
+    await arrive();
+    final sync = _Filling(repo), st = _Streamer();
+    addTearDown(sync.dispose);
+    sync.streamer = st;
+    st.answer = (_) async => st.asked.length < 3
+        ? true
+        : throw const FileSystemException(
+            'writeFrom failed',
+            '/p',
+            OSError('No space left on device', 28),
+          );
+    await sync.keepHere.mark([for (var i = 0; i < 12; i++) 'u$i'], on: true);
+    expect(await sync.fillKeep(), 2);
+    expect(st.asked, hasLength(3), reason: 'not one after another');
+    expect(sync.coming.full, isTrue);
+    expect(sync.coming.failed, isEmpty);
+    expect(await sync.fillKeep(), 0);
+    expect(st.asked, hasLength(3), reason: 'until there is room');
+    st.answer = (_) async => true;
+    await sync.resumeComing();
+    await pumpEventQueue();
+    expect(sync.coming.full, isFalse);
+  });
+
+  test('the link drops: the songs wait and none failed; one that is really '
+      'gone does', () async {
+    await arrive();
+    final sync = _Filling(repo), st = _Streamer();
+    addTearDown(sync.dispose);
+    sync.streamer = st;
+    await sync.keepHere.mark(['u0', 'u1', 'u2'], on: true);
+    st.answer = (_) async => throw const StreamFailed(
+      'Home server did not answer',
+      cause: SocketException('reset'),
+    );
+    expect(await sync.fillKeep(), 0);
+    expect(st.asked, hasLength(1));
+    expect(sync.coming.failed, isEmpty);
+    expect(sync.coming.running, isFalse);
+    // Back: they come by themselves, but for the one that is gone.
+    st.answer = (uid) async => uid == 'u1'
+        ? throw const StreamFailed('Home server no longer has the file')
+        : true;
+    expect(await sync.fillKeep(), 2);
+    expect(sync.coming.failed.keys, ['u1']);
+  });
+
   testWidgets('empty, then the library arrives, then all of it is downloaded', (
     t,
   ) async {
@@ -140,6 +240,9 @@ void main() {
       ..physicalSize = const Size(360 * 2, 760 * 2)
       ..devicePixelRatio = 2;
     addTearDown(t.view.reset);
+    final room = freeRoom;
+    freeRoom = () async => 200 << 20;
+    addTearDown(() => freeRoom = room);
     final lib = LibraryController(() async => repo);
     final browse = BrowseController(
       lib,
@@ -199,6 +302,8 @@ void main() {
     expect(find.text('Download quality'), findsOneWidget);
     expect(find.text('549 MB'), findsOneWidget); // the FLACs
     expect(find.textContaining('Suggested · Opus 192'), findsOneWidget);
+    expect(find.textContaining('200 MB free on this phone'), findsOneWidget);
+    expect(find.text('More than this phone has room for'), findsOneWidget);
     await shot(t, 'new-3-quality');
     await t.tapAt(const Offset(180, 20));
     await settle();
