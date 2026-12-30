@@ -82,11 +82,13 @@ String keepWhenLabel(KeepWhen w) => switch (w) {
 /// connected computer holds and starts the fill. Those that can't come are
 /// left out and said so. [say] shows the outcome; with [quiet] only what the
 /// screen doesn't show already: that they don't come now, or not all of them.
+/// With [ask] the first download asks for the quality ([pickQuality]).
 Future<void> keepGrey(
   CompanionSyncManager? sync,
   List<Track> songs, {
   required void Function(String) say,
   bool quiet = false,
+  BuildContext? ask,
 }) async {
   final missing = [
     for (final t in songs)
@@ -109,6 +111,13 @@ Future<void> keepGrey(
     );
     return;
   }
+  if (ask != null &&
+      ask.mounted &&
+      !sync.keepHere.qualityPicked &&
+      qualityMatters(can) &&
+      !await pickQuality(ask, sync, can)) {
+    return;
+  }
   final when = await sync.keepSongs([for (final t in can) t.songUid!]);
   final left = missing.length - can.length;
   if (quiet && when == KeepWhen.now && left == 0) return;
@@ -119,6 +128,121 @@ Future<void> keepGrey(
     'Downloading $what · ${keepWhenLabel(when)}'
     '${left > 0 ? ' · $left can not come now' : ''}',
   );
+}
+
+bool get _iphone => defaultTargetPlatform == TargetPlatform.iOS;
+
+/// Whether [songs] take less room in a smaller quality: some are lossless.
+bool qualityMatters(Iterable<Track> songs) =>
+    bytesHere(songs, FormatProfile.original) >
+    bytesHere(songs, FormatProfile.suggested(iphone: _iphone));
+
+/// Asks how [songs] are kept on this phone, each choice with what they weigh
+/// in it. One tap picks. Asked by itself once, with the first download; the
+/// download card opens it again. False when it was put away unanswered.
+Future<bool> pickQuality(
+  BuildContext context,
+  CompanionSyncManager sync,
+  List<Track> songs,
+) async {
+  final best = FormatProfile.suggested(iphone: _iphone);
+  final keep = sync.keepHere;
+  final now = keep.qualityPicked ? keep.format : null;
+  final choices = [
+    (best, 'Saves space', 'Sounds the same to nearly everyone'),
+    if (!_iphone) (FormatProfile.opus256, 'Higher quality', 'A little larger'),
+    (FormatProfile.original, 'Original files', 'Nothing left out'),
+    if (now != null &&
+        !{best, FormatProfile.opus256, FormatProfile.original}.contains(now))
+      (now, now.shortLabel, 'Picked in Devices & Sync'),
+  ];
+  final picked = await showFrostedSheet<FormatProfile>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (sheet) {
+      final accent = sheet.palette.accent;
+      return SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Download quality',
+                style: TextStyle(
+                  color: sheet.tones.text,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                songs.length == 1
+                    ? 'For this song and the next ones.'
+                    : 'For these ${songs.length} songs and the next ones.',
+                style: TextStyle(color: sheet.tones.dim, fontSize: 13),
+              ),
+              const SizedBox(height: 14),
+              for (final (f, title, line) in choices)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Material(
+                    color: f == (now ?? best)
+                        ? accent.withValues(alpha: .12)
+                        : sheet.tones.surface,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(Tokens.radiusCard),
+                      side: BorderSide(
+                        color: f == (now ?? best)
+                            ? accent
+                            : sheet.tones.borderSubtle,
+                      ),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: ListTile(
+                      title: Text(
+                        title,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: Text(
+                        [
+                          if (now == null && f == best) 'Suggested',
+                          if (title != f.shortLabel &&
+                              f != FormatProfile.original)
+                            f.shortLabel,
+                          line,
+                        ].join(' · '),
+                        style: TextStyle(color: sheet.tones.dim, fontSize: 12),
+                      ),
+                      trailing: Text(
+                        sizeLabel(bytesHere(songs, f)),
+                        style: TextStyle(
+                          color: sheet.tones.text,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      onTap: () => Navigator.pop(sheet, f),
+                    ),
+                  ),
+                ),
+              Text(
+                'MP3 and AAC songs come as they are. Change it any time in '
+                'Hub → Devices & Sync.',
+                style: TextStyle(color: sheet.tones.dim, fontSize: 12),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+  if (picked == null) return false;
+  if (picked != now) await sync.setKeepFormat(picked);
+  return true;
 }
 
 /// Plays the grey song [t] from the device that has it (5.0 D2.5), now or

@@ -13,6 +13,8 @@ import '../soulseek/soulseek_session.dart';
 import '../soulseek/soulseek_ui.dart';
 import '../soulseek/engine_setup.dart';
 import '../sync/app_update.dart';
+import '../sync/p2p_link.dart' show P2pLib;
+import '../sync/qr_scan_page.dart';
 import '../sync/sync_manager.dart';
 import '../sync/update_check.dart';
 import '../ui/tokens.dart';
@@ -597,6 +599,33 @@ class FirstRunPageState extends State<FirstRunPage> {
     }
   }
 
+  /// Pairs by the computer's QR code, from anywhere.
+  Future<void> _scan(P2pLib lib) async {
+    final m = d.sync!;
+    final code = await QrScanPage.open(context, lib);
+    if (code == null || !mounted) return;
+    setState(() {
+      _pairing = true;
+      _pairNote = null;
+    });
+    String? note;
+    try {
+      note = await m.pairByCode(code);
+    } catch (e) {
+      note = 'Couldn’t pair: $e';
+    }
+    if (mounted) {
+      setState(() {
+        _pairing = false;
+        _pairNote =
+            note ??
+            (m.isConnected
+                ? null
+                : 'Paired with ${code.name ?? 'your computer'}. Connecting…');
+      });
+    }
+  }
+
   _Page _devices() {
     final m = d.sync!;
     final paired = m.isConnected;
@@ -607,27 +636,40 @@ class FirstRunPageState extends State<FirstRunPage> {
         icon: Icons.devices_rounded,
         title: 'Your devices',
         text:
-            'Have a Mac with Mai An Companion? Pair it to share one library, '
-            'stream between devices and hand heavy work to the Mac.',
+            'Is your music on a computer? Pair with Mai An Companion there '
+            'and its library appears here, to stream or to download.',
         children: [
           _card([
             if (paired)
-              _done('Paired with your computer.')
+              _done(
+                'Paired with ${m.macName('your computer')}. Its songs will be '
+                'in your library.',
+              )
             else ...[
               _note(
-                'Open Mai An Companion on the Mac. Mai-An looks for it on '
-                'this network, then asks for the PIN it shows.',
+                'Open Mai An Companion on the computer. On the same network, '
+                'find it and type the PIN it shows; from anywhere, scan its '
+                'QR code.',
               ),
               const SizedBox(height: 12),
-              Row(
+              Wrap(
+                spacing: 10,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   FilledButton.tonal(
                     key: const ValueKey('first-run-find'),
                     onPressed: _pairing ? null : _find,
                     child: Text(_pairing ? 'Searching…' : 'Find my computer'),
                   ),
+                  if (m.remote?.lib case final lib? when !_pairing)
+                    TextButton.icon(
+                      key: const ValueKey('first-run-qr'),
+                      onPressed: () => _scan(lib),
+                      icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
+                      label: const Text('Scan QR code'),
+                    ),
                   if (_pairing) ...[
-                    const SizedBox(width: 12),
                     const SizedBox(
                       width: 18,
                       height: 18,
@@ -644,8 +686,8 @@ class FirstRunPageState extends State<FirstRunPage> {
           ]),
           const SizedBox(height: 12),
           _note(
-            'No Mac? Skip this. You can pair later, or by QR code from '
-            'anywhere, in Hub → Devices & Sync.',
+            'No computer? Skip this. You can pair later in Hub → '
+            'Devices & Sync.',
           ),
         ],
       ),

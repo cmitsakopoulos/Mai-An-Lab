@@ -38,6 +38,7 @@ class BrowseList extends StatelessWidget {
     required this.onGreyTrack,
     this.coming,
     this.onComing,
+    this.onDownload,
     required this.onPlayGenre,
     required this.selection,
     required this.playlists,
@@ -62,6 +63,10 @@ class BrowseList extends StatelessWidget {
   /// The songs on their way here, and a tap on one's download button.
   final ComingSongs? coming;
   final VoidCallback? Function(Track track)? onComing;
+
+  /// The button that downloads the songs of an album this phone lacks, next
+  /// to the [here] it has; null when there is none to show.
+  final Widget? Function(List<Track> grey, int here)? onDownload;
   final void Function(GenreRow genre) onPlayGenre;
   final SelectionController selection;
 
@@ -255,6 +260,10 @@ class _BrowseRowState extends State<_BrowseRow> {
       AlbumNode(:final album) => _AlbumTile(
         album: album,
         grey: library.greyOfAlbum(album).length,
+        download: _list.onDownload?.call(
+          library.greyOfAlbum(album),
+          album.trackCount ?? 0,
+        ),
         depth: n.depth,
         expanded: widget.expanded,
         onTap: _toggle,
@@ -563,12 +572,14 @@ class _AlbumTile extends StatelessWidget {
     required this.onTap,
     required this.onLongPress,
     this.grey = 0,
+    this.download,
   });
 
   final AlbumRow album;
 
   /// Songs of the album this phone has no file of.
   final int grey;
+  final Widget? download;
   final int depth;
   final bool expanded;
   final VoidCallback onTap;
@@ -592,7 +603,7 @@ class _AlbumTile extends StatelessWidget {
               album.trackCount ?? 0,
             ),
       expanded: expanded,
-      trailing: const [],
+      trailing: [?download],
       onTap: onTap,
       onLongPress: onLongPress,
     );

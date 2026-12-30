@@ -77,6 +77,13 @@ class KeepHere {
         : FormatProfile.original;
   }
 
+  /// Whether a quality was ever picked here. Until then the first download
+  /// asks: a library of lossless files is ten times the size of its copies.
+  bool get qualityPicked => switch (_read(qualityPref)) {
+    final String v => v.isNotEmpty,
+    _ => false,
+  };
+
   Future<void> setFormat(FormatProfile f) =>
       _write(qualityPref, parseDeviceKeepFormat(f).wire);
 

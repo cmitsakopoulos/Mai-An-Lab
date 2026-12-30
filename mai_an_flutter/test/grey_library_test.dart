@@ -14,6 +14,7 @@ import 'package:mai_an_lab/library/playlist_actions.dart';
 import 'package:mai_an_lab/library/playlist_page.dart';
 import 'package:mai_an_lab/library/track_query.dart';
 import 'package:mai_an_lab/player/player_controller.dart';
+import 'package:mai_an_lab/sync/keep_here.dart';
 import 'package:mai_an_lab/sync/sync_manager.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 
@@ -21,7 +22,9 @@ import 'sync_fakes.dart';
 
 class _Host implements SyncHost {
   @override
-  Object? pref(String key) => null;
+  Object? pref(String key) =>
+      // Picked, so no download stops to ask.
+      key == KeepHere.qualityPref ? 'original' : null;
   @override
   Future<void> savePref(String key, Object? value) async {}
   @override
@@ -532,8 +535,10 @@ void main() {
     expect(find.text('Drive'), findsOneWidget);
 
     // Keep all: marked in playlist order, what a computer can send.
-    await tester.ensureVisible(find.text('Download 2 songs, 41.0 MB'));
-    await tester.tap(find.text('Download 2 songs, 41.0 MB'));
+    expect(find.text('Download this playlist'), findsOneWidget);
+    expect(find.text('2 songs · 41.0 MB'), findsOneWidget);
+    await tester.ensureVisible(find.widgetWithText(FilledButton, 'Download'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Download'));
     await settle();
     expect(spy.asked, hasLength(1));
     expect(spy.asked.single.uids, ['u-flac', 'u-bea']);

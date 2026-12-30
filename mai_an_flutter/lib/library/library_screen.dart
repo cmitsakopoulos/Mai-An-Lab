@@ -76,7 +76,7 @@ class LibraryScreen extends StatefulWidget {
   /// mini player.
   final SelectionController? selection;
 
-  /// The header's settings button and the empty library's ENTER PATHS
+  /// The header's settings button and the empty library's two
   /// (main.py `switch_to_settings`); null leaves them out.
   final void Function([SettingsPage?])? onOpenSettings;
 
@@ -347,7 +347,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
               context,
               EdgeInsets.only(top: topChromeHeight, bottom: shellBottom),
               _EmptyLibrary(
-                onEnterPaths: widget.onOpenSettings == null
+                sync: widget.sync,
+                onPair: widget.onOpenSettings == null || widget.sync == null
+                    ? null
+                    : () => widget.onOpenSettings!(SettingsPage.companion),
+                onFolder: widget.onOpenSettings == null
                     ? null
                     : () => widget.onOpenSettings!(SettingsPage.storage),
               ),
@@ -373,6 +377,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         onGreyTrack: _greySheet,
                         coming: widget.sync?.coming,
                         onComing: _comingTap,
+                        onDownload: _albumDownload,
                         onPlayGenre: _playGenre,
                         selection: selection,
                         playlists: playlists,
@@ -542,7 +547,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
     ],
   );
 
-  VoidCallback? _comingTap(Track t) => comingTap(widget.sync, t, say: _snack);
+  VoidCallback? _comingTap(Track t) =>
+      comingTap(widget.sync, t, say: _snack, ask: context);
+
+  /// An album's own download button.
+  Widget? _albumDownload(List<Track> grey, int here) => switch (widget.sync) {
+    final sync? when grey.isNotEmpty => ComingAll(
+      sync: sync,
+      songs: grey,
+      total: here + grey.length,
+      say: _snack,
+    ),
+    _ => null,
+  };
 
   /// Over the songs, and scrolling away with them: which ones are listed, and
   /// for those this phone lacks what is coming and a button for the rest.
@@ -550,40 +567,52 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final hPad = Tokens.pagePad(context), scope = controller.scope;
     final sync = widget.sync;
     if (controller.greyCount == 0) return const SizedBox.shrink();
+    // A new phone: nothing is here to tell apart, and the one thing to do is
+    // to download.
+    final bare = controller.everything == controller.greyCount;
+    final away = scope == LibraryScope.away;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
-          child: SlidingSegmented<LibraryScope>(
-            segments: [
-              for (final s in LibraryScope.values)
-                Segment(value: s, label: s.label),
-            ],
-            selected: scope,
-            onSelect: (s) {
-              widget.haptics.trigger('select');
-              controller.setScope(s);
-            },
-            accent: Theme.of(context).colorScheme.primary,
-            height: 36,
-            frosted: false,
-          ),
+        Reveal(
+          child: bare && scope == LibraryScope.all
+              ? null
+              : Padding(
+                  padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
+                  child: SlidingSegmented<LibraryScope>(
+                    segments: [
+                      for (final s in LibraryScope.values)
+                        Segment(value: s, label: s.label),
+                    ],
+                    selected: scope,
+                    onSelect: (s) {
+                      widget.haptics.trigger('select');
+                      controller.setScope(s);
+                    },
+                    accent: Theme.of(context).colorScheme.primary,
+                    height: 36,
+                    frosted: false,
+                  ),
+                ),
         ),
         if (sync != null)
-          Reveal(
-            child: scope != LibraryScope.away
-                ? null
-                : ComingCard(
-                    sync: sync,
-                    songs: controller.closestMatch ? const [] : controller.rows,
-                    found: !controller.isGeneralView,
-                    offer: true,
-                    say: _snack,
-                    onOpen: widget.onOpenDownloads,
-                    margin: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
-                  ),
+          ComingCard(
+            sync: sync,
+            // The search leaves its mark on the offer alone.
+            songs: !away
+                ? controller.grey
+                : controller.closestMatch
+                ? const []
+                : controller.rows,
+            found: away && !controller.isGeneralView,
+            offer: away || (bare && controller.isGeneralView),
+            title: bare && controller.isGeneralView
+                ? 'Download your library'
+                : null,
+            say: _snack,
+            onOpen: widget.onOpenDownloads,
+            margin: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
           ),
       ],
     );
@@ -900,7 +929,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _keepGrey(List<Track> songs) =>
-      keepGrey(widget.sync, songs, say: _snack, quiet: true);
+      keepGrey(widget.sync, songs, say: _snack, quiet: true, ask: context);
 
   void _trackMenu(Track t) {
     final player = widget.player.value;
@@ -1245,50 +1274,115 @@ class _ErrorView extends StatelessWidget {
   }
 }
 
-/// library.py `_empty_label`, with ENTER PATHS (Settings → Storage).
+/// Nothing in the library yet: it is on its way from the computer, or there
+/// are two ways to begin, a computer to pair with and a folder of this phone.
 class _EmptyLibrary extends StatelessWidget {
-  const _EmptyLibrary({this.onEnterPaths});
+  const _EmptyLibrary({this.sync, this.onPair, this.onFolder});
 
-  final VoidCallback? onEnterPaths;
+  final CompanionSyncManager? sync;
+  final VoidCallback? onPair, onFolder;
 
   @override
-  Widget build(BuildContext context) {
-    final accent = Theme.of(context).colorScheme.primary;
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.library_music_outlined,
-            color: accent.withValues(alpha: 0.3),
-            size: 80,
-          ),
-          const SizedBox(height: 12),
-          Text(
-            "It's empty in here.",
-            style: TextStyle(
-              color: context.tones.text,
-              fontSize: 20,
-              fontWeight: FontWeight.w800,
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([sync, sync?.librarySync?.step]),
+    builder: (context, _) {
+      final accent = Theme.of(context).colorScheme.primary;
+      final sync = this.sync;
+      final paired = sync != null && (sync.isPaired || sync.isConnected);
+      final link = sync?.librarySync;
+      final getting =
+          paired && link != null && (link.running || link.step.value != null);
+      final name = sync?.macName('your computer') ?? 'your computer';
+      final (title, line) = getting
+          ? (
+              'Getting your library',
+              'From $name. Your songs appear here in a moment.',
+            )
+          : paired
+          ? (
+              "It's empty in here.",
+              sync.isConnected
+                  ? 'There is no music on $name or in this phone’s folder yet.'
+                  : 'Your library comes when $name is in reach.',
+            )
+          : (
+              "It's empty in here.",
+              onPair == null
+                  ? 'Choose the folder with your music to start listening.'
+                  : 'Pair with your computer to bring its library here, or '
+                        'choose a folder of this phone.',
+            );
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32),
+          child: FadeOnChange(
+            of: getting,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox.square(
+                  dimension: 88,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      if (getting)
+                        SizedBox.square(
+                          dimension: 84,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 3,
+                            color: accent,
+                          ),
+                        ),
+                      Icon(
+                        Icons.library_music_outlined,
+                        color: accent.withValues(alpha: getting ? .8 : .3),
+                        size: getting ? 40 : 80,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: context.tones.text,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  line,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: context.tones.dim, fontSize: 14),
+                ),
+                if (!getting && !paired && onPair != null) ...[
+                  const SizedBox(height: 20),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: accent,
+                      foregroundColor: Tokens.onAccent(accent),
+                    ),
+                    icon: const Icon(Icons.devices_rounded, size: 18),
+                    label: const Text('Pair with your computer'),
+                    onPressed: onPair,
+                  ),
+                ],
+                if (!getting && onFolder != null) ...[
+                  const SizedBox(height: 8),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(foregroundColor: accent),
+                    icon: const Icon(Icons.folder_open_rounded, size: 18),
+                    label: const Text('Choose folder'),
+                    onPressed: onFolder,
+                  ),
+                ],
+              ],
             ),
           ),
-          const SizedBox(height: 12),
-          Text(
-            'Your music library is currently empty.\nIndex your folders to start listening.',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: context.tones.dim, fontSize: 14),
-          ),
-          if (onEnterPaths != null) ...[
-            const SizedBox(height: 20),
-            TextButton.icon(
-              style: TextButton.styleFrom(foregroundColor: accent),
-              icon: const Icon(Icons.settings_rounded, size: 16),
-              label: const Text('ENTER PATHS', style: TextStyle(fontSize: 13)),
-              onPressed: onEnterPaths,
-            ),
-          ],
-        ],
-      ),
-    );
-  }
+        ),
+      );
+    },
+  );
 }

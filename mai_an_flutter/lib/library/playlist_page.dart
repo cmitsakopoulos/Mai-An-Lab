@@ -1,14 +1,15 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:mai_an_core/catalogue.dart' show FormatProfile;
 
 import '../core/notify.dart';
 import '../data/library_repository.dart';
 import '../player/player_controller.dart';
 import '../player/ui/mini_player.dart';
 import '../settings/friend_playlists_ui.dart' show canShare;
+import '../sync/coming.dart';
 import '../sync/friends_phone.dart';
+import '../sync/sync_manager.dart' show CompanionSyncManager;
 import '../ui/anchored_menu.dart';
 import '../ui/frost.dart';
 import '../ui/iphone_sides.dart';
@@ -19,6 +20,7 @@ import '../ui/sweep_select.dart';
 import '../ui/tokens.dart';
 import 'browse_controller.dart';
 import 'browse_view.dart' show playlistAccent;
+import 'coming_ui.dart';
 import 'grey_actions.dart';
 import 'playlist_actions.dart';
 import 'playlist_cover.dart';
@@ -405,10 +407,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                   if (_grey.isNotEmpty)
                     _GreySection(
                       songs: _grey,
-                      format:
-                          actions.sync?.keepHere.format ??
-                          FormatProfile.original,
-                      onKeep: _keepGrey,
+                      sync: actions.sync,
                       onSong: (t) => showGreySheet(
                         context,
                         t,
@@ -416,7 +415,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                         keep: switch (actions.sync) {
                           null => null,
                           final s when s.keepHere.isKept(t.songUid) =>
-                            () => s.keepHere.mark([t.songUid!], on: false),
+                            () => s.stopComing([t.songUid!]),
                           _ => () => _keepGrey([t]),
                         },
                         keepWhen: actions.sync == null
@@ -492,8 +491,12 @@ class _PlaylistPageState extends State<PlaylistPage> {
     if (_grey.isNotEmpty) say(PlaylistActions.notOnPhone(_grey.length));
   }
 
-  Future<void> _keepGrey(List<Track> songs) =>
-      keepGrey(actions.sync, songs, say: PlaylistActions.sayer(context));
+  Future<void> _keepGrey(List<Track> songs) => keepGrey(
+    actions.sync,
+    songs,
+    say: PlaylistActions.sayer(context),
+    ask: context,
+  );
 
   /// Play or Play next on a grey song: it streams (5.0 D2.5).
   VoidCallback? _streamAction(Track t, {bool next = false}) {
@@ -1081,23 +1084,17 @@ class _EmptyPlaylist extends StatelessWidget {
 class _GreySection extends StatelessWidget {
   const _GreySection({
     required this.songs,
-    required this.format,
-    required this.onKeep,
+    required this.sync,
     required this.onSong,
   });
   final List<Track> songs;
-
-  /// The quality this phone keeps them in.
-  final FormatProfile format;
-  final Future<void> Function(List<Track>) onKeep;
+  final CompanionSyncManager? sync;
   final void Function(Track) onSong;
 
   @override
   Widget build(BuildContext context) {
-    final can = [
-      for (final t in songs)
-        if (t.canGet) t,
-    ];
+    final sync = this.sync;
+    final say = PlaylistActions.sayer(context);
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: Column(
@@ -1114,22 +1111,53 @@ class _GreySection extends StatelessWidget {
               ),
             ),
           ),
-          if (can.isNotEmpty)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Padding(
-                padding: const EdgeInsets.only(left: 8),
-                child: TextButton.icon(
-                  onPressed: () => onKeep(can),
-                  icon: const Icon(Icons.download_rounded, size: 18),
-                  label: Text('Download ${songsLabel(can, format)}'),
+          if (sync != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: ComingCard(
+                sync: sync,
+                songs: songs,
+                offer: true,
+                title: 'Download this playlist',
+                say: say,
+                margin: EdgeInsets.fromLTRB(
+                  Tokens.pagePad(context),
+                  0,
+                  Tokens.pagePad(context),
+                  8,
                 ),
               ),
             ),
           for (final t in songs)
             SizedBox(
               height: TrackRow.heightOf(context),
-              child: TrackRow(track: t, onTap: () => onSong(t)),
+              child: sync == null
+                  ? TrackRow(track: t, onTap: () => onSong(t))
+                  : ListenableBuilder(
+                      listenable: sync.coming,
+                      builder: (context, _) {
+                        final state = sync.coming.of(t.songUid);
+                        return TrackRow(
+                          track: t,
+                          bright: state != null,
+                          trailing: state == null && !t.canGet
+                              ? null
+                              : ComingButton(
+                                  state: state,
+                                  part: state == ComingState.now
+                                      ? sync.coming.part
+                                      : null,
+                                  onTap: comingTap(
+                                    sync,
+                                    t,
+                                    say: say,
+                                    ask: context,
+                                  ),
+                                ),
+                          onTap: () => onSong(t),
+                        );
+                      },
+                    ),
             ),
         ],
       ),

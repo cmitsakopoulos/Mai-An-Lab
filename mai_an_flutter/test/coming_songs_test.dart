@@ -197,6 +197,7 @@ void main() {
   ) async {
     final sync = _Sync();
     addTearDown(sync.dispose);
+    await sync.keepHere.setFormat(FormatProfile.original);
     final song = _song('a');
     await t.pumpWidget(
       MaterialApp(

@@ -8,7 +8,7 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
-## Moving files between devices (T1–T10, 2026-12-30)
+## Moving files between devices (T1–T14, 2026-12-30)
 
 Asked for: as easy to understand as Spotify, and pretty. Songs a phone lacks
 could only be ticked one tap at a time.
@@ -25,6 +25,10 @@ could only be ticked one tap at a time.
 | T8 | Downloads page: *From your devices*, with the same card, failed songs first and a button for each. The pill over the player opens it. | `lib/downloads/downloads_page.dart`, `lib/ui/activity_pill.dart` | all | Shared Dart |
 | T9 | One set of words: a song that isn't here is **downloaded**, one for the computer is **sent** to it. *Keep on this phone / computer* named both that and the mark Free up space respects; for songs already here it is now *Always keep*. Cancel takes the place of *Stop keeping* for a song on its way. The wire and the marks are the same. | phone `library/*`, `sync/send.dart`, `sync_manager.dart`, `settings/keep_sections.dart`; Companion `ui/page_library.dart`, `page_household.dart`, `page_transfers.dart` | all | Shared Dart |
 | T10 | Companion: Cancel over the Library only emptied the queue, and the next round (each minute) filled it again. It takes the marks of what hasn't come (`cancelComing`), and a song unmarked on its way isn't kept when it lands. No button under Mirror, which has nothing to cancel. | `mai_an_mac/src/layout_here.dart`, `peer_fetch.dart`, `ui_server.dart` | Companion | - |
+| T11 | A phone with nothing on it: the Library says the library is on its way from the computer, or offers to pair or to choose a folder (it only knew folders). Once the songs are listed the top of the list is one card, *Download your library*; the chips wait until a song is here. The card of what is coming shows under All too. | `library_screen.dart` (`_EmptyLibrary`, `_listHeader`) | all | Shared Dart |
+| T12 | The first download asks for the quality, once, with what the songs weigh in each (`pickQuality`): unset meant Original, so a new phone fetched the FLACs whole, about nine times the size of Opus 192. A tap on the download card opens it again. Not asked for songs that weigh the same either way. | `grey_actions.dart`, `coming_ui.dart`, `keep_here.dart` (`qualityPicked`) | all | Shared Dart |
+| T13 | An album has the button of its songs (`ComingAll`): cloud, ring, tick, and a tap cancels that album alone. A playlist has the download card, and its missing songs have their own buttons. | `coming_ui.dart`, `browse_view.dart`, `playlist_page.dart` | all | Shared Dart |
+| T14 | First run: the devices step speaks of a computer, not a Mac, and can scan the QR code, which works from anywhere. | `onboarding/first_run.dart` | all | Shared Dart |
 
 ## FLAC in an M4A (M34, 2026-12-30)
 

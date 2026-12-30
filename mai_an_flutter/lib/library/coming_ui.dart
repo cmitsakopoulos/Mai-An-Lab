@@ -23,6 +23,7 @@ class ComingButton extends StatelessWidget {
     required this.state,
     this.part,
     required this.onTap,
+    this.height,
   });
 
   final ComingState? state;
@@ -32,6 +33,9 @@ class ComingButton extends StatelessWidget {
 
   /// Null: the row takes the tap.
   final VoidCallback? onTap;
+
+  /// Of the button; the row's own when null.
+  final double? height;
 
   static const width = 44.0;
 
@@ -87,7 +91,7 @@ class ComingButton extends StatelessWidget {
         radius: 24,
         child: SizedBox(
           width: width,
-          height: double.infinity,
+          height: height ?? double.infinity,
           child: Align(
             alignment: Alignment.centerRight,
             child: AnimatedSwitcher(
@@ -173,11 +177,15 @@ VoidCallback? comingTap(
   CompanionSyncManager? sync,
   Track t, {
   required void Function(String) say,
+  BuildContext? ask,
 }) {
   final uid = t.songUid, coming = sync?.coming;
   if (sync == null || coming == null || uid == null) return null;
   return switch (coming.of(uid)) {
-    null => t.canGet ? () => keepGrey(sync, [t], say: say, quiet: true) : null,
+    null =>
+      t.canGet
+          ? () => keepGrey(sync, [t], say: say, quiet: true, ask: ask)
+          : null,
     // Every song comes under Mirror: there is no "not this one".
     ComingState.waiting ||
     ComingState.now => coming.all ? null : () => sync.stopComing([uid]),
@@ -198,6 +206,7 @@ class ComingCard extends StatelessWidget {
     required this.say,
     this.offer = false,
     this.found = false,
+    this.title,
     this.onOpen,
     this.margin = const EdgeInsets.fromLTRB(16, 0, 16, 8),
   });
@@ -208,6 +217,9 @@ class ComingCard extends StatelessWidget {
   final List<Track> songs;
   final void Function(String) say;
   final bool offer, found;
+
+  /// What the offer is called, in place of Download everything.
+  final String? title;
 
   /// Opens the Downloads page.
   final VoidCallback? onOpen;
@@ -323,24 +335,35 @@ class ComingCard extends StatelessWidget {
 
   Widget _offer(BuildContext context, List<Track> rest) {
     final format = sync.keepHere.format, bytes = bytesHere(rest, format);
+    final matters = qualityMatters(rest);
+    final known = sync.keepHere.qualityPicked || !matters;
     return _Card(
       margin: margin,
       color: Theme.of(context).colorScheme.primary,
       icon: Icons.cloud_download_outlined,
-      title: found
+      title: title != null
+          ? title!
+          : found
           ? 'Download what you found'
           : rest.length == songs.length
           ? 'Download everything'
           : 'Download the rest',
       detail: [
         rest.length == 1 ? '1 song' : '${rest.length} songs',
-        if (bytes > 0) sizeLabel(bytes),
-        if (format != FormatProfile.original) format.shortLabel,
+        // Until a quality was picked nobody knows how large they come: the
+        // question that Download asks says it for each.
+        if (known && bytes > 0) sizeLabel(bytes),
+        if (known && format != FormatProfile.original) format.shortLabel,
       ].join(' · '),
+      onTap: known && matters
+          ? () => unawaited(pickQuality(context, sync, rest))
+          : null,
       filled: true,
       action: (
         'Download',
-        () => unawaited(keepGrey(sync, rest, say: say, quiet: true)),
+        () => unawaited(
+          keepGrey(sync, rest, say: say, quiet: true, ask: context),
+        ),
       ),
     );
   }
@@ -524,9 +547,80 @@ class ComingRow extends StatelessWidget {
           trailing: ComingButton(
             state: state,
             part: state == ComingState.now ? coming.part : null,
-            onTap: comingTap(sync, track, say: say),
+            onTap: comingTap(sync, track, say: say, ask: context),
           ),
         ),
+      );
+    },
+  );
+}
+
+/// Downloads all of an album at once: a cloud while songs of it are missing,
+/// a ring that fills as they come (a tap cancels), a tick when the last one
+/// is here. Gone when there is nothing to do.
+class ComingAll extends StatelessWidget {
+  const ComingAll({
+    super.key,
+    required this.sync,
+    required this.songs,
+    required this.total,
+    required this.say,
+  });
+
+  final CompanionSyncManager sync;
+
+  /// Those this phone lacks, of [total].
+  final List<Track> songs;
+  final int total;
+  final void Function(String) say;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: sync.coming,
+    builder: (context, _) {
+      final coming = sync.coming;
+      final wanted = <String>[], failed = <String>[];
+      var came = 0, can = false;
+      var part = 0.0;
+      for (final t in songs) {
+        final uid = t.songUid;
+        switch (coming.of(uid)) {
+          case ComingState.now:
+            wanted.add(uid!);
+            part = coming.part ?? 0;
+          case ComingState.waiting:
+            wanted.add(uid!);
+          case ComingState.failed:
+            failed.add(uid!);
+          case ComingState.came:
+            came++;
+          case null:
+            can |= t.canGet;
+        }
+      }
+      final (ComingState? state, VoidCallback? tap) = wanted.isNotEmpty
+          ? (
+              ComingState.now,
+              coming.all ? null : () => unawaited(sync.stopComing(wanted)),
+            )
+          : failed.isNotEmpty
+          ? (ComingState.failed, () => unawaited(sync.resumeComing(failed)))
+          : can
+          ? (
+              null,
+              () => unawaited(
+                keepGrey(sync, songs, say: say, quiet: true, ask: context),
+              ),
+            )
+          : (ComingState.came, null);
+      if (state == ComingState.came && came == 0) {
+        return const SizedBox.shrink();
+      }
+      return ComingButton(
+        state: state,
+        part: total == 0 ? 0 : (total - songs.length + came + part) / total,
+        height: 44,
+        onTap: tap,
       );
     },
   );

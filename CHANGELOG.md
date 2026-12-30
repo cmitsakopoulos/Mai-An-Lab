@@ -27,6 +27,11 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   download everything, or just what you searched for, and says how much space it
   takes. The Downloads page lists what is coming **From your devices**.
   *(Untested on devices.)*
+- **A new phone fills up in two taps.** Pair with your computer and its library
+  appears, with one button: **Download your library**. The first download asks
+  once how large the files may be and shows what your songs would take each way.
+  Albums and playlists have a download button too, and the first set-up can pair
+  by QR code. *(Untested on devices.)*
 - **Pair once** (phone and Companion). Pair a new device with one of your
   devices and the others let it in by themselves; one that is off follows when
   it is back. Every device needs this version. A device you forget stays out.

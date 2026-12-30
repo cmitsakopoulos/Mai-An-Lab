@@ -16,7 +16,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'fixtures.dart';
 
-/// IK8: with no songs yet, ENTER PATHS was under the dock on an iPhone on its
+/// IK8: with no songs yet, Choose folder was under the dock on an iPhone on its
 /// side, and upright with the largest text, and nothing scrolled.
 void main() {
   const phones = {
@@ -94,14 +94,14 @@ void main() {
     return opened;
   }
 
-  final button = find.text('ENTER PATHS');
+  final button = find.text('Choose folder');
 
   for (final MapEntry(key: where, value: phone) in phones.entries) {
     for (final text in [1.0, 1.35, 2.0, 3.12]) {
       for (final playing in [false, true]) {
         testWidgets(
           '$where iPhone, text $text, ${playing ? 'mini player' : 'tabs only'}: '
-          'a swipe brings ENTER PATHS above the dock',
+          'a swipe brings Choose folder above the dock',
           (t) async {
             final opened = await pump(t, phone, text, playing: playing);
             expect(t.takeException(), isNull);
