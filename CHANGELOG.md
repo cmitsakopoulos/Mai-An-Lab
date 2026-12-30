@@ -758,6 +758,11 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 - **A long download can be left alone** (phone). It goes on with the screen off,
   picks up by itself after the Wi-Fi drops, and stops with a clear message when
   the phone is full instead of failing song after song. *(Untested on devices.)*
+- **Fewer songs listed twice.** Two copies of a song are compared again once the
+  lookup online knows more about them, and a new computer remembers which file
+  was which song on the old one instead of asking again.
+- **Forgetting a device says what goes with it** (Companion, Settings →
+  Household): how many songs are only on it.
 - **Cancel on the Companion's Library page stays cancelled.** The songs used to
   start again within a minute.
 - **Cancelling downloads from your devices really cancels them** (phone). They

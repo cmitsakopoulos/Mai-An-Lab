@@ -120,6 +120,129 @@ void main() {
       expect(songs(b), 2);
     });
 
+    // The same take on two albums, waiting in To review.
+    (int, int) twins({double other = 200.1}) {
+      final x = a.addSong('/p/w.flac', {
+        'title': 'W',
+        'artist': 'Ann',
+        'album': 'Al',
+      }, seconds: 200);
+      final y = b.addSong('/m/w.flac', {
+        'title': 'W',
+        'artist': 'Ann',
+        'album': 'Al (Reissue)',
+      }, seconds: other);
+      settle([a, b]);
+      expect(b.cat.matchAcrossDevices(), (merged: 0, reviews: 1));
+      return (b.songId(a.uidOf(x))!, y);
+    }
+
+    void isrc(int id, String v) =>
+        b.cat.editSong(id, {'isrc': v}, author: 'auto');
+
+    test('an ISRC found later settles an open review', () {
+      final (x, y) = twins();
+      isrc(x, 'USRC12103089');
+      expect(b.cat.matchAcrossDevices(), (merged: 0, reviews: 0));
+      isrc(y, 'USRC12103089');
+      expect(b.cat.matchAcrossDevices(), (merged: 1, reviews: 0));
+      settle([a, b]);
+      expect((songs(a), songs(b)), (1, 1));
+      expect((open(a), open(b)), (0, 0));
+      expect(dump(a), dump(b));
+      expect(b.cat.matchAcrossDevices(), (merged: 0, reviews: 0));
+    });
+
+    test('an ISRC found later does not join what was told apart, or another '
+        'length', () {
+      final (x, y) = twins();
+      b.cat.keepApart(
+        b.db.select('SELECT id FROM match_review').single['id'] as int,
+      );
+      isrc(x, 'USRC12103089');
+      isrc(y, 'USRC12103089');
+      expect(b.cat.matchAcrossDevices(), (merged: 0, reviews: 0));
+      expect(songs(b), 2);
+    });
+
+    test('an ISRC found later leaves a review of two lengths open', () {
+      final (x, y) = twins(other: 204);
+      isrc(x, 'USRC12103089');
+      isrc(y, 'USRC12103089');
+      expect(b.cat.matchAcrossDevices(), (merged: 0, reviews: 0));
+      expect((songs(b), open(b)), (2, 1));
+    });
+
+    test('a table made before ISRCs were kept is looked at once more', () {
+      final (x, y) = twins();
+      isrc(x, 'USRC12103089');
+      isrc(y, 'USRC12103089');
+      b.db.execute('ALTER TABLE match_checked DROP COLUMN isrc');
+      expect(b.cat.matchAcrossDevices(), (merged: 1, reviews: 0));
+    });
+
+    /// The computer of [twins] is replaced: its file, told to be the phone's
+    /// song or not, is scanned by the new one.
+    Dev replaced({required bool same}) {
+      final (x, y) = twins(other: 205);
+      b.cat.setFileHash(
+        b.db
+                .select("SELECT id FROM files WHERE path = '/m/w.flac'")
+                .single['id']
+            as int,
+        'ab' * 32,
+      );
+      if (same) {
+        b.cat.mergeSongs(x, y, author: 'mac');
+      } else {
+        b.cat.keepApart(
+          b.db.select('SELECT id FROM match_review').single['id'] as int,
+        );
+      }
+      settle([a, b]);
+      final c = Dev('c', seed: 3);
+      addTearDown(c.close);
+      a.engine.setDeviceGone(b.uid, gone: true);
+      settle([a, c]);
+      c.addSong('/new/w.flac', {
+        'title': 'W',
+        'artist': 'Ann',
+        'album': 'Al (Reissue)',
+      }, seconds: 205);
+      c.cat.matchAcrossDevices();
+      c.cat.setFileHash(
+        c.db
+                .select("SELECT id FROM files WHERE path = '/new/w.flac'")
+                .single['id']
+            as int,
+        'ab' * 32,
+      );
+      return c;
+    }
+
+    test('a new computer with the very file: the answer given once holds', () {
+      final c = replaced(same: true);
+      expect(songs(c), 2, reason: 'scanned before its bytes were known');
+      expect(c.cat.matchAcrossDevices(), (merged: 1, reviews: 0));
+      expect((songs(c), open(c)), (1, 0));
+      settle([a, c]);
+      expect(songs(a), 1);
+      expect(dump(a), dump(c));
+      expect(c.cat.matchAcrossDevices(), (merged: 0, reviews: 0));
+    });
+
+    test('and so does the answer that it is another song', () {
+      final c = replaced(same: false);
+      c.cat.matchAcrossDevices();
+      expect(
+        c.db.select(
+          "SELECT 1 FROM files f JOIN files g ON g.song_id = f.song_id "
+          "WHERE f.path = '/new/w.flac' AND g.path = '/p/w.flac'",
+        ),
+        isEmpty,
+      );
+    });
+
     test('another length, and the other way round, are left alone', () {
       a.addSong('/p/z.flac', {'title': 'Z', 'artist': 'Ann'}, seconds: 200);
       b.addSong('/m/z.flac', {'title': 'Z', 'artist': 'Ann'}, seconds: 340);

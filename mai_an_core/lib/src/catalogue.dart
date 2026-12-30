@@ -1600,13 +1600,57 @@ class Catalogue {
       r['d'] as String,
   };
 
-  /// A review, in any state, already joins these two songs.
-  bool _reviewed(int a, int b) => db.select(
+  /// A review already joins these two songs: in any state, or one that was
+  /// [answered].
+  bool _reviewed(int a, int b, {bool answered = false}) => db.select(
     'SELECT 1 FROM match_review r JOIN files f ON f.id = r.file_id '
-    'WHERE (f.song_id = ? AND r.song_id = ?) '
-    'OR (f.song_id = ? AND r.song_id = ?) LIMIT 1',
+    'WHERE ((f.song_id = ? AND r.song_id = ?) '
+    'OR (f.song_id = ? AND r.song_id = ?)) '
+    "${answered ? "AND r.state != 'open' " : ''}LIMIT 1",
     [a, b, b, a],
   ).isNotEmpty;
+
+  /// Songs [a] and [b] become one; the one edited more keeps its words.
+  void _joinSongs(int a, int b, {required String author}) {
+    final keepB =
+        (song(b)!['meta_rev'] as int) >= (song(a)!['meta_rev'] as int);
+    mergeSongs(keepB ? b : a, keepB ? a : b, author: author);
+  }
+
+  /// Files with the very bytes of one whose song is known join that song,
+  /// also when the device that had it is gone: what was found out about it
+  /// there (which song it is, a review answered) would be asked again for
+  /// each new computer. Returns how many songs were joined.
+  int _joinKnownBytes({required String author}) {
+    final known = sync?.songsByHash() ?? const <String, Set<int>>{};
+    if (known.isEmpty) return 0;
+    var n = 0;
+    for (final f in db.select(
+      'SELECT id, sha256 FROM files WHERE sha256 IS NOT NULL ORDER BY id',
+    )) {
+      final songs = known[f['sha256']];
+      if (songs == null) continue;
+      // As it is by now: an earlier file may have joined it.
+      final now = db.select('SELECT song_id FROM files WHERE id = ?', [
+        f['id'],
+      ]);
+      final mine = now.first['song_id'] as int;
+      final others = [
+        for (final s in songs)
+          if (s != mine && song(s) != null) s,
+      ];
+      if (others.length != 1) continue;
+      final other = others.single;
+      // Both on one device: apart on purpose.
+      if (_holders(mine).intersection(_holders(other)).isNotEmpty ||
+          _reviewed(mine, other, answered: true)) {
+        continue;
+      }
+      _joinSongs(mine, other, author: author);
+      n++;
+    }
+    return n;
+  }
 
   /// Songs that two devices made on their own (a file copied to the phone,
   /// scanned there; the same album ripped twice) may be one recording. Each
@@ -1615,6 +1659,10 @@ class Catalogue {
   /// an unsure one waits in To review (as the file of the one and the song
   /// of the other). Songs on one device are left alone (kept apart on
   /// purpose, or never matched), and so is a pair a review already joined.
+  /// A song whose ISRC became known or changed since is looked at again: the
+  /// lookup online comes after the scan, and says of many an open review that
+  /// the two are one. Files whose exact bytes are known join their song first
+  /// ([_joinKnownBytes]).
   /// Run where the decision should be made once (the Mac); the merges and
   /// reviews reach the others through sync.
   ({int merged, int reviews}) matchAcrossDevices({String author = 'match'}) {
@@ -1623,21 +1671,35 @@ class Catalogue {
       'CREATE TABLE IF NOT EXISTS match_checked (uid TEXT PRIMARY KEY) '
       'WITHOUT ROWID',
     );
-    final todo = [
-      for (final r in db.select(
-        'SELECT id, uid FROM songs WHERE uid NOT IN '
-        '(SELECT uid FROM match_checked) ORDER BY id',
-      ))
-        (id: r['id'] as int, uid: r['uid'] as String),
-    ];
-    if (todo.isEmpty) return (merged: 0, reviews: 0);
+    // The ISRC a song had when it was looked at.
+    if (!db
+        .select('PRAGMA table_info(match_checked)')
+        .any((c) => c['name'] == 'isrc')) {
+      db.execute('ALTER TABLE match_checked ADD COLUMN isrc TEXT');
+    }
     var merged = 0, reviews = 0;
     _tx(() {
+      merged += _joinKnownBytes(author: author);
+      final todo = [
+        for (final r in db.select(
+          'SELECT s.id, s.uid, s.isrc, m.uid IS NOT NULL AS again FROM songs s '
+          'LEFT JOIN match_checked m ON m.uid = s.uid WHERE m.uid IS NULL '
+          'OR (s.isrc IS NOT NULL AND s.isrc IS NOT m.isrc) ORDER BY s.id',
+        ))
+          (
+            id: r['id'] as int,
+            uid: r['uid'] as String,
+            isrc: r['isrc'] as String?,
+            again: r['again'] == 1,
+          ),
+      ];
       for (final t in todo) {
         final s = song(t.id);
-        db.execute('INSERT OR IGNORE INTO match_checked (uid) VALUES (?)', [
-          t.uid,
-        ]);
+        db.execute(
+          'INSERT INTO match_checked (uid, isrc) VALUES (?, ?) '
+          'ON CONFLICT (uid) DO UPDATE SET isrc = excluded.isrc',
+          [t.uid, t.isrc],
+        );
         if (s == null) continue; // merged into another meanwhile
         final mine = _holders(t.id);
         if (mine.isEmpty) continue;
@@ -1662,21 +1724,16 @@ class Catalogue {
             final h = _holders(c);
             return h.isNotEmpty &&
                 h.intersection(mine).isEmpty &&
-                !_reviewed(t.id, c);
+                !_reviewed(t.id, c, answered: t.again);
           },
         );
-        if (m.sure != null) {
-          final other = song(m.sure!)!;
-          // The one edited more keeps its words.
-          final keepOther =
-              (other['meta_rev'] as int) >= (s['meta_rev'] as int);
-          mergeSongs(
-            keepOther ? m.sure! : t.id,
-            keepOther ? t.id : m.sure!,
-            author: author,
-          );
+        // An ISRC looked up online was found by the song's name: on its own
+        // it doesn't make one song of two with other names or lengths.
+        final sure = m.sure != null && (!t.again || _alike(s, song(m.sure!)!));
+        if (sure) {
+          _joinSongs(t.id, m.sure!, author: author);
           merged++;
-        } else if (m.maybe != null) {
+        } else if (m.maybe != null && !_reviewed(t.id, m.maybe!)) {
           final f = db.select(
             'SELECT id FROM files WHERE song_id = ? ORDER BY id LIMIT 1',
             [t.id],
@@ -1691,6 +1748,15 @@ class Catalogue {
       }
     });
     return (merged: merged, reviews: reviews);
+  }
+
+  /// The same artist and title, and as good as the same length.
+  static bool _alike(Map<String, Object?> a, Map<String, Object?> b) {
+    final x = a['duration'] as num?, y = b['duration'] as num?;
+    return a['match_key'] == b['match_key'] &&
+        x != null &&
+        y != null &&
+        (x - y).abs() <= sureSeconds;
   }
 
   /// Whether a song without a file on [device] is, as far as anyone can tell
@@ -2095,6 +2161,10 @@ abstract class SyncHooks {
     required String keepUid,
     required int keepId,
   });
+
+  /// The songs here each file ever heard of belongs to, by the file's
+  /// SHA-256: also files of devices that are gone.
+  Map<String, Set<int>> songsByHash();
 
   /// An artist or album row was made ([kind] 'artist' or 'album'): what other
   /// devices know about it belongs on it.

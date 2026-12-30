@@ -783,6 +783,21 @@ void main() {
       expect(await works(pixel2), isTrue);
       expect(srv.keys.list().where((d) => d['uid'] == 'p1'), hasLength(1));
 
+      // The page can say what is only on it.
+      final cat = srv.home.sync.cat;
+      cat.addFile(
+        cat.ensureLocation(uid: 'l1', kind: 'phone', name: 'T', device: 't1'),
+        '/sdcard/only.flac',
+        tags: {'title': 'Only', 'artist': 'Ann'},
+      );
+      final page = await call(
+        'GET',
+        '/api/household',
+        headers: {'x-maian': '1'},
+        baseUrl: 'http://127.0.0.1:${ui.port}',
+      );
+      expect((page.json['only_here'] as Map)['t1'], 1);
+
       // Removed from the page: only that one stops.
       final id = srv.keys.list().firstWhere((d) => d['uid'] == 't1')['id'];
       final rm = await call(

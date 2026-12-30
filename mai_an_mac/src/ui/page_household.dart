@@ -123,9 +123,11 @@ export function syncNow() {
 }
 
 /// Asks, then forgets a device in the whole household: by its key here
-/// ([id]), or by its catalogue id ([uid]). [only]: songs nothing else holds.
+/// ([id]), or by its catalogue id ([uid]). [only]: songs nothing else holds,
+/// as the household said when it isn't given.
 /// The household as it is now, or null when nothing was done.
 export async function forgetDevice({id, uid, name, only}) {
+  only ??= info?.only_here?.[uid];
   const ok = await confirmPrompt({
     title: 'Forget ' + name + '?',
     message: 'It leaves the Hub on all your devices and can’t connect until it is paired again. Songs, playlists and plays stay in your library' +

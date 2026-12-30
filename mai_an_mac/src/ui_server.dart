@@ -13,6 +13,7 @@ import 'package:mai_an_core/catalogue.dart'
         isInside,
         isPlainName,
         musicHere,
+        musicSpread,
         songIdForRef,
         storedLyrics;
 import 'package:mai_an_core/party.dart';
@@ -686,6 +687,10 @@ class UiServer {
     'computers': [for (final p in server.peers.all) p.toPage()],
     'devices': server.keys.list(),
     'others': server.knownElsewhere(),
+    // Songs with a file on one device only, by its uid: Forget says them.
+    'only_here': server.home.catalogueOpen
+        ? musicSpread(server.home.sync.cat).onlyHere
+        : const <String, int>{},
   };
 
   /// What Settings → Other devices shows: `urls` are this computer's

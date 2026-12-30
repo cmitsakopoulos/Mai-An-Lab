@@ -1773,6 +1773,39 @@ class SyncEngine implements SyncHooks {
   // ── What the triggers can't see: a merge made here ──
 
   @override
+  Map<String, Set<int>> songsByHash() {
+    final files = <String, ({String? song, String? sha})>{};
+    for (final r in db.select(
+      "SELECT key, field, value FROM sync_log WHERE entity = 'file' "
+      "AND field IN ('', 'song', 'sha256') AND value IS NOT NULL "
+      // What a file was made as comes first; what was said later is newer.
+      'ORDER BY key, clock',
+    )) {
+      final key = r['key'] as String;
+      final v = jsonDecode(r['value'] as String);
+      final was = files[key];
+      files[key] = switch (r['field']) {
+        '' when v is Map => (
+          song: v['song'] as String?,
+          sha: v['sha256'] as String?,
+        ),
+        'song' => (song: v as String?, sha: was?.sha),
+        'sha256' => (song: was?.song, sha: v as String?),
+        _ => was ?? (song: null, sha: null),
+      };
+    }
+    final merges = _merges();
+    final ids = <String, int?>{};
+    final out = <String, Set<int>>{};
+    for (final f in files.values) {
+      if (f.song == null || f.sha == null) continue;
+      final id = ids.putIfAbsent(f.song!, () => _localSong(f.song!, merges).id);
+      if (id != null) (out[f.sha!] ??= {}).add(id);
+    }
+    return out;
+  }
+
+  @override
   void mergeStarting(String dropUid) =>
       db.execute('INSERT OR IGNORE INTO sync_hint (uid) VALUES (?)', [dropUid]);
 
