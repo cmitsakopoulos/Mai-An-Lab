@@ -20,10 +20,10 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   **Select all**, names its buttons, and says how much space the songs you are
   about to download take, in the quality your phone keeps.
   *(Untested on devices.)*
-- **See every song on its way to your phone.** A song that isn't on the phone
-  has a cloud: tap it to download. It becomes a ring that fills, then a tick,
-  and the song lights up. Tap the ring to cancel. Songs has three chips, **All**,
-  **On this phone** and **Not on this phone**; the last one has one button to
+- **See every song on its way to your phone.** A song you download shows a ring
+  that fills, then a tick. Tap the ring to cancel. Songs has three chips, **All**,
+  **On this phone** and **Not on this phone**; the last one has a download button
+  on each song and one to
   download everything, or just what you searched for, and says how much space it
   takes. The Downloads page lists what is coming **From your devices**.
   *(Untested on devices.)*
@@ -515,6 +515,15 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Changed
 
+- **Songs on your computer are songs like any other** (phone). They are no
+  longer grey: they have a cloud where the format was, and a tap plays them,
+  with the rest of the list after them. Shuffle, Play on an album, and playlists
+  (in their own order) take them in too. Only a song that nothing connected has
+  is dimmed, and says where it is. *(Untested on devices.)*
+- **One short menu for every song** (phone): Play next, Queue, Playlist and
+  Radio, or Download for a song that streams, then the rest in one list. What
+  can't be done isn't shown. Convert for a song that isn't on the phone is under
+  Select. *(Untested on devices.)*
 - **Plainer words for moving songs** (phone and Companion): **Download** brings a
   song to the device you're on, **Send to** (your computer) puts it there. "Keep
   on this phone" used to mean that and also "never remove this"; for a song that
@@ -755,6 +764,14 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **Songs that only the computer has get the same care** (Companion). Their
+  tempo and mood were never worked out and their lyrics never looked up, as
+  phones do that for the songs they hold. The computer now does it by itself,
+  one song at a time, where filling in what songs lack is switched on.
+- **Greek songs are found online.** Shops sell many in Latin letters ("Svise To
+  Fegari" for "Σβήσε το φεγγάρι"), and both are now known to be one song. A
+  track number in front of a title and an English translation behind it no longer
+  get in the way; your titles stay as they are.
 - **A long download can be left alone** (phone). It goes on with the screen off,
   picks up by itself after the Wi-Fi drops, and stops with a clear message when
   the phone is full instead of failing song after song. *(Untested on devices.)*

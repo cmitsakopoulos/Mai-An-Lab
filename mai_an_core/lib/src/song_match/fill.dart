@@ -33,7 +33,7 @@ const kShownFields = {'track_no', 'year', 'genre'};
 
 /// Raised when the matcher learns to tell songs it couldn't before: those it
 /// left open with a gap people see are asked about once more.
-const kMatchRules = 2;
+const kMatchRules = 3;
 
 /// How long a song is left alone after it was looked up with this result, for
 /// a source that was away the [fails]th time in a row: that costs as much as

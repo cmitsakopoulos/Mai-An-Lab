@@ -104,6 +104,7 @@ import 'wake.dart';
 import 'home.dart';
 import 'joining.dart';
 import 'page_access.dart';
+import 'own_songs.dart';
 import 'peer_fetch.dart';
 import 'peers.dart';
 import 'quick_copies.dart';
@@ -1186,6 +1187,19 @@ class CompanionServer {
     onSwitch: () => unawaited(sayRecord(force: true)),
     ffmpeg: () => ffmpeg,
     onMains: () => HostOs.current.onMains,
+  );
+
+  /// The analysis and lyrics of songs no phone has (5.3).
+  late final OwnSongs ownSongs = OwnSongs(
+    () => home.catalogue,
+    self: () => home.sync.deviceUid,
+    allowed: () => home.catalogueOpen && facts.on && HostOs.current.onMains,
+    analyse: featuresFor,
+    lyrics: (id) => lyrics.forSong(id, notify: false),
+    onDone: (n) {
+      _note('$n songs only here: analysed, lyrics looked up');
+      _changed();
+    },
   );
   late final McpEndpoint mcp = McpEndpoint(
     McpTools(
@@ -2908,7 +2922,10 @@ class CompanionServer {
     await _netSub?.cancel();
     await _netWatch?.close();
     if (_soulseekMade) await _soulseek.close();
-    if (_factsHere) facts.close();
+    if (_factsHere) {
+      ownSongs.close();
+      facts.close();
+    }
     _edit?.close();
     linkWatch.stop();
     _unwatch?.cancel();
@@ -4438,6 +4455,7 @@ class CompanionServer {
   void startFacts() {
     _factsHere = true;
     facts.start();
+    ownSongs.start();
     unawaited(sayRecord(force: true));
   }
 

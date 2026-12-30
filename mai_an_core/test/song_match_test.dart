@@ -73,8 +73,40 @@ void main() {
         '(Explicit)': '(Explicit)',
         'Clean': 'Clean',
         'Αγάπη (Remastered)': 'Αγάπη',
+        // An English translation behind a Greek title, not a version of it.
+        'Θάλασσες (Seas)': 'Θάλασσες',
+        'Θάλασσες (Live)': 'Θάλασσες (Live)',
+        'Θάλασσες (Extended Version)': 'Θάλασσες (Extended Version)',
+        'Θάλασσες (Μέρος Α)': 'Θάλασσες (Μέρος Α)',
+        'Thalasses (Seas)': 'Thalasses (Seas)',
+        'Παρέα μ_ έναν ήλιο': "Παρέα μ' έναν ήλιο",
       };
       want.forEach((k, v) => expect(cleanTitle(k), v, reason: k));
+    });
+
+    test('Greek names are the ones shops write in Latin letters', () {
+      for (final (greek, latin) in const [
+        ('Σβήσε το φεγγάρι', 'Svise To Fegari'),
+        ('Σβήσε το φεγγάρι', 'Svise to Feggari'),
+        ('Πάντα επιστρέφεις', 'Pada Epistrefis'),
+        ('Πάντα επιστρέφεις', 'Panta Epistrefeis'),
+        ('Πως μου μιλάς', 'Pos Mou Milas'),
+        ('Σ_ αναζητώ στη Σαλονίκη', "S' Anazito Sti Saloniki"),
+        ('Αύριο', 'Avrio'),
+      ]) {
+        expect(titleAgreement(greek, latin), 2, reason: latin);
+        expect(titleAgreement(latin, greek), 2, reason: latin);
+      }
+      expect(titleAgreement('Θάλασσες', 'Thalassa'), 0);
+      expect(titleAgreement('Εδώ (Live)', 'Edo'), 0);
+      const m = 'Δημήτρης Μητροπάνος';
+      expect(artistAgrees(m, 'Dimitris Mitropanos'), isTrue);
+      expect(artistAgrees('$m & Πέγκυ Ζήνα', 'Dimitris Mitropanos'), isTrue);
+      expect(artistAgrees(m, 'Dimitris Basis'), isFalse);
+      expect(
+        albumAgrees('Η εθνική μας μοναξιά', 'I Ethniki Mas Monaxia'),
+        isTrue,
+      );
     });
 
     test('takes come from the brackets, not the name', () {

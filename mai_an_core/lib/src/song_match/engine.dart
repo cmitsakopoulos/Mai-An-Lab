@@ -1,6 +1,7 @@
 import 'package:sqlite3/sqlite3.dart';
 
 import 'judge.dart';
+import 'numbered.dart';
 import 'sources.dart';
 
 /// Where a source is with a song: `asking`, `found` (it knows it), `none` (it
@@ -125,6 +126,7 @@ List<SongQuery> songsToMatch(Database db, {bool all = false, int? id}) {
     return s.isEmpty ? null : s;
   }
 
+  final numbered = numberedTitles(db);
   return [
     for (final r in db.select(
       'SELECT s.id, s.title, s.artist, s.album, s.isrc, s.year, s.track_no, '
@@ -140,7 +142,7 @@ List<SongQuery> songsToMatch(Database db, {bool all = false, int? id}) {
     ))
       SongQuery(
         id: r['id'] as int,
-        title: text(r['title'])!,
+        title: numbered[r['id']] ?? text(r['title'])!,
         artist: text(r['artist'])!,
         album: text(r['album']) ?? '',
         seconds: switch (r['d']) {

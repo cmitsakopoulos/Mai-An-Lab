@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'song_match/names.dart';
+import 'song_match/numbered.dart';
 
 /// Lyrics (5.1): kept in the catalogue, never in the files. One row per song
 /// in `song_lyrics`, synced whole like a song's analysis, so a device that
@@ -360,8 +361,12 @@ int? songIdForRef(Database db, String ref) {
   );
   if (r.isEmpty) return null;
   final x = r.first;
+  var title = (x['title'] as String?)?.trim() ?? '';
+  if (title.startsWith(RegExp(r'\d'))) {
+    title = numberedTitles(db)[songId] ?? title;
+  }
   return (
-    title: (x['title'] as String?)?.trim() ?? '',
+    title: title,
     artist: (x['artist'] as String?)?.trim() ?? '',
     album: (x['album'] as String?)?.trim() ?? '',
     seconds: (x['d'] as num?)?.toDouble(),

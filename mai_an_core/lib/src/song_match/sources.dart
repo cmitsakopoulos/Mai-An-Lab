@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'greek.dart';
 import 'names.dart';
 
 /// An artist of the library a song's lookup should bring a [picture] of, or
@@ -507,11 +508,8 @@ class DeezerSource implements SongSource, PictureSource {
     }
     // Under the second name only when the first led nowhere: "Ann & Bo" may
     // be sold as Bo's.
-    for (final artist in creditedArtists(q.artist).take(2)) {
-      final r = await _get('search', {
-        'q': '$artist ${cleanTitle(q.title)}',
-        'limit': '25',
-      });
+    for (final term in searchTerms(q)) {
+      final r = await _get('search', {'q': term, 'limit': '25'});
       out.addAll(_l(r['data']).map(_of));
       if (out.any(
         (c) =>
@@ -555,6 +553,17 @@ class DeezerSource implements SongSource, PictureSource {
 
   @override
   void close() => _web.close();
+}
+
+/// What to search a shop for, one after the other until it has the song: its
+/// artist and title, then with the second name of the credit, then a Greek
+/// one in Latin letters.
+List<String> searchTerms(SongQuery q) {
+  final title = cleanTitle(q.title);
+  final terms = [
+    for (final artist in creditedArtists(q.artist).take(2)) '$artist $title',
+  ];
+  return [...terms, if (hasGreek(terms.first)) latinOf(terms.first)];
 }
 
 /// MusicBrainz: kept by people, so a second witness beside the shops. One
@@ -797,14 +806,22 @@ class ItunesSource implements SongSource {
 
   @override
   Future<List<Candidate>> find(SongQuery q) async {
+    final term = '${leadArtist(q.artist)} ${cleanTitle(q.title)}';
+    final out = await _search(term);
+    final has = out.any(
+      (c) =>
+          titleAgreement(q.title, c.title) > 0 &&
+          artistAgrees(q.artist, c.artist),
+    );
+    if (hasGreek(term) && !has) out.addAll(await _search(latinOf(term)));
+    return out;
+  }
+
+  Future<List<Candidate>> _search(String term) async {
     final j = _m(
       await _web.get(
         Uri.parse('https://itunes.apple.com/search').replace(
-          queryParameters: {
-            'term': '${leadArtist(q.artist)} ${cleanTitle(q.title)}',
-            'entity': 'song',
-            'limit': '25',
-          },
+          queryParameters: {'term': term, 'entity': 'song', 'limit': '25'},
         ),
       ),
     );

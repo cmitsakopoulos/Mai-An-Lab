@@ -8,7 +8,7 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
-## Moving files between devices (T1–T21, 2026-12-31)
+## Moving files between devices (T1–T26, 2026-12-31)
 
 Asked for: as easy to understand as Spotify, and pretty. Songs a phone lacks
 could only be ticked one tap at a time.
@@ -36,6 +36,11 @@ could only be ticked one tap at a time.
 | T19 | A new computer asked again what had been answered on the old one: a file with the exact bytes (SHA-256) of one the household has known joins that file's song, also when the device that had it is forgotten. | `catalogue.dart` (`_joinKnownBytes`), `sync.dart` (`songsByHash`) | computer | As above |
 | T20 | Forget in Settings → Household says how many songs are only on that device, as the Hub's did. | `ui_server.dart`, `page_household.dart` | Companion | – |
 | T21 | A pair told apart only by a detail of the tags stayed two songs: another edition of the album, a longer list of artists, a file without an artist. Joined when title, album proper and length (0.5 s) agree, no two ISRCs differ and one song only answers; a remaster or live album is another recording. A copy a mirror brought from the phone no longer counts as "both on one device, apart on purpose". | `catalogue.dart` (`_joinSameNamed`, `_ownHolders`) | computer | Decided on the computer, as before |
+| T22 | A song only a computer has is a row like any other: `FormatBadge(cloud:)` in the place of the format, its artist, album and length; dimmed only when nothing connected has it. A tap plays it with its list (`playSong`), the queue and playlists hold it as `song:<uid>` (`Track.playPath`), and lists leave out what can't stream now (`playableNow`). Shuffle's library has them too. The download button of a row is only in *Not on this phone*, and while it comes. | `lib/library/play_songs.dart`, `track_row.dart`, `live_track_row.dart`, `lib/ui/format_badge.dart`, `lib/main.dart` | all | Shared Dart |
+| T23 | One menu for every song: four quick buttons, then one list without folds or entries that do nothing. `showGreySheet` is gone; an album, artist and genre count and play all their songs. | `track_menu.dart`, `library_screen.dart`, `browse_controller.dart` | all | Shared Dart |
+| T24 | A playlist is one list in its own order, where songs that weren't here sat in a section below. They move, are added and removed like the others. | `lib/data/playlists.dart` (`songsInPlaylistJob`), `playlist_page.dart` | all | Shared Dart |
+| T25 | The computer analyses the songs no phone has a file of and looks up their lyrics (`OwnSongs`), one at a time, after songs being streamed, on mains, while `auto_facts` is on. Files on its own disk are read before those on a drive. | `mai_an_mac/src/own_songs.dart`, `server.dart` | Companion | – |
+| T26 | The matcher knows a Greek name in Latin letters (`sameInLatin`) and searches the shops for both; a translation in brackets and an album's track numbers in titles are left out of lookups and lyrics (`numberedTitles`: only where another song of the album has one too, so "93 'til Infinity" stays). `kMatchRules` 3: what was left open is asked once more. | `mai_an_core/lib/src/song_match/greek.dart`, `numbered.dart`, `names.dart`, `sources.dart` | all | Shared Dart |
 
 ## FLAC in an M4A (M34, 2026-12-30)
 

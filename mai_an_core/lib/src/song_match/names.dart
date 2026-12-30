@@ -1,5 +1,6 @@
 import '../catalogue.dart' show Catalogue;
 import '../credits.dart';
+import 'greek.dart';
 
 /// Song names as services know them. Files carry what shops and rippers put
 /// in them ("Better Things Explicit", "Migos/Lil Uzi Vert"); a search with
@@ -44,14 +45,34 @@ final _credit = RegExp(
 );
 final _explicitEnd = RegExp(r'\s+explicit\s*$', caseSensitive: false);
 
+final _latin = RegExp(r'\p{Script=Latin}', unicode: true);
+final _letter = RegExp(r'\p{L}', unicode: true);
+final _version = RegExp(r'\d|\b(version|mix|edit|extended|part|pt|vol)\b');
+
+/// Whether [part], in brackets, only says in English what the title around it
+/// says in another script: "Θάλασσες (Seas)".
+bool _translates(String part, String around) {
+  if (!_latin.hasMatch(part) || _latin.hasMatch(around)) return false;
+  if (!_letter.hasMatch(around)) return false;
+  return !_version.hasMatch(part.toLowerCase()) &&
+      _letter.allMatches(part).every((m) => _latin.hasMatch(m[0]!));
+}
+
+/// An apostrophe a file name couldn't hold: "Παρέα μ_ έναν ήλιο".
+final _lostApostrophe = RegExp(r'(?<=\p{L})_(?=\s)', unicode: true);
+
 /// [title] without what only describes the release. What makes it another
 /// take ("(Live)", "(X Remix)") stays. Never empty for a title that isn't.
 String cleanTitle(String title) {
-  bool drop(String part) => _noise.hasMatch(part) && _takesIn(part).isEmpty;
+  final around = title.replaceAll(_bracket, ' ');
+  bool drop(String part) =>
+      (_noise.hasMatch(part) || _translates(part, around)) &&
+      _takesIn(part).isEmpty;
   var t = title.replaceAllMapped(_bracket, (m) => drop(m[1]!) ? ' ' : m[0]!);
   final dash = t.lastIndexOf(RegExp(r'\s[-–—]\s'));
   if (dash > 0 && drop(t.substring(dash + 3))) t = t.substring(0, dash);
   t = t.replaceFirst(_credit, '').replaceFirst(_explicitEnd, '');
+  t = t.replaceAll(_lostApostrophe, "'");
   t = t.replaceAll(RegExp(r'\s+'), ' ').trim();
   return Catalogue.fold(t).isEmpty ? title.trim() : t;
 }
@@ -149,6 +170,7 @@ int titleAgreement(String a, String b) {
   final x = key(p), y = key(q);
   if (x.isEmpty || y.isEmpty) return 0;
   if (x == y || x.replaceAll(' ', '') == y.replaceAll(' ', '')) return 2;
+  if (sameInLatin(p, q)) return 2;
   // Numbers tell songs apart ("Part 1", "Part 2"): they must be the same.
   final digits = RegExp(r'\d+');
   String nums(String s) => digits.allMatches(s).map((m) => m[0]).join(' ');
@@ -169,8 +191,13 @@ bool artistAgrees(String ours, String theirs) {
   final x = {for (final n in creditedArtists(ours)) key(n)}..remove('');
   final y = {for (final n in creditedArtists(theirs)) key(n)}..remove('');
   // The lead of one is in the other.
-  return y.contains(key(leadArtist(ours))) ||
-      x.contains(key(leadArtist(theirs)));
+  if (y.contains(key(leadArtist(ours))) ||
+      x.contains(key(leadArtist(theirs)))) {
+    return true;
+  }
+  return hasGreek(ours) != hasGreek(theirs) &&
+      (sameInLatin(ours, theirs) ||
+          sameInLatin(leadArtist(ours), leadArtist(theirs)));
 }
 
 final _edition = RegExp(
@@ -199,7 +226,7 @@ bool albumAgrees(String a, String b) {
   }
 
   final x = core(a), y = core(b);
-  return x.isNotEmpty && x == y;
+  return x.isNotEmpty && (x == y || sameInLatin(x, y));
 }
 
 int _distance(String a, String b) {
