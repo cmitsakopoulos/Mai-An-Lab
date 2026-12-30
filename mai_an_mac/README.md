@@ -23,7 +23,7 @@ You need an Apple-silicon Mac (M1 or later) on macOS 11 or later. The
 4. opens the app.
 
 Run it again to update. `bash install.sh --uninstall` removes the app and
-keeps your data.
+keeps your data. `--help` lists the options.
 
 The app isn't signed with an Apple Developer ID. Installed this way, macOS
 opens it without asking. If you download the zip from the

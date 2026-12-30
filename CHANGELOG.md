@@ -733,6 +733,9 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **The Companion's installer refuses options it doesn't know.** `install.sh`
+  with a mistyped option, or `--help`, installed the latest release over what
+  was there. Now it changes nothing, and `--help` lists the options.
 - **The PIN can't be guessed.** After five wrong PINs pairing pauses: a minute
   the first time, then longer, up to a day. A new PIN on the computer, or
   `maian pin --new` on a server, opens it again at once. Before, every PIN could

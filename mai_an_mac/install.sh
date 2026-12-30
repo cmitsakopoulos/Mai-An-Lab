@@ -43,11 +43,39 @@
 #   bash install.sh --uninstall   remove the app (your data stays)
 #   bash install.sh --from F      Linux: install the archive F (built with
 #                                 tool/make_linux.sh; its .sha256 beside it)
+#   bash install.sh --help        show these; nothing is installed
 set -euo pipefail
 
 REPO="cmitsakopoulos/Mai-An-Lab"
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+
+# Checked before anything is downloaded or stopped: a mistyped option must
+# not install the latest release over what is here.
+usage() {
+  cat <<'EOF'
+Installs or updates Mai An Companion.
+
+  bash install.sh               the latest release from GitHub
+  bash install.sh --from FILE   Linux: this archive, its .sha256 beside it
+  bash install.sh --uninstall   remove the app (your data stays)
+  bash install.sh --help        show this; nothing is installed
+EOF
+}
+refuse() {
+  printf 'Error: %s Nothing was changed.\n\n' "$*" >&2
+  usage >&2
+  exit 2
+}
+case ${1:-} in
+  -h | --help) usage; exit 0 ;;
+  --uninstall) (($# == 1)) || refuse "--uninstall takes nothing after it." ;;
+  --from)
+    [[ $(uname -s) == Linux ]] || refuse "--from works on Linux only."
+    (($# == 2)) || refuse "--from needs one archive."
+    ;;
+  *) (($# == 0)) || refuse "Unknown option: $1." ;;
+esac
 
 # ── Linux ───────────────────────────────────────────────────────────────────
 # Asks yes or no on the terminal; no terminal (a script), no.
