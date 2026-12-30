@@ -84,6 +84,8 @@ class Track {
     this.onPhone = true,
     this.place,
     this.size,
+    this.sampleRate,
+    this.bitDepth,
     this.canGet = false,
   });
 
@@ -126,6 +128,9 @@ class Track {
 
   /// Bytes of the best copy elsewhere, when known.
   final int? size;
+
+  /// That copy's sample rate and bit depth, when known.
+  final num? sampleRate, bitDepth;
 
   /// A Mac that is reachable holds the song, so it can be downloaded.
   final bool canGet;

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
-import 'package:mai_an_core/catalogue.dart' show CopyChoice, StreamFailed;
+import 'package:mai_an_core/catalogue.dart'
+    show CopyChoice, FormatProfile, StreamFailed, keptBytes;
 
 import '../data/library_repository.dart';
 import '../player/player_controller.dart';
@@ -14,8 +15,8 @@ import '../ui/choice_menu.dart';
 
 /// Songs this phone lacks (4.5): what a tap on a grey row offers, and
 /// Keep on this phone (5.3 H4), which marks them and lets the fill bring
-/// them. The sheet says where the song is and what it weighs: the size of
-/// its best file, as the catalogue knows it.
+/// them. The sheet says where the song is and what it will weigh here, in the
+/// quality this phone keeps its songs in ([bytesHere]).
 
 /// "480 MB", "1.2 GB" or "12 kB".
 String sizeLabel(int bytes) => bytes >= 1 << 40
@@ -26,15 +27,30 @@ String sizeLabel(int bytes) => bytes >= 1 << 40
     ? '${(bytes / (1 << 20)).toStringAsFixed(bytes >= 100 << 20 ? 0 : 1)} MB'
     : '${(bytes / 1024).toStringAsFixed(0)} kB';
 
-/// "12 songs, 480 MB" (the size left out when the catalogue has none).
-String songsLabel(List<Track> songs) {
-  final bytes = _bytes(songs);
-  final n = songs.length;
+/// "12 songs, 480 MB" as this phone would keep them in [format] (the size
+/// left out when the catalogue has none).
+String songsLabel(
+  Iterable<Track> songs, [
+  FormatProfile format = FormatProfile.original,
+]) {
+  final bytes = bytesHere(songs, format), n = songs.length;
   return '$n song${n == 1 ? '' : 's'}${bytes > 0 ? ', ${sizeLabel(bytes)}' : ''}';
 }
 
-int _bytes(List<Track> songs) =>
-    [for (final t in songs) t.size ?? 0].fold(0, (a, b) => a + b);
+/// About how much [songs] take on this phone, kept in [format].
+int bytesHere(Iterable<Track> songs, FormatProfile format) => songs.fold(
+  0,
+  (sum, t) =>
+      sum +
+      keptBytes({
+        'codec': t.format,
+        'bitrate': t.bitrate,
+        'sample_rate': t.sampleRate,
+        'bit_depth': t.bitDepth,
+        'size': t.size,
+        'duration': t.duration > 0 ? t.duration : null,
+      }, format),
+);
 
 /// Why a grey song can't be kept here now, in words for the person; null
 /// when it can (a connected computer holds it).
@@ -93,7 +109,9 @@ Future<void> keepGrey(
   }
   final when = await sync.keepSongs([for (final t in can) t.songUid!]);
   final left = missing.length - can.length;
-  final what = can.length == 1 ? "'${can.single.title}'" : songsLabel(can);
+  final what = can.length == 1
+      ? "'${can.single.title}'"
+      : songsLabel(can, sync.keepHere.format);
   say(
     'Keeping $what on this phone · ${keepWhenLabel(when)}'
     '${left > 0 ? ' · $left can not come now' : ''}',

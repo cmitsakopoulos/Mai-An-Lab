@@ -41,6 +41,7 @@ List<Track> _grey(Database db, {int? playlist, String? uid}) {
         (SELECT value FROM catalogue_meta WHERE key = 'self_location')),
     best AS (
       SELECT f.song_id, f.codec, f.bitrate, f.size, f.duration AS fdur,
+             f.sample_rate, f.bit_depth,
              f.added, ${Catalogue.locationName} AS loc, l.kind AS lkind, l.online AS online,
              d.name AS device,
              ROW_NUMBER() OVER (
@@ -65,7 +66,7 @@ List<Track> _grey(Database db, {int? playlist, String? uid}) {
             WHERE x.song_id = s.id AND x.role IN ('main', 'featured'))
              AS names,
            al.title AS album,
-           b.codec, b.bitrate, b.size, b.fdur, b.added, b.loc, b.lkind,
+           b.codec, b.bitrate, b.size, b.sample_rate, b.bit_depth, b.fdur, b.added, b.loc, b.lkind,
            b.online, b.device
     ${playlist == null ? 'FROM songs s' : 'FROM playlist_entries e JOIN songs s ON s.id = e.song_id'}
     LEFT JOIN albums al ON al.id = s.album_id
@@ -119,6 +120,8 @@ Track greyTrackFromRow(Row r) {
     onPhone: false,
     place: place,
     size: r['size'] as int?,
+    sampleRate: r['sample_rate'] as num?,
+    bitDepth: r['bit_depth'] as num?,
     canGet: loc != null && kind != 'phone' && online,
   );
 }

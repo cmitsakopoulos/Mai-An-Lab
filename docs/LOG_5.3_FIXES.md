@@ -8,6 +8,17 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
+## Moving files between devices (T1–, 2026-12-30)
+
+Asked for: as easy to understand as Spotify, and pretty. Songs a phone lacks
+could only be ticked one tap at a time.
+
+| ID | Change | Files | Platforms | iOS |
+|---|---|---|---|---|
+| T1 | Hold a song and keep moving: every row passed over is ticked, moving back lets go of it, from a ticked row it unticks, and near the top or bottom edge the list scrolls on. Held and let go it opens its menu, as before, but on letting go. The gesture is the list's (`SweepSelect`), so it lives on when the row it began on has scrolled away; rows say where they are (`SweepRow`). Songs, the views that open in place, and playlists that can be edited. | `lib/ui/sweep_select.dart`, `library/live_track_row.dart`, `library_screen.dart`, `playlist_page.dart` | all | Shared Dart |
+| T2 | The selection bar has two rows: the count with what the missing songs weigh and Select all (the songs listed), then each action with its name. With nothing ticked but songs this phone lacks it is one Download button. Select in a song's menu no longer clears what is ticked. | `lib/ui/selection_bar.dart`, `library/selection.dart` | all | Shared Dart |
+| T3 | Sizes of songs to download are those in the quality this phone keeps, not of the best file (`keptBytes`, which Settings' sizes use too). | `mai_an_core/lib/src/keep_look.dart`, `lib/library/grey_actions.dart`, `lib/data/grey_songs.dart` | all | Shared Dart |
+
 ## FLAC in an M4A (M34, 2026-12-30)
 
 | ID | Change | Files | Platforms | iOS |

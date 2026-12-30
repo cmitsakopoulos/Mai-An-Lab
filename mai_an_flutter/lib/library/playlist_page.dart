@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:mai_an_core/catalogue.dart' show FormatProfile;
 
 import '../core/notify.dart';
 import '../data/library_repository.dart';
@@ -13,6 +14,8 @@ import '../ui/frost.dart';
 import '../ui/iphone_sides.dart';
 import '../ui/page_header.dart';
 import '../ui/reveal.dart';
+import '../ui/selection_bar.dart';
+import '../ui/sweep_select.dart';
 import '../ui/tokens.dart';
 import 'browse_controller.dart';
 import 'browse_view.dart' show playlistAccent;
@@ -382,68 +385,104 @@ class _PlaylistPageState extends State<PlaylistPage> {
           final playing = player?.stopped == false
               ? player?.nowPlaying?.path
               : null;
-          return ReorderableListView.builder(
-            padding: EdgeInsets.only(top: top, bottom: 24),
-            header: header,
-            footer: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (_grey.isNotEmpty)
-                  _GreySection(
-                    songs: _grey,
-                    onKeep: _keepGrey,
-                    onSong: (t) => showGreySheet(
-                      context,
-                      t,
-                      kept: actions.sync?.keepHere.isKept(t.songUid) ?? false,
-                      keep: switch (actions.sync) {
-                        null => null,
-                        final s when s.keepHere.isKept(t.songUid) =>
-                          () => s.keepHere.mark([t.songUid!], on: false),
-                        _ => () => _keepGrey([t]),
-                      },
-                      keepWhen: actions.sync == null
-                          ? null
-                          : keepWhenLabel(actions.sync!.keepWhen),
-                      select: null,
-                      playsOn: actions.player.value?.computer?.on,
-                      play: _streamAction(t),
-                      playNext: _streamAction(t, next: true),
+          return SweepSelect<Track>(
+            // Picking songs here is for moving and removing them.
+            enabled: _editable && _tracks.length > 1,
+            rows: () => [for (final t in _tracks) (t.path, t)],
+            picking: () => _selecting,
+            onStart: _startSweep,
+            onSweep: _sweep,
+            onEnd: () => _before = null,
+            onHeld: () => actions.haptics?.trigger('long_press'),
+            onStep: () => actions.haptics?.trigger('select'),
+            insets: EdgeInsets.only(top: top),
+            child: ReorderableListView.builder(
+              padding: EdgeInsets.only(top: top, bottom: 24),
+              header: header,
+              footer: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_grey.isNotEmpty)
+                    _GreySection(
+                      songs: _grey,
+                      format:
+                          actions.sync?.keepHere.format ??
+                          FormatProfile.original,
+                      onKeep: _keepGrey,
+                      onSong: (t) => showGreySheet(
+                        context,
+                        t,
+                        kept: actions.sync?.keepHere.isKept(t.songUid) ?? false,
+                        keep: switch (actions.sync) {
+                          null => null,
+                          final s when s.keepHere.isKept(t.songUid) =>
+                            () => s.keepHere.mark([t.songUid!], on: false),
+                          _ => () => _keepGrey([t]),
+                        },
+                        keepWhen: actions.sync == null
+                            ? null
+                            : keepWhenLabel(actions.sync!.keepWhen),
+                        select: null,
+                        playsOn: actions.player.value?.computer?.on,
+                        play: _streamAction(t),
+                        playNext: _streamAction(t, next: true),
+                      ),
                     ),
-                  ),
-                if (_missing.isNotEmpty)
-                  _MissingSection(
-                    paths: _missing,
-                    onRemove: actions.canWrite
-                        ? () => _write(
-                            () => browse.removeMissing(widget.playlistId),
-                          ).then((_) => _load())
-                        : null,
-                  ),
-                if (_editable && _tracks.isNotEmpty)
-                  _AddMore(
-                    onSongs: () => _addSongs(p),
-                    onMore: _addingMore ? null : () => _moreLikeThese(p),
-                  ),
-              ],
+                  if (_missing.isNotEmpty)
+                    _MissingSection(
+                      paths: _missing,
+                      onRemove: actions.canWrite
+                          ? () => _write(
+                              () => browse.removeMissing(widget.playlistId),
+                            ).then((_) => _load())
+                          : null,
+                    ),
+                  if (_editable && _tracks.isNotEmpty)
+                    _AddMore(
+                      onSongs: () => _addSongs(p),
+                      onMore: _addingMore ? null : () => _moreLikeThese(p),
+                    ),
+                ],
+              ),
+              buildDefaultDragHandles: false,
+              itemCount: _tracks.length,
+              onReorder: _reorder,
+              onReorderStart: (_) => actions.haptics?.trigger('long_press'),
+              proxyDecorator: (child, _, anim) => Material(
+                color: context.tones.surface2,
+                elevation: 6,
+                shadowColor: Colors.black,
+                borderRadius: BorderRadius.circular(Tokens.radiusControl),
+                child: child,
+              ),
+              itemBuilder: (context, i) =>
+                  _row(i, playing, moves: player?.playing ?? false),
             ),
-            buildDefaultDragHandles: false,
-            itemCount: _tracks.length,
-            onReorder: _reorder,
-            onReorderStart: (_) => actions.haptics?.trigger('long_press'),
-            proxyDecorator: (child, _, anim) => Material(
-              color: context.tones.surface2,
-              elevation: 6,
-              shadowColor: Colors.black,
-              borderRadius: BorderRadius.circular(Tokens.radiusControl),
-              child: child,
-            ),
-            itemBuilder: (context, i) =>
-                _row(i, playing, moves: player?.playing ?? false),
           );
         },
       ),
     );
+  }
+
+  /// What was ticked before the sweep under way, and whether it ticks.
+  Set<String>? _before;
+  bool _ticks = true;
+
+  void _startSweep(Track first) => setState(() {
+    _selecting = true;
+    _before = {..._selected};
+    _ticks = !_selected.contains(first.path);
+  });
+
+  void _sweep(List<Track> covered) {
+    final before = _before, paths = [for (final t in covered) t.path];
+    if (before == null || !_selecting) return;
+    setState(() {
+      _selected
+        ..clear()
+        ..addAll(before);
+      _ticks ? _selected.addAll(paths) : _selected.removeAll(paths);
+    });
   }
 
   /// Play the songs held here; say how many of the playlist are not.
@@ -477,38 +516,48 @@ class _PlaylistPageState extends State<PlaylistPage> {
       return SizedBox(
         key: key,
         height: TrackRow.heightOf(context),
-        child: TrackRow(
-          track: t,
-          playing: t.path == playing,
-          moves: moves,
-          selected: _selected.contains(t.path),
-          onTap: () => setState(() {
-            if (!_selected.remove(t.path)) _selected.add(t.path);
-          }),
+        child: SweepRow(
+          id: t.path,
+          onHold: null,
+          picked: _selected.contains(t.path),
+          builder: (context, _) => TrackRow(
+            track: t,
+            playing: t.path == playing,
+            moves: moves,
+            selected: _selected.contains(t.path),
+            onTap: () => setState(() {
+              if (!_selected.remove(t.path)) _selected.add(t.path);
+            }),
+          ),
         ),
       );
     }
-    final row = TrackRow(
-      track: t,
-      playing: t.path == playing,
-      moves: moves,
-      onTap: () => _play(_tracks, from: t),
-      onLongPress: () => _songMenu(t),
-      trailing: !_editable
-          ? null
-          : ReorderableDragStartListener(
-              index: i,
-              child: SizedBox(
-                width: 44,
-                height: double.infinity,
-                child: Icon(
-                  Icons.drag_handle_rounded,
-                  color: context.tones.dim,
-                  size: 20,
-                  semanticLabel: 'Move',
+    final row = SweepRow(
+      id: t.path,
+      onHold: () => _songMenu(t),
+      picked: false,
+      builder: (context, onLongPress) => TrackRow(
+        track: t,
+        playing: t.path == playing,
+        moves: moves,
+        onTap: () => _play(_tracks, from: t),
+        onLongPress: onLongPress,
+        trailing: !_editable
+            ? null
+            : ReorderableDragStartListener(
+                index: i,
+                child: SizedBox(
+                  width: 44,
+                  height: double.infinity,
+                  child: Icon(
+                    Icons.drag_handle_rounded,
+                    color: context.tones.dim,
+                    size: 20,
+                    semanticLabel: 'Move',
+                  ),
                 ),
               ),
-            ),
+      ),
     );
     if (!_editable) {
       return SizedBox(key: key, height: TrackRow.heightOf(context), child: row);
@@ -532,7 +581,10 @@ class _PlaylistPageState extends State<PlaylistPage> {
 
   /// The Library's menu for a song, with its place in this playlist.
   void _songMenu(Track t) {
-    actions.haptics?.trigger('long_press');
+    // In a list that sweeps, holding it has said so already.
+    if (!_editable || _tracks.length < 2) {
+      actions.haptics?.trigger('long_press');
+    }
     final player = actions.player.value;
     final i = _tracks.indexOf(t);
     showTrackMenu(
@@ -1029,10 +1081,14 @@ class _EmptyPlaylist extends StatelessWidget {
 class _GreySection extends StatelessWidget {
   const _GreySection({
     required this.songs,
+    required this.format,
     required this.onKeep,
     required this.onSong,
   });
   final List<Track> songs;
+
+  /// The quality this phone keeps them in.
+  final FormatProfile format;
   final Future<void> Function(List<Track>) onKeep;
   final void Function(Track) onSong;
 
@@ -1066,7 +1122,7 @@ class _GreySection extends StatelessWidget {
                 child: TextButton.icon(
                   onPressed: () => onKeep(can),
                   icon: const Icon(Icons.download_rounded, size: 18),
-                  label: Text('Keep ${songsLabel(can)} on this phone'),
+                  label: Text('Keep ${songsLabel(can, format)} on this phone'),
                 ),
               ),
             ),
@@ -1155,24 +1211,14 @@ class _SelectionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final some = count > 0;
-    final accent = Theme.of(context).colorScheme.primary;
-    final danger = context.status(const Color(0xFFFF4444));
     Widget b(IconData icon, String label, VoidCallback f, {Color? color}) =>
-        Expanded(
-          child: TextButton(
-            style: TextButton.styleFrom(foregroundColor: color ?? accent),
-            onPressed: some ? f : null,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, size: 22),
-                const SizedBox(height: 2),
-                Text(label, style: const TextStyle(fontSize: 11)),
-              ],
-            ),
-          ),
+        SelectionAction(
+          icon: icon,
+          label: label,
+          color: color,
+          onPressed: count > 0 ? f : null,
         );
+    final danger = context.status(const Color(0xFFFF4444));
     return GlassSurface(
       radius: Tokens.radiusPill,
       margin: EdgeInsets.fromLTRB(

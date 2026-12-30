@@ -13,6 +13,13 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Added
 
+- **Hold and swipe to pick many songs** (phone). Hold a song and keep moving up
+  or down: every song you pass is ticked, and moving back lets go of it. At the
+  edge the list goes on by itself. Held and let go, a song still opens its menu.
+  Works in Songs, Albums, Artists, Genres and your playlists. The bar has
+  **Select all**, names its buttons, and says how much space the songs you are
+  about to download take, in the quality your phone keeps.
+  *(Untested on devices.)*
 - **Pair once** (phone and Companion). Pair a new device with one of your
   devices and the others let it in by themselves; one that is off follows when
   it is back. Every device needs this version. A device you forget stays out.
@@ -733,6 +740,8 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **Select in a song's menu keeps the songs you had ticked** (phone). It used to
+  clear them all.
 - **FLAC inside an M4A is recognised** (phone, Companion and server). Some
   shops sell lossless songs as FLAC in an `.m4a` file. They were taken for AAC:
   shown without their quality, never made smaller for a phone or a slow link,

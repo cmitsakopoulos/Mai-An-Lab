@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:mai_an_core/catalogue.dart' show FormatProfile;
 import 'package:mai_an_core/song_match.dart' show EditKind;
 
 import '../core/haptics.dart';
@@ -39,6 +40,7 @@ import 'track_row.dart';
 import '../ui/anchored_menu.dart';
 import '../ui/frost.dart';
 import '../ui/selection_bar.dart';
+import '../ui/sweep_select.dart';
 import '../ui/page_header.dart';
 import '../ui/glass_search_bar.dart';
 
@@ -325,7 +327,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Widget _body(BuildContext context) {
     final shellBottom = ShellInsets.bottomOf(context);
     final topChromeHeight = HeaderInsets.topOf(context);
-    final listBottomPad = shellBottom + (_picking ? 72.0 : 0.0) + 16.0;
+    final listBottomPad =
+        shellBottom + (_picking ? SelectionBar.tall + 8 : 0.0) + 16.0;
 
     final content = switch (controller.state) {
       LoadState.loading => const Center(child: CircularProgressIndicator()),
@@ -346,25 +349,29 @@ class _LibraryScreenState extends State<LibraryScreen> {
           else
             FadeOnChange(
               of: browse.view,
-              child: browse.view == LibraryView.tracks
-                  ? _tracksList(
-                      topPadding: topChromeHeight,
-                      bottomPadding: listBottomPad,
-                    )
-                  : BrowseList(
-                      controller: browse,
-                      player: widget.player,
-                      onPlayTrack: _playInContext,
-                      onTrackMenu: _trackMenu,
-                      onAlbumMenu: _albumMenu,
-                      onArtistMenu: _artistMenu,
-                      onGreyTrack: _greySheet,
-                      onPlayGenre: _playGenre,
-                      selection: selection,
-                      playlists: playlists,
-                      topPadding: topChromeHeight,
-                      bottomPadding: listBottomPad,
-                    ),
+              child: _sweeps(
+                top: topChromeHeight,
+                bottom: listBottomPad,
+                child: browse.view == LibraryView.tracks
+                    ? _tracksList(
+                        topPadding: topChromeHeight,
+                        bottomPadding: listBottomPad,
+                      )
+                    : BrowseList(
+                        controller: browse,
+                        player: widget.player,
+                        onPlayTrack: _playInContext,
+                        onTrackMenu: _trackMenu,
+                        onAlbumMenu: _albumMenu,
+                        onArtistMenu: _artistMenu,
+                        onGreyTrack: _greySheet,
+                        onPlayGenre: _playGenre,
+                        selection: selection,
+                        playlists: playlists,
+                        topPadding: topChromeHeight,
+                        bottomPadding: listBottomPad,
+                      ),
+              ),
             ),
         ],
       ),
@@ -403,7 +410,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                 ...selection.grey,
                               ])
                             : null,
-                        greyCount: selection.grey.length,
+                        keptAs: _keptAs,
+                        listed: [for (final (_, t) in _listed()) t],
+                        onAll: _selectAll,
                         onKeep: () {
                           final songs = selection.grey;
                           selection.exit();
@@ -429,6 +438,43 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ],
     );
   }
+
+  /// The songs listed now, from the top, each with what its row is known by:
+  /// in a view that opens in place, those of the rows that are open.
+  List<(Object, Track)> _listed() => browse.view == LibraryView.tracks
+      ? [for (final t in controller.rows) (SelectionController.keyOf(t), t)]
+      : [
+          for (final n in browse.rows)
+            if (n is TrackNode) (n.key, n.track),
+        ];
+
+  /// Holding a song in [child] and moving on picks the songs passed over.
+  Widget _sweeps({
+    required double top,
+    required double bottom,
+    required Widget child,
+  }) => SweepSelect<Track>(
+    rows: _listed,
+    picking: () => selection.active,
+    onStart: selection.startSweep,
+    onSweep: selection.sweep,
+    onEnd: selection.endSweep,
+    onHeld: () => widget.haptics.trigger('long_press'),
+    onStep: () => widget.haptics.trigger('select'),
+    insets: EdgeInsets.only(top: top, bottom: bottom),
+    child: child,
+  );
+
+  /// Ticks every song listed, or none of them when all are.
+  void _selectAll() {
+    final songs = [for (final (_, t) in _listed()) t];
+    widget.haptics.trigger('select');
+    selection.setAll(songs, on: !selection.hasAll(songs));
+  }
+
+  /// The quality this phone keeps the songs that come to it in.
+  FormatProfile get _keptAs =>
+      widget.sync?.keepHere.format ?? FormatProfile.original;
 
   /// [empty] in the middle of the page, clear of the [chrome] over it. An
   /// iPhone on its side, or with its largest text, has no room for it all:
@@ -611,7 +657,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 leading: const Icon(Icons.download_rounded),
                 title: Text(
                   'Keep ${songsLabel([for (final t in grey)
-                    if (t.canGet) t])} on this phone',
+                    if (t.canGet) t], _keptAs)} on this phone',
                 ),
                 onTap: () {
                   Navigator.pop(sheet);
@@ -695,7 +741,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   /// A song this phone lacks: where it is, what it weighs, Keep.
   void _greySheet(Track t) {
-    widget.haptics.trigger('long_press');
     final sync = widget.sync;
     final kept = sync?.keepHere.isKept(t.songUid) ?? false;
     showGreySheet(
@@ -799,7 +844,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
       keepGrey(widget.sync, songs, say: _snack);
 
   void _trackMenu(Track t) {
-    widget.haptics.trigger('long_press');
     final player = widget.player.value;
     final writable = controller.canWrite;
     showTrackMenu(
@@ -961,33 +1005,40 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 }
 
-/// library.py `_selection_bar`: cancel, the count, Play, Add to Queue, Add
-/// to Playlist and Keep on the computer (when [sendTarget] is set). The actions are
-/// disabled while nothing is ticked.
+/// library.py `_selection_bar`: cancel, the count, Select all, and what can be
+/// done with the ticked songs, each with its name. Play, Add to Queue, Add to
+/// Playlist and Keep on the computer (when [sendTarget] is set) are for songs
+/// here; with nothing ticked but songs this phone lacks, Download is all there
+/// is, and says what it will take.
 class _SelectionBar extends StatelessWidget {
   const _SelectionBar({
     required this.selection,
+    required this.listed,
+    required this.onAll,
+    required this.keptAs,
     required this.onPlay,
     required this.onQueue,
     required this.onAddToPlaylist,
     required this.canWritePlaylists,
     required this.onSend,
-    required this.greyCount,
     required this.onKeep,
     this.onConvert,
     this.sendTarget,
   });
 
   final SelectionController selection;
+
+  /// The songs Select all ticks.
+  final List<Track> listed;
+  final VoidCallback onAll;
+
+  /// The quality a download is kept in, for its size.
+  final FormatProfile keptAs;
   final VoidCallback onPlay;
   final VoidCallback onQueue;
   final VoidCallback onAddToPlaylist;
   final bool canWritePlaylists;
   final VoidCallback onSend;
-
-  /// Songs ticked that this phone has no file of; they can only be kept
-  /// here.
-  final int greyCount;
   final VoidCallback onKeep;
   final VoidCallback? onConvert;
   final CompanionTarget? sendTarget;
@@ -995,77 +1046,121 @@ class _SelectionBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
-    final some = selection.tracks.isNotEmpty;
-    final compact = MediaQuery.sizeOf(context).width < 400 && onConvert != null;
+    final here = selection.tracks.length, grey = selection.grey;
+    final some = here > 0;
+    final coming = [
+      for (final t in grey)
+        if (t.canGet) t,
+    ];
+    final bytes = bytesHere(coming, keptAs);
+    final size = bytes > 0 ? sizeLabel(bytes) : null;
+    final only = grey.isNotEmpty && !some;
+    final all = selection.hasAll(listed);
+    final Widget below = only
+        ? Row(
+            key: const ValueKey('download'),
+            children: [
+              Expanded(
+                child: Tooltip(
+                  message: 'Keep ${grey.length} on this phone',
+                  child: FilledButton.icon(
+                    onPressed: onKeep,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: accent,
+                      foregroundColor: Tokens.onAccent(accent),
+                      minimumSize: const Size.fromHeight(46),
+                    ),
+                    icon: const Icon(Icons.download_rounded, size: 20),
+                    label: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        ['Download ${coming.length}', ?size].join('  ·  '),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              if (onConvert != null)
+                IconButton(
+                  icon: const Icon(Icons.autorenew_rounded),
+                  color: context.tones.dim,
+                  tooltip: 'Convert…',
+                  onPressed: onConvert,
+                ),
+            ],
+          )
+        : Row(
+            key: const ValueKey('here'),
+            children: [
+              SelectionAction(
+                icon: Icons.play_arrow_rounded,
+                label: 'Play',
+                onPressed: some ? onPlay : null,
+              ),
+              SelectionAction(
+                icon: Icons.playlist_add_check_rounded,
+                label: 'Queue',
+                tooltip: 'Add to Queue',
+                onPressed: some ? onQueue : null,
+              ),
+              SelectionAction(
+                icon: Icons.playlist_add_rounded,
+                label: 'Playlist',
+                tooltip: 'Add to Playlist',
+                color: CategoryPalette.of(context).playlist,
+                onPressed: some && canWritePlaylists ? onAddToPlaylist : null,
+              ),
+              if (sendTarget case final target?)
+                SelectionAction(
+                  icon: target.icon,
+                  label: 'Send',
+                  tooltip: target.label,
+                  color: context.success,
+                  onPressed: some ? onSend : null,
+                ),
+              if (grey.isNotEmpty)
+                SelectionAction(
+                  icon: Icons.download_rounded,
+                  label: 'Download',
+                  tooltip: 'Keep ${grey.length} on this phone',
+                  onPressed: onKeep,
+                ),
+              if (onConvert != null)
+                SelectionAction(
+                  icon: Icons.autorenew_rounded,
+                  label: 'Convert',
+                  tooltip: 'Convert…',
+                  onPressed: selection.count > 0 ? onConvert : null,
+                ),
+            ],
+          );
     return SelectionBar(
       count: selection.count,
       onExit: selection.exit,
+      detail: grey.isEmpty
+          ? null
+          : some
+          ? ['${grey.length} not on this phone', ?size].join(' · ')
+          : coming.length < grey.length
+          ? '${grey.length - coming.length} can not come now'
+          : 'Not on this phone',
       actions: [
-        IconButton(
-          icon: const Icon(Icons.play_arrow_rounded),
-          color: accent,
-          tooltip: 'Play',
-          onPressed: some ? onPlay : null,
+        TextButton(
+          onPressed: listed.isEmpty ? null : onAll,
+          child: Text(all ? 'Select none' : 'Select all'),
         ),
-        IconButton(
-          icon: const Icon(Icons.playlist_add_check_rounded),
-          color: accent,
-          tooltip: 'Add to Queue',
-          onPressed: some ? onQueue : null,
-        ),
-        IconButton(
-          icon: const Icon(Icons.playlist_add_rounded),
-          color: CategoryPalette.of(context).playlist,
-          tooltip: 'Add to Playlist',
-          onPressed: some && canWritePlaylists ? onAddToPlaylist : null,
-        ),
-        if (!compact && sendTarget != null)
-          IconButton(
-            icon: Icon(sendTarget!.icon),
-            color: context.success,
-            tooltip: sendTarget!.label,
-            onPressed: some ? onSend : null,
-          ),
-        if (!compact && greyCount > 0)
-          IconButton(
-            icon: const Icon(Icons.download_rounded),
-            color: accent,
-            tooltip: 'Keep $greyCount on this phone',
-            onPressed: onKeep,
-          ),
-        if (compact)
-          AnchoredMenuButton<VoidCallback>(
-            tooltip: 'More selection actions',
-            onSelected: (run) => run(),
-            items: () => [
-              if (sendTarget case final target?)
-                AnchoredMenuItem(
-                  value: onSend,
-                  enabled: some,
-                  label: target.label,
-                  leading: Icon(target.icon, size: 20),
-                ),
-              if (greyCount > 0)
-                AnchoredMenuItem(
-                  value: onKeep,
-                  label: 'Keep $greyCount on this phone',
-                  leading: const Icon(Icons.download_rounded, size: 20),
-                ),
-              AnchoredMenuItem(
-                value: onConvert!,
-                enabled: selection.count > 0,
-                label: 'Convert…',
-                leading: const Icon(Icons.autorenew_rounded, size: 20),
-              ),
-            ],
-          )
-        else if (onConvert != null)
-          IconButton(
-            icon: const Icon(Icons.autorenew_rounded),
-            tooltip: 'Convert…',
-            onPressed: selection.count > 0 ? onConvert : null,
-          ),
       ],
+      below: SizedBox(
+        height: 58,
+        child: AnimatedSwitcher(
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : Tokens.motionBase,
+          switchInCurve: Tokens.curveIn,
+          switchOutCurve: Tokens.curveOut,
+          child: below,
+        ),
+      ),
     );
   }
 }

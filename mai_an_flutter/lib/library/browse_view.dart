@@ -256,6 +256,7 @@ class _BrowseRowState extends State<_BrowseRow> {
       TrackNode(:final track) => SizedBox(
         height: TrackRow.heightOf(context),
         child: LiveTrackRow(
+          id: n.key,
           track: track,
           depth: n.depth,
           inAlbum: true,

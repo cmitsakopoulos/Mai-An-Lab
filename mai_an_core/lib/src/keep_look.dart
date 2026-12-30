@@ -127,6 +127,18 @@ int? _bytesAs(FormatProfile f, double? seconds) => seconds == null
     ? null
     : (seconds * (f.isLossy ? f.bitrateKbps ?? 256 : _cdKbps) * 125).round();
 
+/// About how many bytes a file with facts [q] (codec, bitrate, sample_rate,
+/// bit_depth, size, duration) takes on a device that keeps its songs as [f]:
+/// its own size when it is kept as it is. 0 when nobody knows.
+int keptBytes(Map<String, Object?> q, FormatProfile f) {
+  final size = q['size'] as int? ?? 0;
+  final as = convertsToKeep(q, f)
+      ? _bytesAs(f, (q['duration'] as num?)?.toDouble())
+      : null;
+  // An estimate is never above the file it is made from.
+  return as == null || (size > 0 && as > size) ? size : as;
+}
+
 /// Whether a file with facts [q] is clearly larger than the copy [f] makes
 /// of its song.
 bool _larger(Map<String, Object?> q, FormatProfile f) {
@@ -163,12 +175,8 @@ KeepLook keepLook(
       bytes += f['size'] as int? ?? 0;
     }
     final best = files.reduce((a, b) => fileTier(b) > fileTier(a) ? b : a);
-    final size = best['size'] as int? ?? 0;
-    final seconds = (best['duration'] as num?)?.toDouble();
     for (final f in formats) {
-      final as = convertsToKeep(best, f) ? _bytesAs(f, seconds) : null;
-      // An estimate is never above the file it is made from.
-      sizes[f] = sizes[f]! + (as == null || as > size ? size : as);
+      sizes[f] = sizes[f]! + keptBytes(best, f);
     }
     if (here.isEmpty) {
       coming++;

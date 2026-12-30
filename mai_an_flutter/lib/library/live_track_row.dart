@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../data/library_repository.dart';
 import '../player/player_controller.dart';
+import '../ui/sweep_select.dart';
 import 'selection.dart';
 import 'track_row.dart';
 
@@ -18,18 +19,22 @@ class LiveTrackRow extends StatefulWidget {
     required this.onPlay,
     required this.onMenu,
     required this.onGrey,
+    this.id,
     this.depth = 0,
     this.inAlbum = false,
   });
 
+  /// What the list knows the row by ([SweepRow.id]); the song, when it is in
+  /// the list once.
+  final Object? id;
   final Track track;
   final ValueListenable<PlayerController?> player;
   final SelectionController selection;
 
-  /// A tap on a song here, and a long press on it.
+  /// A tap on a song here, and holding it.
   final VoidCallback onPlay, onMenu;
 
-  /// A tap or a long press on a song this phone lacks.
+  /// A tap on a song this phone lacks, or holding it.
   final VoidCallback onGrey;
 
   final int depth;
@@ -105,19 +110,24 @@ class _LiveTrackRowState extends State<LiveTrackRow> {
   Widget build(BuildContext context) {
     final t = widget.track;
     final (playing, moves, ticked) = _shown;
-    return TrackRow(
-      track: t,
-      depth: widget.depth,
-      inAlbum: widget.inAlbum,
-      playing: playing,
-      moves: moves,
-      selected: ticked,
-      onTap: ticked != null
-          ? () => widget.selection.toggle(t)
-          : t.onPhone
-          ? widget.onPlay
-          : widget.onGrey,
-      onLongPress: t.onPhone ? widget.onMenu : widget.onGrey,
+    return SweepRow(
+      id: widget.id ?? SelectionController.keyOf(t),
+      onHold: t.onPhone ? widget.onMenu : widget.onGrey,
+      picked: ticked ?? false,
+      builder: (context, onLongPress) => TrackRow(
+        track: t,
+        depth: widget.depth,
+        inAlbum: widget.inAlbum,
+        playing: playing,
+        moves: moves,
+        selected: ticked,
+        onTap: ticked != null
+            ? () => widget.selection.toggle(t)
+            : t.onPhone
+            ? widget.onPlay
+            : widget.onGrey,
+        onLongPress: onLongPress,
+      ),
     );
   }
 }
