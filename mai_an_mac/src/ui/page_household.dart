@@ -155,7 +155,7 @@ function forgetComputer(c) {
 // Two questions (5.3), as on the phone: what it keeps, and in which quality.
 const CHOICES = [
   ['mirror', 'Mirror', 'Every song in your library, from the other devices while they are reachable.'],
-  ['independent', 'Independent', 'What you add here and the songs you mark “Keep on this computer”. The rest is grey and streams.'],
+  ['independent', 'Independent', 'What you add here and the songs you download from your other devices. The rest is grey and streams.'],
 ];
 
 // Stream from first (5.3 R10) and stream quality (5.3): the same switch and
@@ -249,11 +249,11 @@ function renderLayout(s) {
     s.stream_cache ? cacheSetting(s.stream_cache) : null,
     ...(sp && !server ? streamPrefs(sp) : []),
     choice === 'independent' ? el('div', {class: 'tiny mute', style: 'padding:6px 0'},
-      (L.kept ? L.kept + ' song' + (L.kept === 1 ? '' : 's') + ' marked' : 'No song is marked yet') + '. Mark songs in the Library: their ⋯ menu, Keep on this computer.') : null,
+      (L.kept ? L.kept + ' song' + (L.kept === 1 ? '' : 's') + ' chosen' : 'No song is chosen yet') + '. Choose songs in the Library: their ⋯ menu, Download to this computer.') : null,
     L.missing ? el('div', {class: 'tiny mute', style: 'padding:6px 0'},
       left && s.fetch.waiting ? 'They wait: ' + s.fetch.waiting + '.' : left ? 'Getting them now.' : 'They come when a device that has them is reachable.') : null,
     mirrors ? null : el('div', {class: 'opt'},
-      el('div', {}, el('div', {class: 't'}, 'Free up space'), el('div', {class: 'x'}, 'Removes music from this computer that another device holds the very same file of, the longest unplayed first. Marked songs stay, and every song stays in your library.')),
+      el('div', {}, el('div', {class: 't'}, 'Free up space'), el('div', {class: 'x'}, 'Removes music from this computer that another device holds the very same file of, the longest unplayed first. Songs you downloaded from another device or marked “Always keep” stay, and every song stays in your library.')),
       btn('Free up space…', freeUpSheet, '', 'trash')),
     el('div', {class: 'tiny mute', style: 'padding-top:6px'}, 'Each device chooses for itself. Changing this never deletes a song. Songs come over the local network or the cable; streaming covers the rest.'));
 }
@@ -397,7 +397,7 @@ async function freeUpSheet() {
     body: [
       el('div', {class: 'small'}, 'Up to ' + size(c.could) + ' (' + c.couldFiles + ' files) is of songs another device also has. Each file goes only if another device holds the very same one; the rest stay.'),
       el('div', {style: 'padding:12px 0'}, seg),
-      el('div', {class: 'tiny mute'}, 'The longest unplayed go first. Songs you marked “Keep on this computer” stay. The songs stay in your library, grey here, and can come back from a device that has them.'),
+      el('div', {class: 'tiny mute'}, 'The longest unplayed go first. Songs you downloaded from another device or marked “Always keep” stay. The songs stay in your library, grey here, and can come back from a device that has them.'),
     ],
     actions: [
       btn('Cancel', () => sh.close(), 'ghost'),

@@ -160,12 +160,13 @@ class _KeepSectionsState extends State<KeepSections> {
             info:
                 'Every device sees every song; this is which files this phone '
                 'holds. Mirror holds every song. Independent holds what you '
-                'add here and the songs you mark (their ⋯ menu, Keep on this '
-                'phone); the rest is grey and streams. Songs come on Wi-Fi or '
+                'add here and the songs you download from your other '
+                'devices; the rest is grey and streams. Songs come on Wi-Fi or '
                 '${_iphone ? 'with the computer on your Personal Hotspot' : 'the cable'} '
                 'only, never over mobile data.\n\n'
                 'Changing this never deletes a song. Under Independent, Free '
-                'up space does that, and never removes a song you marked. '
+                'up space does that, and never removes a song you downloaded '
+                'from another device or marked Always keep. '
                 'Whether songs stream, and over mobile data, is Stream songs '
                 'alone. Each device chooses for itself.',
             children: [

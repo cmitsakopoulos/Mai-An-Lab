@@ -816,8 +816,8 @@ void main() {
     return repo;
   }
 
-  // 5.3 H4: Send to the computer became Keep on (computer).
-  group('Keep on the computer', () {
+  // 5.3 H4: Send to the computer marks them there.
+  group('Send to the computer', () {
     testWidgets('not paired: says what to do', (tester) async {
       make(tester);
       await pumpHub(tester);
@@ -847,7 +847,7 @@ void main() {
       await pumpHub(tester);
       await connect(tester);
       final target = companionTarget(m);
-      expect(target.label, 'Keep on Test Mac');
+      expect(target.label, 'Send to Test Mac');
       expect(target.paired, isTrue);
       expect(m.computerKeepsAll, isFalse);
 
@@ -868,7 +868,7 @@ void main() {
         send: () => keepOnComputer(m, [_track]),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Keep on Test Mac'));
+      await tester.tap(find.text('Send to Test Mac'));
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 50)),
       );
@@ -877,7 +877,7 @@ void main() {
       expect(mac.pushed, isEmpty, reason: 'the computer gets it itself');
       expect(
         snacks.last,
-        'Keeping 1 song on Test Mac · it gets it over Wi-Fi or the cable',
+        'Sending 1 song to Test Mac · it gets it over Wi-Fi or the cable',
       );
       // A cable alone carries nothing on an iPhone.
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
@@ -985,8 +985,8 @@ void main() {
 
     await tester.longPress(find.text('A Song'));
     await tester.pumpAndSettle();
-    expect(find.text('Keep on Test Mac'), findsOneWidget);
-    await tester.tap(find.text('Keep on Test Mac'));
+    expect(find.text('Send to Test Mac'), findsOneWidget);
+    await tester.tap(find.text('Send to Test Mac'));
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 50)),
     );

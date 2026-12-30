@@ -25,7 +25,7 @@ function paintControls(s) {
     qPill.title = 'The format tracks are sent in';
     fill('txCtl', qPill);
     recvPill = pillMenu('', () => [
-      {label: homeShort(app.S && app.S.receive_dir), sub: 'On the phone: long-press a track or album → Send to the computer', disabled: true},
+      {label: homeShort(app.S && app.S.receive_dir), sub: 'On the phone: long-press a track or album → Send to this computer', disabled: true},
       '-',
       !app.S || app.S.headless || remote ? null : {label: 'Open folder', icon: 'external', run: () => post('/api/open-folder')},
       {label: 'Change…', icon: 'box', run: changeDir},
@@ -69,7 +69,7 @@ export function renderTransfers(s) {
   const fileMenu = (path, name) => more([revealItem(() => post('/api/reveal', {path})), {label: 'Copy path', icon: 'list', run: () => copyText(path, 'Path copied')}], 'More for ' + name);
   if (histTab === 'received') list = s.received.map(r => item('in', 'down', r.name, [r.from, size(r.size), agoMs(r.at)].join(' · '), fileMenu(r.path, r.name)));
   if (histTab === 'backups') list = s.backups.map(b => item('', 'box', 'Library backup', [b.name, size(b.size), agoMs(b.at)].join(' · '), fileMenu(b.path, b.name)));
-  const none = {sent: ['Nothing sent yet', 'Tracks the phone confirms show here.'], received: ['Nothing received yet', 'On the phone, long-press a track → Send to the computer.'], backups: ['No backups', 'The phone uploads them from Hub → Devices & Sync → Send Backup to the computer.']}[histTab];
+  const none = {sent: ['Nothing sent yet', 'Tracks the phone confirms show here.'], received: ['Nothing received yet', 'On the phone, long-press a track → Send to this computer.'], backups: ['No backups', 'The phone uploads them from Hub → Devices & Sync → Send Backup to the computer.']}[histTab];
   fill('history', list.length ? el('div', {class: 'list'}, list) : empty(null, none[0], none[1]));
 }
 

@@ -4852,7 +4852,7 @@ class CompanionServer {
       if (ok)
         'sync': {'protocol': kSyncProtocol, 'device': home.sync.deviceUid},
       // What it keeps (5.3 H4): mirror or independent. A phone
-      // offers Keep on (this computer) only when it is independent.
+      // offers Send to (this computer) only when it is independent.
       if (ok) 'keeps': layout.choice,
       'lan': ?lan,
       // Companion v3: the phone may open the live link (GET /api/v1/live).
@@ -6301,8 +6301,7 @@ class CompanionServer {
     await _json(req, {'status': 'ok', 'queued': queued.length});
   }
 
-  /// Keep on (computer) from a phone (5.3 H4), what Send to the computer
-  /// became: marks songs (by uid) to keep here, or unmarks them (`on`
+  /// Send to (computer) from a phone (5.3 H4): marks songs (by uid) to keep here, or unmarks them (`on`
   /// false). The fill gets them on the stream path, from whichever device
   /// has them. Songs the catalogue doesn't list yet come back in `unknown`;
   /// `choice` is what this computer keeps (mirror, independent).

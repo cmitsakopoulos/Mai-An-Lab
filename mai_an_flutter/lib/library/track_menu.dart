@@ -83,8 +83,9 @@ Future<void> showTrackMenu(
         if (keep != null)
           _MenuEntry(
             kept ? Icons.push_pin_outlined : Icons.push_pin_rounded,
-            kept ? 'Stop keeping on this phone' : 'Keep on this phone',
+            kept ? 'Stop always keeping' : 'Always keep on this phone',
             keep,
+            subtitle: kept ? null : 'Free up space leaves it alone',
             iconColor: dim,
           ),
         if (convert != null)
@@ -178,7 +179,7 @@ Future<void> showTrackMenu(
                   Icons.smartphone_rounded,
                   'On this phone',
                   here,
-                  summary: kept ? 'Kept here' : null,
+                  summary: kept ? 'Always kept' : null,
                 ),
               if (edit != null)
                 _MenuGroup(Icons.edit_rounded, 'Edit', [

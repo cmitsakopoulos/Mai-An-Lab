@@ -71,7 +71,7 @@ void main() {
     await tester.tap(find.text('On this phone'));
     await tester.pumpAndSettle();
     expect(find.text('Send to Studio'), findsNothing);
-    expect(find.text('Keep on this phone'), findsOneWidget);
+    expect(find.text('Always keep on this phone'), findsOneWidget);
     expect(find.text('Convert…'), findsOneWidget);
     await tester.tap(find.text('Remove from this device'));
     await tester.pumpAndSettle();
@@ -105,7 +105,7 @@ void main() {
     expect(find.text('Share'), findsNothing);
     expect(find.text('Send to Studio'), findsOneWidget);
     // Kept: the folded line says so.
-    expect(find.text('Kept here'), findsOneWidget);
+    expect(find.text('Always kept'), findsOneWidget);
     await tester.tap(find.text('Play Next'));
     await tester.pumpAndSettle();
     expect(ran, ['next']);

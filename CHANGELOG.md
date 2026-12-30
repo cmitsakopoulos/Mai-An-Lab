@@ -274,13 +274,12 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   smaller stays a manual Convert copies, which says so when an MP3 or AAC
   would lose quality a second time, or the switch above. Every song that moves shows in the
   stream log.
-- **Keep, one way in.** *Download* on a song that isn't on the phone is
-  now *Keep on this phone*: it comes on its own over Wi-Fi or the cable
+- **One way to bring a song over.** *Download* on a song that isn't on the
+  phone marks it: it comes on its own over Wi-Fi or the cable
   (or on mobile data when Stream songs says Always) and plays by streaming
-  until then; a card shows the songs coming in. *Send to the computer* is
-  now *Keep on (computer)*: the computer gets the songs itself, and a
-  computer set to Mirror shows no button. On the Companion, *Download to
-  this computer* and *Get it here* became *Keep on this computer*.
+  until then; a card shows the songs coming in. With *Send to (computer)*
+  the computer gets the songs itself, and a computer set to Mirror shows no
+  button. On the Companion, *Get it here* became *Download to this computer*.
 - **Away from home** (remote link): the relay is chosen again after sleep
   and network changes, the connection says which path it took and why,
   the Mac listens on a fixed port (48945) with a port-forward hint, the
@@ -511,6 +510,10 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Changed
 
+- **Plainer words for moving songs** (phone and Companion): **Download** brings a
+  song to the device you're on, **Send to** (your computer) puts it there. "Keep
+  on this phone" used to mean that and also "never remove this"; for a song that
+  is already here it's now **Always keep**.
 - **Music on the go uses less battery** (Android). Away from home, playing
   songs that are on the phone kept the connection to your computer open the
   whole time, and an open connection never lets the mobile radio rest. Now it
@@ -747,6 +750,8 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **Cancel on the Companion's Library page stays cancelled.** The songs used to
+  start again within a minute.
 - **Cancelling downloads from your devices really cancels them** (phone). They
   used to start again by themselves. A song that couldn't be fetched now says why
   and has **Try again**; before, it silently waited until you restarted the app.

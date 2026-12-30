@@ -852,7 +852,7 @@ class CompanionSyncManager extends ChangeNotifier {
   void _endFill() {
     coming.rest();
     _fillCard?.finish(
-      _fillDone == 0 ? '' : 'Kept ${_plural(_fillDone, 'song')} on this phone',
+      _fillDone == 0 ? '' : 'Downloaded ${_plural(_fillDone, 'song')}',
     );
     _fillCard = null;
   }
@@ -893,7 +893,7 @@ class CompanionSyncManager extends ChangeNotifier {
         if (!fromCache.contains(w['uid'])) w,
     ];
     final total = _fillDone + stream.length;
-    // What comes over the link shows as it comes (5.3 H4): Keep on this
+    // What comes over the link shows as it comes (5.3 H4): Download on this
     // phone is what Download was, and a Mirror filling is no secret.
     var streamed = 0, tried = 0;
     _fillCancelled = false;
@@ -915,7 +915,7 @@ class CompanionSyncManager extends ChangeNotifier {
       tried++;
       (_fillCard ??= ProgressNotifier(
         'fill',
-        'Keeping songs on this phone',
+        'Downloading from your devices',
         onCancel: () => unawaited(stopComing()),
         look: transferLook('fill', toComputer: false, live: total >= liveSongs),
       )).update(_fillDone, total, '${_fillDone + 1} of $total');
@@ -1102,7 +1102,7 @@ class CompanionSyncManager extends ChangeNotifier {
       ? KeepWhen.now
       : KeepWhen.freePath;
 
-  /// Keep on this phone (5.3 H4), what Download on a grey song became:
+  /// Download on a grey song (5.3 H4):
   /// marks [uids] and starts the fill, which brings them now over Wi-Fi or
   /// the cable, else when one comes; until then they play by streaming.
   /// Returns when they come.
@@ -4240,13 +4240,13 @@ class CompanionSyncManager extends ChangeNotifier {
   DeviceRole get computerRole => DeviceRole.parse(discoveredServer?['role']);
 
   /// Whether the connected computer keeps every song (Mirror, or Mirror at
-  /// lower res; 5.3 H4): then Keep on it needs no button.
+  /// lower res; 5.3 H4): then Send to it needs no button.
   bool get computerKeepsAll => switch (discoveredServer?['keeps']) {
     'mirror' || 'lower' => true,
     _ => false,
   };
 
-  /// Keep on (computer) (5.3 H4), what Send to the computer became: marks
+  /// Send to (computer) (5.3 H4): marks
   /// the songs of this phone's files [paths] on the connected computer,
   /// which gets them itself, by streaming them from this phone (or any
   /// device that has them) over Wi-Fi or the cable. Says how it went.
@@ -4275,7 +4275,7 @@ class CompanionSyncManager extends ChangeNotifier {
         return '$mac keeps every song: ${marked == 1 ? 'it comes' : 'they come'} '
             'on its own$tail';
       }
-      return 'Keeping ${_plural(marked, 'song')} on $mac · it gets '
+      return 'Sending ${_plural(marked, 'song')} to $mac · it gets '
           '${marked == 1 ? 'it' : 'them'} over Wi-Fi or '
           '${_iphone ? 'Personal Hotspot' : 'the cable'}$tail';
     } on CompanionAuthError {
@@ -4286,7 +4286,7 @@ class CompanionSyncManager extends ChangeNotifier {
       if (e.status == 404) return 'Update Mai An Companion on $mac first';
       return 'Could not reach $mac';
     } catch (e) {
-      debugPrint('Keep on computer failed: $e');
+      debugPrint('Send to computer failed: $e');
       return 'Could not reach $mac';
     }
   }

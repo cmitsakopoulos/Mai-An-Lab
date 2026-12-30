@@ -6,7 +6,7 @@ import 'home.dart';
 import 'peer_fetch.dart';
 
 /// What this computer keeps of the shared library (5.0 D.3): its
-/// [KeepMode], the songs marked "Keep on this computer", and the round that
+/// [KeepMode], the songs marked "Download to this computer", and the round that
 /// brings what that wants and is missing, or holds only below the quality
 /// it asks for (5.3 H3): streamed whole from a device that holds it (another
 /// computer, or the phone while it is connected) and kept from the cache.
@@ -135,8 +135,20 @@ class LibraryLayout {
       onChange?.call();
       if (on) unawaited(fill());
     }
+    // Not wanted any more: one on its way doesn't come after all.
+    if (!on && mode != KeepMode.all) fetches.cancel(uids.toSet());
     return n;
   }
+
+  /// Cancels the songs still to come: their marks go, or the next round
+  /// would bring them again. Returns how many. A mirror has no marks and
+  /// brings every song, so there is nothing to cancel there.
+  int cancelComing() => mode == KeepMode.all
+      ? 0
+      : mark([
+          for (final u in keep)
+            if (!fetches.hasHere(u)) u,
+        ], on: false);
 
   int _rev = 0;
   int get rev => _rev;

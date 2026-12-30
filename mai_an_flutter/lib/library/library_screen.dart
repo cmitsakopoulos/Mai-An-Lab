@@ -80,7 +80,7 @@ class LibraryScreen extends StatefulWidget {
   /// (main.py `switch_to_settings`); null leaves them out.
   final void Function([SettingsPage?])? onOpenSettings;
 
-  /// The Companion manager: Keep on the computer in the menus and the selection
+  /// The Companion manager: Send to the computer in the menus and the selection
   /// bar. Null leaves them out.
   final CompanionSyncManager? sync;
 
@@ -649,7 +649,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     };
   }
 
-  /// Keep on (computer) (5.3 H4): offered unless the computer keeps every
+  /// Send to (computer) (5.3 H4): offered unless the computer keeps every
   /// song already.
   CompanionTarget? get _keepTarget => switch (widget.sync) {
     final s? when !s.computerKeepsAll => companionTarget(s),
@@ -709,8 +709,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ListTile(
                 leading: const Icon(Icons.download_rounded),
                 title: Text(
-                  'Keep ${songsLabel([for (final t in grey)
-                    if (t.canGet) t], _keptAs)} on this phone',
+                  'Download ${songsLabel([for (final t in grey)
+                    if (t.canGet) t], _keptAs)}',
                 ),
                 onTap: () {
                   Navigator.pop(sheet);
@@ -734,7 +734,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             if (target != null)
               ListTile(
                 leading: Icon(target.icon, color: sheet.success),
-                title: Text('Keep Album on ${target.name}'),
+                title: Text('Send Album to ${target.name}'),
                 onTap: () async {
                   Navigator.pop(sheet);
                   final tracks = await browse.albumTracks(a);
@@ -774,7 +774,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
-  /// An artist: Edit, and Keep on this phone for the songs it lacks.
+  /// An artist: Edit, and Download for the songs it lacks.
   void _artistMenu(ArtistRow a) {
     widget.haptics.trigger('long_press');
     final grey = controller.greyOfArtist(a.id);
@@ -795,7 +795,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
   /// A song this phone lacks: where it is, what it weighs, Keep.
   void _greySheet(Track t) {
     final sync = widget.sync;
-    final kept = sync?.keepHere.isKept(t.songUid) ?? false;
+    // Mirror brings every song: there is nothing to ask for, or to cancel.
+    final all = sync?.coming.all ?? false;
+    final kept = !all && (sync?.keepHere.isKept(t.songUid) ?? false);
     showGreySheet(
       context,
       t,
@@ -807,7 +809,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       keep: sync == null || t.songUid == null
           ? null
           : kept
-          ? _keepAction(t)
+          ? () => sync.stopComing([t.songUid!])
           : () => _keepGrey([t]),
       keepWhen: sync == null ? null : keepWhenLabel(sync.keepWhen),
       playsOn: widget.player.value?.computer?.on,
@@ -836,15 +838,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
-  /// "Keep on this phone" (5.0 D.3): marks the song, or unmarks it; a
-  /// marked song comes on its own when this phone keeps what is marked.
+  /// "Always keep on this phone" for a song that is here (5.0 D.3): marks
+  /// it, or unmarks it. Free up space leaves a marked song alone.
   VoidCallback? _keepAction(Track t) {
     final sync = widget.sync, uid = t.songUid;
     if (sync == null || uid == null) return null;
     final on = !sync.keepHere.isKept(uid);
     return () async {
       await sync.keepHere.mark([uid], on: on);
-      _snack(on ? 'Kept on this phone' : 'No longer kept on this phone');
+      _snack(
+        on
+            ? 'Always kept: Free up space leaves it alone'
+            : 'Free up space may remove it now',
+      );
       if (on) unawaited(sync.fillKeep());
     };
   }
@@ -962,7 +968,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
-  /// Keep on (computer) (5.3 H4): no dialog, the result is a snackbar; a
+  /// Send to (computer) (5.3 H4): no dialog, the result is a snackbar; a
   /// selection ends.
   void _send(List<Track> tracks) {
     final sync = widget.sync;
@@ -1060,7 +1066,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
 /// library.py `_selection_bar`: cancel, the count, Select all, and what can be
 /// done with the ticked songs, each with its name. Play, Add to Queue, Add to
-/// Playlist and Keep on the computer (when [sendTarget] is set) are for songs
+/// Playlist and Send to the computer (when [sendTarget] is set) are for songs
 /// here; with nothing ticked but songs this phone lacks, Download is all there
 /// is, and says what it will take.
 class _SelectionBar extends StatelessWidget {
@@ -1115,7 +1121,7 @@ class _SelectionBar extends StatelessWidget {
             children: [
               Expanded(
                 child: Tooltip(
-                  message: 'Keep ${grey.length} on this phone',
+                  message: 'Download ${grey.length} to this phone',
                   child: FilledButton.icon(
                     onPressed: onKeep,
                     style: FilledButton.styleFrom(
@@ -1175,7 +1181,7 @@ class _SelectionBar extends StatelessWidget {
                 SelectionAction(
                   icon: Icons.download_rounded,
                   label: 'Download',
-                  tooltip: 'Keep ${grey.length} on this phone',
+                  tooltip: 'Download ${grey.length} to this phone',
                   onPressed: onKeep,
                 ),
               if (onConvert != null)

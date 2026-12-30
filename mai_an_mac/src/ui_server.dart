@@ -1300,10 +1300,9 @@ class UiServer {
         if (uids.isEmpty) return _bad(req, 'Pick at least one song');
         final n = server.layout.mark(uids, on: b['on'] != false);
         return _ok(req, {'changed': n, ...server.layout.toPage()});
-      // Stops the songs coming here (the fill's fetches).
+      // Cancels the songs coming here.
       case '/api/library/fetch/cancel':
-        server.fetches.cancel();
-        return _ok(req);
+        return _ok(req, {'cancelled': server.layout.cancelComing()});
       // Free up space (5.0 D.5): `check` says how much music is here and
       // how much could go; otherwise files go, longest unplayed first,
       // until `bytes` are freed, each under the last-copy rule.

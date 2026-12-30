@@ -198,9 +198,16 @@ class PeerFetch {
     return n;
   }
 
-  void cancel() {
-    _queue.clear();
-    _replaces.clear();
+  /// The song under way was cancelled: what came of it isn't kept.
+  String? _letGo;
+
+  /// Lets go of the songs [uids] (all of them, when null), the one under way
+  /// too. A song still wanted comes again with the next round.
+  void cancel([Set<String>? uids]) {
+    bool goes(String uid) => uids == null || uids.contains(uid);
+    if (_current case final now? when goes(now)) _letGo = now;
+    _queue.removeWhere(goes);
+    _replaces.removeWhere((uid, _) => goes(uid));
     onChange?.call();
   }
 
@@ -237,6 +244,7 @@ class PeerFetch {
         if (why != null) await Future<void>.delayed(recheck);
         if (why != null || _queue.isEmpty) continue;
         final uid = _current = _queue.removeAt(0);
+        _letGo = null;
         onChange?.call();
         await _one(uid);
         _current = null;
@@ -267,6 +275,7 @@ class PeerFetch {
           if (_phoneWaits() && holders(uid).isEmpty) return;
           final whole =
               await streamIn?.call(uid, again: again != null) ?? false;
+          if (_letGo == uid) return;
           if (!whole) throw const StreamFailed('It did not come whole');
         }
         final kept = await fromCache?.call(uid, destFor(song));
@@ -279,15 +288,16 @@ class PeerFetch {
         done++;
         log?.call(
           from != null
-              ? 'Kept ${_title(uid)} from $from'
+              ? 'Downloaded ${_title(uid)} from $from'
               : again != null
-              ? 'Got ${_title(uid)} again, at a better quality'
-              : 'Got ${_title(uid)}',
+              ? 'Downloaded ${_title(uid)} again, at a better quality'
+              : 'Downloaded ${_title(uid)}',
         );
         return;
       } catch (e) {
         last = e;
       }
+      if (_letGo == uid) return;
       if (StreamRefused.by(last)) {
         // The phone is on mobile data: not a failure, nothing to report.
         _refusedAt = DateTime.now();

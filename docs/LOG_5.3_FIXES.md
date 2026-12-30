@@ -8,7 +8,7 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
-## Moving files between devices (T1–T8, 2026-12-30)
+## Moving files between devices (T1–T10, 2026-12-30)
 
 Asked for: as easy to understand as Spotify, and pretty. Songs a phone lacks
 could only be ticked one tap at a time.
@@ -23,6 +23,8 @@ could only be ticked one tap at a time.
 | T6 | One count and one card for a whole batch, not one per 50 songs, and the library is read again every minute while songs come. | `sync_manager.dart` (`fillKeep`) | all | Shared Dart |
 | T7 | Songs: chips for All, On this phone and Not on this phone, in the place of the tick in Sort (4.5 D10). They scroll away with the list, which is why the bar went then. Not on this phone has a card to download all of it, or what the search found. It isn't remembered: the app opens with one of the other two. | `library_controller.dart` (`LibraryScope`), `library_screen.dart` | all | Shared Dart |
 | T8 | Downloads page: *From your devices*, with the same card, failed songs first and a button for each. The pill over the player opens it. | `lib/downloads/downloads_page.dart`, `lib/ui/activity_pill.dart` | all | Shared Dart |
+| T9 | One set of words: a song that isn't here is **downloaded**, one for the computer is **sent** to it. *Keep on this phone / computer* named both that and the mark Free up space respects; for songs already here it is now *Always keep*. Cancel takes the place of *Stop keeping* for a song on its way. The wire and the marks are the same. | phone `library/*`, `sync/send.dart`, `sync_manager.dart`, `settings/keep_sections.dart`; Companion `ui/page_library.dart`, `page_household.dart`, `page_transfers.dart` | all | Shared Dart |
+| T10 | Companion: Cancel over the Library only emptied the queue, and the next round (each minute) filled it again. It takes the marks of what hasn't come (`cancelComing`), and a song unmarked on its way isn't kept when it lands. No button under Mirror, which has nothing to cancel. | `mai_an_mac/src/layout_here.dart`, `peer_fetch.dart`, `ui_server.dart` | Companion | - |
 
 ## FLAC in an M4A (M34, 2026-12-30)
 

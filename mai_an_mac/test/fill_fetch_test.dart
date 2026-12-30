@@ -1,6 +1,7 @@
 // One fill on the stream path (5.3 H3): PeerFetch streams each song in,
 // keeps it from the cache, waits quietly when the phone says not now, and
 // lets go of a kept copy once a better one is in.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:mai_an_core/catalogue.dart';
@@ -138,6 +139,26 @@ void main() {
     why = null;
     await Future<void>.delayed(const Duration(milliseconds: 60));
     expect((tries, f.waitingNow), (2, null));
+  });
+
+  test('cancelled: the song under way is not kept, the others go on', () async {
+    final gate = Completer<bool>();
+    final f = fetchWith(
+      streamIn: (uid, {again = false}) async =>
+          uid != 's1' || await gate.future,
+    );
+    f.add(['s1', 's2']);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    f.cancel({'s1'});
+    gate.complete(true);
+    await idle(f);
+    expect(File('${tmp.path}/in/s1.flac').existsSync(), isFalse);
+    expect(File('${tmp.path}/in/s2.flac').existsSync(), isTrue);
+    expect((f.done, f.failed.length), (1, 0));
+    // Asked for again, it comes.
+    expect(f.add(['s1']), 1);
+    await idle(f);
+    expect(f.done, 2);
   });
 
   test('the phone on mobile data: songs wait quietly, no failure', () async {

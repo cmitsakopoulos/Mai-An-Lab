@@ -14,7 +14,7 @@ import 'track_menu.dart';
 import '../ui/choice_menu.dart';
 
 /// Songs this phone lacks (4.5): what a tap on a grey row offers, and
-/// Keep on this phone (5.3 H4), which marks them and lets the fill bring
+/// Download (5.3 H4), which marks them and lets the fill bring
 /// them. The sheet says where the song is and what it will weigh here, in the
 /// quality this phone keeps its songs in ([bytesHere]).
 
@@ -78,7 +78,7 @@ String keepWhenLabel(KeepWhen w) => switch (w) {
   KeepWhen.inReach => 'Comes when the computer is in reach',
 };
 
-/// Keep [songs] (grey rows) on this phone (5.3 H4): marks those a
+/// Download [songs] (grey rows) to this phone (5.3 H4): marks those a
 /// connected computer holds and starts the fill. Those that can't come are
 /// left out and said so. [say] shows the outcome; with [quiet] only what the
 /// screen doesn't show already: that they don't come now, or not all of them.
@@ -94,7 +94,7 @@ Future<void> keepGrey(
   ];
   if (missing.isEmpty) return;
   if (sync == null) {
-    say('Pair with your computer to keep songs on this phone.');
+    say('Pair with your computer to download songs from it.');
     return;
   }
   final can = [
@@ -104,7 +104,7 @@ Future<void> keepGrey(
   if (can.isEmpty) {
     say(
       missing.length == 1
-          ? (cannotGet(missing.single) ?? 'It can not be kept here now.')
+          ? (cannotGet(missing.single) ?? 'It can not be downloaded now.')
           : 'None of these are on a computer that is connected.',
     );
     return;
@@ -116,7 +116,7 @@ Future<void> keepGrey(
       ? "'${can.single.title}'"
       : songsLabel(can, sync.keepHere.format);
   say(
-    'Keeping $what on this phone · ${keepWhenLabel(when)}'
+    'Downloading $what · ${keepWhenLabel(when)}'
     '${left > 0 ? ' · $left can not come now' : ''}',
   );
 }
@@ -223,7 +223,7 @@ Future<void> playCopy(
 }
 
 /// What a tap or long press on a grey row opens: where the song is, Play,
-/// Keep on this phone (with what it weighs and [keepWhen], when it comes;
+/// Download (with what it weighs and [keepWhen], when it comes;
 /// Stop keeping when [kept]), Select and (when [delete] is given) Delete
 /// from library. Each action runs after the sheet has closed.
 Future<void> showGreySheet(
@@ -301,12 +301,10 @@ Future<void> showGreySheet(
             if (keep != null)
               ListTile(
                 leading: Icon(
-                  kept ? Icons.push_pin_outlined : Icons.download_rounded,
+                  kept ? Icons.close_rounded : Icons.download_rounded,
                   color: sheet.palette.accent,
                 ),
-                title: Text(
-                  kept ? 'Stop keeping on this phone' : 'Keep on this phone',
-                ),
+                title: Text(kept ? 'Cancel download' : 'Download'),
                 subtitle: Text(
                   kept
                       ? 'Waiting for it · ${keepWhen ?? 'it comes on its own'}'
@@ -325,7 +323,7 @@ Future<void> showGreySheet(
               ),
               title: const Text('Select…'),
               subtitle: Text(
-                'Keep several songs on this phone',
+                'Download several songs at once',
                 style: TextStyle(color: sheet.tones.dim, fontSize: 12),
               ),
               enabled: select != null,
@@ -360,7 +358,7 @@ Future<void> showGreySheet(
 }
 
 /// An artist or a playlist: Edit, and with songs this phone lacks how many,
-/// what they weigh, and Keep on this phone. [songs] are the grey rows; each
+/// what they weigh, and Download. [songs] are the grey rows; each
 /// action runs after the sheet has closed.
 Future<void> showGreyGroupSheet(
   BuildContext context, {
@@ -413,7 +411,7 @@ Future<void> showGreyGroupSheet(
               title: Text(
                 can.isEmpty
                     ? 'Nothing can come now'
-                    : 'Keep ${songsLabel(can)} on this phone',
+                    : 'Download ${songsLabel(can)}',
               ),
               enabled: keep != null && can.isNotEmpty,
               onTap: keep == null || can.isEmpty

@@ -1597,7 +1597,7 @@ void main() {
     });
 
     test(
-      'Keep on this computer from the phone marks songs by uid (5.3 H4)',
+      'Send to the computer from the phone marks songs by uid (5.3 H4)',
       () async {
         final token = await pair();
         final cat = srv.home.catalogue;
@@ -1637,6 +1637,13 @@ void main() {
         );
         expect(off.json['changed'], 1);
         expect(srv.layout.keep, isEmpty);
+
+        // Cancel, over the list: the marks of what hasn't come go, or the
+        // next round would bring it again. A mirror has nothing to cancel.
+        srv.layout.mark([uid], on: true);
+        expect(srv.layout.cancelComing(), 1);
+        expect(srv.layout.keep, isEmpty);
+        expect(srv.layout.cancelComing(), 0);
 
         final anon = await call(
           'POST',

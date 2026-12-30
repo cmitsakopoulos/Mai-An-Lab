@@ -236,14 +236,14 @@ void main() {
       find.textContaining('Comes when the computer is in reach'),
       findsOneWidget,
     );
-    await tester.tap(find.text('Keep on this phone'));
+    await tester.tap(find.widgetWithText(ListTile, 'Download'));
     await settle();
     expect(spy.asked, hasLength(1));
     expect(spy.asked.single.uids, ['u-flac']);
     expect(
       notices,
       noticed(
-        "Keeping 'On the computer' on this phone · Comes on Wi-Fi or the "
+        "Downloading 'On the computer' · Comes on Wi-Fi or the "
         'cable, streams until then',
       ),
     );
@@ -253,7 +253,10 @@ void main() {
     await settle();
     expect(find.textContaining('not connected'), findsWidgets);
     expect(find.textContaining('Connect it to the computer'), findsOneWidget);
-    await tester.tap(find.text('Keep on this phone'), warnIfMissed: false);
+    await tester.tap(
+      find.widgetWithText(ListTile, 'Download'),
+      warnIfMissed: false,
+    );
     await settle();
     expect(spy.asked, hasLength(1));
     await tester.tapAt(const Offset(10, 20)); // out of the sheet
@@ -268,7 +271,7 @@ void main() {
     await tester.tap(find.text('Drive'));
     await tester.pump();
     expect(find.text('2 selected'), findsOneWidget);
-    await tester.tap(find.byTooltip('Keep 2 on this phone'));
+    await tester.tap(find.byTooltip('Download 2 to this phone'));
     await settle();
     expect(spy.asked, hasLength(2));
     // The drive is offline: only the song the Mac can send is asked for.
@@ -434,8 +437,8 @@ void main() {
     // Keep the whole album: only what a Mac can send is marked.
     await tester.longPress(find.text('One'));
     await settle();
-    expect(find.text('Keep 1 song, 29.6 MB on this phone'), findsOneWidget);
-    await tester.tap(find.text('Keep 1 song, 29.6 MB on this phone'));
+    expect(find.text('Download 1 song, 29.6 MB'), findsOneWidget);
+    await tester.tap(find.text('Download 1 song, 29.6 MB'));
     await settle();
     expect(spy.asked.single.uids, ['u-flac']);
 
@@ -449,7 +452,7 @@ void main() {
     await tester.longPress(find.text('Bea'));
     await settle();
     expect(find.text('1 not on this phone'), findsOneWidget);
-    await tester.tap(find.text('Keep 1 song, 11.4 MB on this phone'));
+    await tester.tap(find.text('Download 1 song, 11.4 MB'));
     await settle();
     expect(spy.asked.last.uids, ['u-bea']);
 
@@ -529,24 +532,19 @@ void main() {
     expect(find.text('Drive'), findsOneWidget);
 
     // Keep all: marked in playlist order, what a computer can send.
-    await tester.ensureVisible(
-      find.text('Keep 2 songs, 41.0 MB on this phone'),
-    );
-    await tester.tap(find.text('Keep 2 songs, 41.0 MB on this phone'));
+    await tester.ensureVisible(find.text('Download 2 songs, 41.0 MB'));
+    await tester.tap(find.text('Download 2 songs, 41.0 MB'));
     await settle();
     expect(spy.asked, hasLength(1));
     expect(spy.asked.single.uids, ['u-flac', 'u-bea']);
-    expect(
-      notices,
-      noticed('Keeping 2 songs, 41.0 MB on this phone', containing: true),
-    );
+    expect(notices, noticed('Downloading 2 songs, 41.0 MB', containing: true));
 
     // One song of the section: where it is.
     await tester.ensureVisible(find.text('Only Mac'));
     await tester.tap(find.text('Only Mac'));
     await settle();
     expect(find.text('On Studio computer · Music'), findsWidgets);
-    expect(find.text('Keep on this phone'), findsOneWidget);
+    expect(find.widgetWithText(ListTile, 'Download'), findsOneWidget);
 
     browse.dispose();
     lib.dispose();

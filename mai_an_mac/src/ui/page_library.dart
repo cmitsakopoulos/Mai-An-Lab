@@ -669,7 +669,7 @@ function drawSelbar() {
   for (const id of ['selNext', 'selLast']) { $(id).disabled = !!why; $(id).title = why || ''; }
   if ($('selPull')) {
     const L = (app.S && app.S.layout) || {};
-    $('selPull').title = L.mode === 'all' ? 'This computer keeps every song; a mark keeps it if you switch to Independent' : 'Keep the selected songs on this computer: they come from a device that has them, over Wi-Fi or the cable';
+    $('selPull').title = L.mode === 'all' ? 'This computer mirrors every song: they come on their own' : 'Download the selected songs to this computer, from a device that has them, over Wi-Fi or the cable';
   }
   if ($('selDel')) {
     const canDel = rpcCan(app.S, 'library.delete_tracks');
@@ -682,16 +682,21 @@ function drawSelbar() {
 /// folders or drives, not only the phone's).
 const macHas = row => (row.w || []).some(c => c.k !== 'phone' && c.k !== 'computer');
 
-/// "Keep on this computer" (5.0 D.3, 5.3 H4): marked songs come here on
-/// their own, from whichever device has them (the phone, another computer),
-/// over Wi-Fi or the cable. What "Download to this computer" and "Get it
-/// here" became: one way in.
+/// "Download to this computer" (5.0 D.3, 5.3 H4; it said Keep on for a
+/// while): marked songs come here on their own, from whichever device has
+/// them (the phone, another computer), over Wi-Fi or the cable. For songs
+/// that are here the same mark is "Always keep": Free up space leaves them.
 function keepItem(paths, many) {
   const rows = paths.map(p => LB.rows.find(x => x.p === p)).filter(Boolean);
   const on = rows.length && rows.every(r => r.kp);
   const L = (app.S && app.S.layout) || {};
-  return {label: on ? 'Stop keeping on this computer' : many ? 'Keep ' + nTracks(rows.length) + ' on this computer' : 'Keep on this computer', icon: on ? 'undo' : 'pin',
-    title: L.mode === 'all' ? 'This computer mirrors every song; a mark keeps it if you switch to Independent' : 'Marked songs come here on their own, from a device that has them',
+  if (rows.length && rows.every(macHas)) {
+    return {label: on ? 'Stop always keeping' : 'Always keep on this computer', icon: on ? 'undo' : 'pin',
+      title: 'Free up space leaves songs you always keep alone',
+      run: () => keepHere(paths, !on, many ? null : rows[0])};
+  }
+  return {label: on ? 'Cancel download' : many ? 'Download ' + nTracks(rows.length) + ' to this computer' : 'Download to this computer', icon: on ? 'undo' : 'down',
+    title: L.mode === 'all' ? 'This computer mirrors every song: it comes on its own' : 'From a device that has it, over Wi-Fi or the cable',
     run: () => keepHere(paths, !on, many ? null : rows[0])};
 }
 
@@ -699,15 +704,16 @@ function keepItem(paths, many) {
 async function keepHere(paths, on, row) {
   const r = await post('/api/library/keep', {paths, on});
   if (!r._ok) return;
-  const here = row ? macHas(row) : false;
-  notify(!on ? 'No longer kept here'
+  const rows = row ? [row] : paths.map(p => LB.rows.find(x => x.p === p));
+  const here = rows.length > 0 && rows.every(r => r && macHas(r));
+  notify(!on ? (here ? 'Free up space may remove ' + (paths.length === 1 ? 'it' : 'them') + ' now' : 'Download cancelled')
     : r.mode === 'all' ? 'This computer keeps every song: it comes on its own'
-    : here ? 'Kept here: it is here'
-    : 'Keeping on this computer: it comes over Wi-Fi or the cable, from a device that has it');
+    : here ? 'Always kept: Free up space leaves ' + (paths.length === 1 ? 'it' : 'them') + ' alone'
+    : 'Downloading ' + nTracks(paths.length) + ' to this computer, over Wi-Fi or the cable');
   libraryChanged();
 }
 
-/// Keeps every song of [album] on this computer (5.3 H4).
+/// Downloads every song of [album] to this computer (5.3 H4).
 async function keepAlbumHere(album, artist) {
   if (!album) return;
   const qs = new URLSearchParams({album, artist: artist || '', limit: '200'});
@@ -719,14 +725,23 @@ async function keepAlbumHere(album, artist) {
   await keepHere(paths, true, null);
 }
 
-/// The line under the filters while kept songs come here (from the phone
+async function cancelComing() {
+  const r = await post('/api/library/fetch/cancel');
+  if (!r._ok) return;
+  if (r.cancelled) notify(nTracks(r.cancelled) + (r.cancelled === 1 ? ' is' : ' are') + ' not downloaded after all');
+  libraryChanged();
+}
+
+/// The line under the filters while songs come here (from the phone
 /// or another computer).
 function drawFetch(s) {
   const f = s.fetch || {};
+  // A mirror brings every song: nothing to cancel there.
+  const stop = (s.layout || {}).mode === 'all' ? null : btn('Cancel', cancelComing, 'ghost small');
   fill('libFetch', f.left && f.waiting ? notice('warn', 'disk', nTracks(f.left) + (f.left === 1 ? ' waits: ' : ' wait: ') + f.waiting + '.',
-      btn('Stop', () => post('/api/library/fetch/cancel'), 'ghost small'))
-    : f.left ? notice('acc', 'down', 'Getting ' + nTracks(f.left) + ' here' + (f.current ? ': ' + f.current : '') + '…',
-      btn('Stop', () => post('/api/library/fetch/cancel'), 'ghost small'))
+      stop)
+    : f.left ? notice('acc', 'down', 'Downloading ' + nTracks(f.left) + (f.current ? ': ' + f.current : '') + '…',
+      stop)
     : null);
   // A song that couldn't be got is a notification from the server.
 }
@@ -738,7 +753,7 @@ const missingHere = paths => paths.filter(p => {
   return !(r && macHas(r));
 });
 
-/// The selection bar's Keep: the selected songs this computer lacks.
+/// The selection bar's Download: the selected songs this computer lacks.
 function keepSelection() {
   const paths = missingHere(selPaths());
   if (!paths.length) { notify('This computer has every selected song already'); return; }
@@ -962,7 +977,7 @@ function rowMenu(b, i) {
       icon: 'folder',
       children: [
         keepItem(paths, many),
-        !many && t.al && L.mode !== 'all' ? {label: 'Keep album “' + t.al + '” on this computer', icon: 'folder', title: 'Its songs come here from a device that has them, over Wi-Fi or the cable', run: () => keepAlbumHere(t.al, t.a)} : null,
+        !many && t.al && L.mode !== 'all' ? {label: 'Download album “' + t.al + '” to this computer', icon: 'folder', title: 'Its songs come here from a device that has them, over Wi-Fi or the cable', run: () => keepAlbumHere(t.al, t.a)} : null,
         '-',
         hasMac ? {label: 'Convert…', icon: 'file', run: () => convertCopies(b, paths)} : null,
         !many && t.al ? {label: 'Convert album…', icon: 'disc', run: () => convertGroup(b, {album: t.al, artist: t.aa || t.a})} : null,

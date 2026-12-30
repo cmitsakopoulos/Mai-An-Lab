@@ -1122,7 +1122,7 @@ class _GreySection extends StatelessWidget {
                 child: TextButton.icon(
                   onPressed: () => onKeep(can),
                   icon: const Icon(Icons.download_rounded, size: 18),
-                  label: Text('Keep ${songsLabel(can, format)} on this phone'),
+                  label: Text('Download ${songsLabel(can, format)}'),
                 ),
               ),
             ),
