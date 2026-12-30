@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:mai_an_core/catalogue.dart';
 import 'package:mai_an_core/metadata_objects.dart';
@@ -36,6 +38,7 @@ void main() {
     'tagged.m4a',
     'covered_opus.m4a',
     'tagged_flac.m4a',
+    'fragmented_flac.m4a',
     'id3v24_utf8.mp3',
   ]) {
     test('reads and rewrites $name', () async {
@@ -104,6 +107,20 @@ void main() {
     check();
     await tagFile(f.path, meta);
     check();
+  });
+
+  test('the length of a file in fragments', () {
+    final bytes = File('test/fixtures/fragmented_flac.m4a').readAsBytesSync();
+    int at(String box) => latin1.decode(bytes).indexOf(box);
+    double? length() => TinyTag.get(
+      (File('${tmp.path}/l.m4a')..writeAsBytesSync(bytes)).path,
+    ).duration;
+    expect(length(), 1.0, reason: 'mehd');
+    bytes.setAll(at('mehd'), 'free'.codeUnits);
+    expect(length() ?? 0, 0);
+    // Two seconds in FLAC's own header (the last 32 bits of 36).
+    ByteData.sublistView(bytes).setUint32(at('dfLa') + 26, 88200);
+    expect(length(), 2.0);
   });
 
   test('AAC in an MP4 is still AAC', () {

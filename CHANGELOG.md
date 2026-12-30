@@ -737,7 +737,7 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   shops sell lossless songs as FLAC in an `.m4a` file. They were taken for AAC:
   shown without their quality, never made smaller for a phone or a slow link,
   and not counted as the lossless copy of a song. Now they are FLAC, with their
-  bit depth and rate. The next scan reads the ones already in your library once
+  bit depth, rate and length. The next scan reads the ones already in your library once
   more. AAC and MP3 files stay as they are, as before.
   *(iPhone: untested on a device.)*
 - **The Companion's installer refuses options it doesn't know.** `install.sh`

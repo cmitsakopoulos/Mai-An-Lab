@@ -1290,12 +1290,11 @@ class Catalogue {
       'ELSE l.name END)';
 
   /// Files (of `files`, by its own column names) that may be FLAC in an M4A,
-  /// listed before FLAC there was recognised: no bitrate and no bit depth,
-  /// and too many bytes a second for AAC. A scan reads them again.
+  /// listed before FLAC there was recognised: nothing is known of the sound,
+  /// which AAC and ALAC always tell. A scan reads them again.
   static const maybeFlacWhere =
       "(UPPER(COALESCE(codec, '')) IN ('M4A', 'MP4') "
-      'AND bit_depth IS NULL AND bitrate IS NULL '
-      'AND COALESCE(size * 8.0 / NULLIF(duration, 0), 0) > 500000)';
+      'AND bit_depth IS NULL AND bitrate IS NULL AND sample_rate IS NULL)';
 
   static const staleWhere =
       'f.written_rev < s.meta_rev AND f.origin IS NULL AND NOT EXISTS '

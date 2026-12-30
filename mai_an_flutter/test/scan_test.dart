@@ -179,7 +179,7 @@ void main() {
 
   test('FLAC in an M4A once taken for AAC is read again, once', () async {
     final music = Directory('${dir.path}/m4a')..createSync();
-    for (final n in ['tagged.m4a', 'tagged_flac.m4a']) {
+    for (final n in ['tagged.m4a', 'fragmented_flac.m4a']) {
       File('../mai_an_core/test/fixtures/$n').copySync('${music.path}/$n');
     }
     final path = '${dir.path}/again.db';
@@ -200,7 +200,7 @@ void main() {
         return db
             .select(
               'SELECT codec, bit_depth, sample_rate FROM files '
-              "WHERE path LIKE '%tagged_flac.m4a'",
+              "WHERE path LIKE '%fragmented_flac.m4a'",
             )
             .single
             .values
@@ -211,15 +211,16 @@ void main() {
     }
 
     expect(await scan(), 2);
-    expect(flac(), ['FLAC', 24, 96000]);
+    expect(flac(), ['FLAC', 24, 44100]);
     expect(await scan(), 0);
     // As an older version listed it.
     flac(
       "UPDATE files SET codec = 'M4A', bitrate = NULL, bit_depth = NULL, "
-      "sample_rate = NULL WHERE path LIKE '%tagged_flac.m4a'",
+      "duration = 0, "
+      "sample_rate = NULL WHERE path LIKE '%fragmented_flac.m4a'",
     );
     expect(await scan(), 1);
-    expect(flac(), ['FLAC', 24, 96000]);
+    expect(flac(), ['FLAC', 24, 44100]);
     expect(await scan(), 0);
   });
 

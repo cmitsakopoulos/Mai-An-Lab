@@ -565,6 +565,7 @@ class _MP4 extends TinyTag {
   static Map<String, Object> _combinedTree() => _combined ??= {
     'moov': {
       'mvhd': _parseMvhd,
+      'mvex': {'mehd': _parseMehd},
       'trak': {
         'mdia': {
           'minf': {
@@ -622,6 +623,11 @@ class _MP4 extends TinyTag {
   void _parse(_Fh fh) {
     // Both tags and duration, always (TinyTag.get's defaults).
     _traverseAtoms(fh, _combinedTree());
+    if ((duration ?? 0) <= 0) {
+      final units = _fragments, scale = _timeScale;
+      final d = units > 0 && scale > 0 ? units / scale : _flacLength;
+      if (d > 0) _f['duration'] = d;
+    }
     final d = duration ?? 0;
     if (_rateless && bitrate == null && d > 0 && _soundBytes > 0) {
       _f['bitrate'] = _soundBytes * 8 / d / 1000;
@@ -634,6 +640,12 @@ class _MP4 extends TinyTag {
   /// sound.
   bool _rateless = false;
   int _soundBytes = 0;
+
+  /// A file in fragments (what streaming shops deliver) says 0 for its
+  /// length and has it in `mehd`, in units of [_timeScale] a second; or
+  /// only FLAC's own header has it, in seconds.
+  int _timeScale = 0, _fragments = 0;
+  double _flacLength = 0;
 
   /// (atom type, header size, atom size or null).
   static (Uint8List?, int, int?) _readAtomHeader(_Fh fh) {
@@ -713,6 +725,12 @@ class _MP4 extends TinyTag {
             } else if (fieldname == 'codec') {
               _f['mime_type'] = 'audio/mp4; codecs="$value"';
               _rateless = value == 'opus' || value == 'flac';
+            } else if (fieldname == 'time_scale') {
+              _timeScale = value as int;
+            } else if (fieldname == 'fragments') {
+              _fragments = value as int;
+            } else if (fieldname == 'flac_length') {
+              _flacLength = value as double;
             } else {
               _setField(fieldname, value);
             }
@@ -905,6 +923,8 @@ class _MP4 extends TinyTag {
         if (samplerate > 0) yield ('samplerate', samplerate);
         yield ('channels', ((info >>> 41) & 0x7) + 1);
         yield ('bitdepth', ((info >>> 36) & 0x1F) + 1);
+        final samples = info & ((1 << 36) - 1);
+        if (samplerate > 0) yield ('flac_length', samples / samplerate);
         return;
       }
       at += size;
@@ -928,13 +948,23 @@ class _MP4 extends TinyTag {
     final version = _at(data, 0);
     if (version == 0) {
       final timeScale = _u32be(data, 12);
+      yield ('time_scale', timeScale);
       final duration = _u32be(data, 16);
       if (timeScale > 0) yield ('duration', duration / timeScale);
     } else if (version == 1) {
       final timeScale = _u32be(data, 20);
+      yield ('time_scale', timeScale);
       final duration = _u64be(data, 24);
       if (timeScale > 0) yield ('duration', duration / timeScale);
     }
+  }
+
+  /// The length of a file in fragments, all of them together.
+  static Iterable<_Field> _parseMehd(Uint8List data) sync* {
+    if (data.length < 8) return;
+    final long = _at(data, 0) == 1;
+    if (long && data.length < 12) return;
+    yield ('fragments', long ? _u64be(data, 4) : _u32be(data, 4));
   }
 }
 
