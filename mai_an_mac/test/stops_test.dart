@@ -63,16 +63,21 @@ void main() {
   });
   const soon = Duration(seconds: 20);
 
-  test('maian quit waits for the end; again says it is not running', () async {
-    final (p, said) = await _serve();
-    await _up(said);
-    final (code, text) = await _quit();
-    expect(code, 0, reason: text);
-    expect(text, contains('Stopped.'));
-    // Already gone when quit says so.
-    expect(await p.exitCode.timeout(const Duration(seconds: 1)), 0);
-    expect((await _quit('stop')).$2, contains('not running'));
-  });
+  test(
+    'maian quit waits for the end; again says it is not running',
+    () async {
+      final (p, said) = await _serve();
+      await _up(said);
+      final (code, text) = await _quit();
+      expect(code, 0, reason: text);
+      expect(text, contains('Stopped.'));
+      // Already gone when quit says so.
+      expect(await p.exitCode.timeout(const Duration(seconds: 1)), 0);
+      expect((await _quit('stop')).$2, contains('not running'));
+      // The first test here also waits for the program to be compiled.
+    },
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
 
   test('its port file is gone: quit still finds it', () async {
     final (p, said) = await _serve();

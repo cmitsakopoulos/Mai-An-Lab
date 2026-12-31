@@ -299,7 +299,8 @@ void main() {
           reason: 'Keep on this phone brought nothing:\n$out',
         );
         await m.fillKeep();
-        expect(m.coming.running, isFalse);
+        // The file is there a moment before the round that brought it is over.
+        await _until(() => !m.coming.running, reason: 'still coming:\n$out');
         expect(m.coming.failed, isEmpty);
         expect(host.q.items, isEmpty, reason: 'still no transfer');
         expect(
@@ -346,6 +347,7 @@ void main() {
         "AND COALESCE(f.origin, '') != 'mirror'",
       );
 
+      await m.keepHere.setFormat(FormatProfile.original);
       await m.keepHere.setMode(KeepMode.all);
       expect(await m.fillKeep(), 1, reason: '$out');
       expect(files().single.path, endsWith('.flac'));
