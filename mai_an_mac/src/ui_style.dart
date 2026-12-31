@@ -815,16 +815,36 @@ section[data-page=search]{--search-soulseek:var(--search-soulseek-shared,#9ddabb
 #searchViewBar .seg button{white-space:normal}
 #searchProgress{margin-bottom:10px}
 .search-banner{padding:0 4px;min-height:28px}
-.search-banner.busy{padding:8px 12px;border:1px solid color-mix(in srgb,var(--accent) 42%,var(--line2));border-radius:12px}
-.search-banner .bar{margin-bottom:5px}
+.search-banner .bar{height:2px;margin-bottom:6px}
 .search-banner .bar i{background:var(--accent)}
-.search-better{padding:4px 10px;margin-bottom:8px}
+.search-better{padding:4px 10px;margin-bottom:8px;animation:came .3s ease-out}
 .search-better svg{width:16px;color:var(--accent)}
 #searchBody{padding-bottom:24px}
 .search-list.card{padding:0;overflow:hidden}
 .search-list>.search-result,.search-list>.search-branch{border-bottom:1px solid var(--line)}
 .search-list>.search-result:last-child,.search-list>.search-branch:last-child{border-bottom:0}
-.search-result{min-height:60px;padding:10px 12px;display:flex;align-items:center;gap:10px;scroll-margin-top:70px}
+.search-result{min-height:68px;padding:8px 12px;display:flex;align-items:center;gap:12px;scroll-margin-top:70px;transition:background-color .15s}
+.search-list>.search-result:hover,.search-branch:not(.open)>.search-result:hover{background:color-mix(in srgb,var(--ink) 4%,transparent)}
+.search-result.song{min-height:48px;padding-block:4px}
+.search-result.song .search-title{font-size:14.5px}
+.search-result.song:hover{background:color-mix(in srgb,var(--ink) 5%,transparent);border-radius:10px}
+.search-art{position:relative;flex:none;width:52px;height:52px}
+.search-art>.cover{width:100%;height:100%;border-radius:8px;transition:transform .2s ease-out}
+.search-result:hover .search-art>.cover{transform:scale(1.04)}
+.cover.fresh>img{animation:fade .35s ease-out}
+.search-art .search-owned{position:absolute;right:-5px;bottom:-5px;width:18px;height:18px;border-radius:50%;display:grid;place-items:center;background:var(--ok);box-shadow:0 0 0 2px var(--card)}
+.search-result .search-art .search-owned svg{width:11px;height:11px;stroke-width:3;color:#04130a}
+.search-no{flex:none;width:52px;text-align:center;color:var(--mute);font-size:13px;display:grid;place-items:center}
+/* Results arrive one after the other; the rows that wait for them breathe in
+   steps, which costs a computer without a graphics card little. */
+.came{animation:came .34s cubic-bezier(.2,.8,.2,1) backwards;animation-delay:calc(var(--i)*28ms)}
+@keyframes came{from{opacity:0;transform:translateY(10px)}}
+.search-waiting .search-result{animation:waits 1.6s steps(8) infinite;animation-delay:calc(var(--i)*-180ms)}
+.search-waiting .search-result:hover{background:none}
+.search-waiting .search-art,.search-waiting i{background:var(--card3);border-radius:8px}
+.search-waiting i{display:block;height:11px;border-radius:5px}
+.search-waiting i+i{height:9px;margin-top:8px;opacity:.7}
+@keyframes waits{0%,100%{opacity:.75}50%{opacity:.3}}
 .search-result .search-line{display:block;line-height:1.35}
 .search-result .search-title{font-size:15.5px;font-weight:600;line-height:1.3}
 .search-result .search-sub{font-size:13px;font-weight:450;line-height:1.35}
@@ -833,6 +853,7 @@ section[data-page=search]{--search-soulseek:var(--search-soulseek-shared,#9ddabb
 .search-local-list .item .t{font-size:15.5px;font-weight:600}
 .search-local-list .item .s{font-size:13px}
 .search-result svg{width:16px;height:16px;flex:none}
+.search-branch>.search-result{padding-block:0}
 .search-result .search-end{gap:4px;flex-wrap:nowrap;justify-content:flex-end;flex:none}
 .search-result .search-end button{padding:4px 6px}
 .search-result .search-format{font-size:10px;font-weight:750;min-width:42px;text-align:center;border-radius:6px;padding:2px 5px;
@@ -844,8 +865,9 @@ section[data-page=search]{--search-soulseek:var(--search-soulseek-shared,#9ddabb
 .search-result.problem{background:color-mix(in srgb,var(--bad) 10%,var(--card))}
 .search-result .problem{color:var(--search-danger)}
 .search-result .dot{width:7px;height:7px}
+.search-end>.dot{margin:0 6px 0 8px}
 .search-result .dot.free{background:var(--ok)} .search-result .dot.queued{background:var(--warn)}
-.search-result .search-toggle{display:flex;gap:9px;align-items:center;text-align:left;min-width:0;flex:1;padding:2px 0}
+.search-result .search-toggle{display:flex;gap:12px;align-items:center;text-align:left;min-width:0;flex:1;padding:2px 0}
 .search-result .search-toggle{color:var(--ink)}
 .search-folder-note{padding:8px 12px}
 .search-toggle .chevron{transform:rotate(-90deg);transition:transform 220ms ease-out}
@@ -855,9 +877,10 @@ section[data-page=search]{--search-soulseek:var(--search-soulseek-shared,#9ddabb
 .search-branch.open{background:color-mix(in srgb,var(--accent) 5%,var(--card2));border-radius:12px;margin:8px 6px;border:1px solid var(--line2)}
 .search-children-wrap{display:grid;grid-template-rows:0fr;transition:grid-template-rows 220ms ease-out}
 .search-branch.open>.search-children-wrap{grid-template-rows:1fr}
-.search-children{overflow:hidden;padding-left:12px}
+.search-children{overflow:hidden}
 .search-sentinel{height:1px}
 .search-get{padding:6px 10px 10px;display:flex;justify-content:flex-end}
+.search-get button{min-width:0;white-space:normal;text-align:left}
 .search-progress-ring{display:grid;place-items:center;width:29px;height:29px;min-width:29px;padding:0!important;border-radius:50%;
   background:radial-gradient(closest-side,var(--card) 80%,transparent 86%),conic-gradient(var(--accent) var(--progress),var(--line2) 0)}
 #searchActivity{position:sticky;bottom:16px;z-index:12;margin:12px 0 0 auto;width:fit-content;display:inline-flex;align-items:center;gap:0;padding:2px;border:1px solid var(--line2);border-radius:999px;background:var(--card);box-shadow:0 4px 16px rgba(0,0,0,.22)}
@@ -879,9 +902,9 @@ section[data-page=search]{--search-soulseek:var(--search-soulseek-shared,#9ddabb
 .search-get-options label{display:flex;align-items:center;gap:8px;padding:5px 0}
 .search-get-options fieldset{margin:0 0 12px;border:1px solid var(--line2);border-radius:10px}
 .search-get-options input{accent-color:var(--accent)}
-@media (max-width:560px){.search-result{gap:6px;padding-inline:6px}.search-children{padding-left:8px}}
+@media (max-width:560px){.search-result{gap:8px;padding-inline:8px}.search-result .search-toggle{gap:8px}.search-children{padding-left:0}.search-art{width:42px;height:42px}.search-no{width:28px}}
 @media (max-width:860px){}
-@media (prefers-reduced-motion:reduce){.search-toggle .chevron,.search-branch,.search-children-wrap{transition:none}}
+@media (prefers-reduced-motion:reduce){.search-toggle .chevron,.search-branch,.search-children-wrap,.search-art>.cover{transition:none}.came,.search-better,.search-waiting .search-result,.cover.fresh>img{animation:none}}
 .src-pop{width:300px;max-width:calc(100vw - 16px)}
 .src-pop .mi{align-items:flex-start}
 .src-pop .mi span{white-space:normal;overflow:visible;text-overflow:clip;min-width:0}

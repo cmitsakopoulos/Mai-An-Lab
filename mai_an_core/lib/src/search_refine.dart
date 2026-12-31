@@ -280,7 +280,14 @@ class SearchRefine {
     num n(Object? v) => v is num ? v : 0;
     return switch (sort) {
       SearchSort.relevance => const [],
-      SearchSort.title => _text(s(m['ui_title'] ?? m['name'])),
+      // By the name the row shows, where it was read out of a folder's.
+      SearchSort.title => _text(
+        s(switch (m['about']) {
+          {'title': final Object t} => t,
+          {'album': final Object a} => a,
+          _ => m['ui_title'] ?? m['name'],
+        }),
+      ),
       SearchSort.artist => [
         ..._text(s(m['artist'] ?? m['ui_subtitle'])),
         ..._text(s(m['ui_title'] ?? m['name'])),

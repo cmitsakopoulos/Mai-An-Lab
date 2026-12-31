@@ -15,7 +15,7 @@ import {app} from '/js/state.js';
 const H = {'x-maian': '1', 'content-type': 'application/json'};
 const NULL_MS = 120000;
 
-export function coverUrl(key) { return '/api/now/art?key=' + encodeURIComponent(key); }
+export function coverUrl(key) { return key[0] === '/' ? key : '/api/now/art?key=' + encodeURIComponent(key); }
 
 // Batches lookups by id (a track path, or an artist name) to [url], which
 // answers {covers: {id: key | null}}.
@@ -68,6 +68,8 @@ function resolver(url, field, per) {
 
 const albums = resolver('/api/covers', 'paths', 200);
 const artists = resolver('/api/artists', 'names', 20);
+// Few at a time: these may be looked up online, one after the other.
+const results = resolver('/api/search/covers', 'albums', 2);
 const known = albums.known;
 const cached = albums.cached;
 
@@ -166,6 +168,17 @@ export function coverArt(path, {seed = '', size = null, cls = '', round = null, 
   if (c !== undefined) show(c);
   else if (path && !lazy) coverKey(path).then(show);
   else if (path) whenSeen(box, () => coverKey(path).then(show));
+  return box;
+}
+
+/// The cover of an album Soulseek found, by its [artist] and name: the
+/// library's own, or one looked up online (search_covers.dart).
+export function resultCover(artist, album, seed) {
+  const box = el('div', {class: 'cover'}, placeholder(seed || album || '')), id = artist && album ? artist + '\n' + album : '';
+  box.dataset.pic = 'f:' + id + '|' + seed;
+  const c = id ? results.cached(id) : null;
+  if (c !== undefined) put(box, c);
+  else whenSeen(box, () => results.lookup(id).then(key => { box.classList.add('fresh'); put(box, key); }));
   return box;
 }
 

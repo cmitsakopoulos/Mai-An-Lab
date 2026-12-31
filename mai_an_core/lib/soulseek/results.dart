@@ -53,6 +53,24 @@ class SoulseekResultSet {
   final _tracks = <String, Map<String, Object?>>{};
   final _folders = <String, Map<String, Object?>>{};
   final _folderFiles = <String, List<Map<String, Object?>>>{};
+  final _read = <String, SharedAlbum>{};
+
+  /// What the row [m] shows: the names read out of the folder [f] is in.
+  void _name(Map<String, Object?> m, SoulseekFile f) {
+    var at = _read[f.folder] ??= readSharedFolder(f.folder);
+    String? title;
+    if (m['media_type'] == 'track') {
+      (:title, of: at) = readSharedSong('${m['ui_title']}', at);
+    }
+    m['about'] = {
+      'title': ?title,
+      'album': at.album,
+      'artist': at.artist,
+      'year': at.year,
+      'disc': ?at.disc,
+    };
+  }
+
   int _responses = 0;
 
   // The sorted lists, until the next [add]. The page asks for them a few
@@ -105,9 +123,14 @@ class SoulseekResultSet {
       if (_tracks.containsKey(id)) continue;
       final track = _track(r, f);
       _stamp(track);
+      _name(track, f);
       _tracks[id] = track;
       final key = '${r.username}|${f.folder}';
-      final folder = _folders.putIfAbsent(key, () => _folder(r, f, key));
+      final folder = _folders.putIfAbsent(key, () {
+        final m = _folder(r, f, key);
+        _name(m, f);
+        return m;
+      });
       final files = _folderFiles.putIfAbsent(key, () => []);
       files.add(track);
       final owned =

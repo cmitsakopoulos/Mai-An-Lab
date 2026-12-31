@@ -424,7 +424,7 @@ const uiHtml = r'''<!doctype html>
         <div class="opt" style="border-top:0"><div><div class="t">Library sort</div><div class="x">How songs are sorted, on all your devices.</div></div><select id="shSort" aria-label="Library sort"></select></div>
       </div>
       <div class="card" data-block="facts" data-group="metadata" data-keywords="metadata fill missing details year genre isrc cover covers musicbrainz lookup tags">
-        <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Fill in missing details</div><div class="x" id="factsSay">Looks up what your songs lack, like the year, genre or cover.</div></div><span class="switch"><input type="checkbox" id="factsOn"><span></span></span></label>
+        <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Fill in missing details</div><div class="x" id="factsSay">Looks up what your songs lack, like the year, genre or cover, and covers for search results.</div></div><span class="switch"><input type="checkbox" id="factsOn"><span></span></span></label>
         <div class="opt"><div><div class="t">What was found</div><div class="x">Tracks, albums and artists, with what is still missing.</div></div><button class="ghost" id="setOpenMeta">Open Metadata</button></div>
       </div>
       <div class="card" data-block="general" data-group="mac" data-keywords="notifications login startup launch">

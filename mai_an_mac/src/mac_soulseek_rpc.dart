@@ -286,6 +286,7 @@ class MacSoulseekRpc {
       refineFromWire(p['refine'], source: '${p['source'] ?? 'soulseek'}'),
       view: '${p['view'] ?? 'all'}',
       tier: _tier(p['tier']),
+      most: mostFromWire(p['most']),
     );
     if (rows == null) {
       throw const _Fail(
@@ -321,6 +322,7 @@ class MacSoulseekRpc {
       final refine = refineFromWire(p['refine'], source: 'soulseek');
       final view = '${p['view'] ?? 'files'}';
       final tier = _tier(p['tier']);
+      final most = mostFromWire(p['most']);
       var responses = 0, files = 0;
       Timer? rowsTimer;
       void emitRows() {
@@ -328,7 +330,7 @@ class MacSoulseekRpc {
         if (stop.isCompleted) return;
         emit(id, {
           'kind': 'rows',
-          ...?ranked.rows(id, refine, view: view, tier: tier),
+          ...?ranked.rows(id, refine, view: view, tier: tier, most: most),
         });
       }
 

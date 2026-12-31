@@ -13,7 +13,7 @@ import {
 } from '/js/soulseek.js';
 import {recentSearches, rememberSearch, completionFor, matchingRecent, ghostText, recentRow} from '/js/suggest.js';
 import {confirmPrompt, openSheet} from '/js/components.js';
-import {artistArt, coverArt} from '/js/covers.js';
+import {artistArt, coverArt, resultCover} from '/js/covers.js';
 import {tile, releaseTiles} from '/js/pages/home.js';
 
 const SR = {
@@ -95,12 +95,33 @@ const filterCount = () => [RF.sort !== 'relevance', SR.filterText.trim(), RF.hid
 
 const rowKey = it => it.group_id || String(it.id ?? it.filename ?? it.folder);
 
+// A folder comes with its songs in short (RankedSearches): what they share is
+// the folder's, or the person's who has it.
+function wholeRow(row) {
+  if (!row.songs) return row;
+  const files = from => (from.songs || []).map(({title, owned, ...f}) => {
+    const cut = Math.max(f.filename.lastIndexOf('\\'), f.filename.lastIndexOf('/')), basename = f.filename.slice(cut + 1), dot = basename.lastIndexOf('.');
+    const extension = dot < 0 ? '' : basename.slice(dot + 1).toLowerCase();
+    return {media_type: 'track', id: from.username + '|' + f.filename, username: from.username, filename: f.filename, size: f.size,
+      free_slot: from.free_slot, queue_length: from.queue_length, upload_speed: from.upload_speed, is_in_library: !!owned,
+      about: {...row.about, title}, file: {isLossless: false, isVbr: false, ...f, basename, folder: f.filename.slice(0, Math.max(cut, 0)), extension}};
+  });
+  return {...row, files: files(row), sources: (row.sources || []).map(s => s.songs ? {...s, files: files(s)} : s)};
+}
+
 /// Takes [data] as the rows for the choices [key]. While answers still come
 /// in, or once you have scrolled, the rows on the page keep their place and
 /// better ones wait behind "N better matches" (the phone's StableOrder).
 function acceptRows(data, key) {
-  const ids = (data.rows || []).map(rowKey);
+  data.rows = (data.rows || []).map(wholeRow);
+  const ids = data.rows.map(rowKey);
   const hold = key === SR.rowsKey && SR.stable.length && (SR.searchId || SR.scrolled);
+  // Only the first rows were sent: one on the page that is not among them is
+  // further down now, not gone.
+  if (hold && data.shown > ids.length) {
+    const sent = new Set(ids);
+    for (const row of visibleRows()) if (!sent.has(rowKey(row))) { data.rows.push(row); ids.push(rowKey(row)); }
+  }
   if (!hold) {
     SR.stable = ids;
     SR.better = 0;
@@ -137,7 +158,7 @@ async function loadRows() {
   const seq = ++rowsAsked, key = rowsKey();
   const late = () => SR.rowsFor !== id || seq < rowsTaken || key !== rowsKey();
   try {
-    const res = await rpcCall('search.rows', {searchId: id, source: 'soulseek', view: wantedView(), refine: refineWire()}, {timeoutMs: 15000});
+    const res = await rpcCall('search.rows', {searchId: id, source: 'soulseek', view: wantedView(), refine: refineWire(), most: mostRows()}, {timeoutMs: 15000});
     if (late()) return;
     rowsTaken = seq;
     acceptRows(res, key);
@@ -212,7 +233,7 @@ async function runSearch() {
   window.scrollTo(0, 0);
   draw();
   try {
-    const res = await slskCall('soulseek.search', {query: q, rows: true, view: wantedView(), refine: refineWire()}, {timeoutMs: 55000, id});
+    const res = await slskCall('soulseek.search', {query: q, rows: true, view: wantedView(), refine: refineWire(), most: mostRows()}, {timeoutMs: 55000, id});
     takeState(res?.soulseek);
   } catch (e) {
     if (SR.searchId === id && e.code !== 'cancelled') SR.error = e.message || 'The Soulseek search failed';
@@ -274,7 +295,16 @@ function landing() {
 
 const resultKind = it => it.media_type || (it.files ? 'album' : 'track');
 const folderName = f => String(f || '').split(/[\\/]/).filter(Boolean).pop() || f || 'Folder';
-const resultTitle = it => it.ui_title || it.title || it.name || it.file?.basename || folderName(it.folder);
+// The names read out of the folder it is shared in (shared_name.dart); a phone
+// before 5.3's last builds sends none, and the row shows what it did.
+const resultAlbum = it => it.about?.album ? it.about.album + (it.about.disc ? ' · CD ' + it.about.disc : '') : '';
+const resultTitle = it => (resultKind(it) === 'track' ? it.about?.title : resultAlbum(it))
+  || it.ui_title || it.title || it.name || it.file?.basename || folderName(it.folder);
+const resultBy = it => it.about ? it.about.artist : it.ui_subtitle || it.artist;
+const resultArt = it => resultCover(it.about?.artist || it.artist || '', it.about?.album || it.album || (resultKind(it) === 'track' ? '' : it.name) || '',
+  it.about?.album || resultTitle(it));
+// The name it is really shared under.
+const sharedAs = it => it.file?.filename || it.filename || it.folder || resultTitle(it);
 const resultKey = it => `${resultKind(it)}:${rowKey(it)}`;
 const sourceEntries = it => it.sources?.length ? it.sources : [it];
 const sourceChoice = it => sourceEntries(it).find(peer => peer.username === SR.sourceChoices.get(resultKey(it)))
@@ -574,7 +604,7 @@ function resultDetails(it, parent) {
   const sheet = openSheet({title: branch ? 'Folder details' : 'Track details', subtitle: resultTitle(it),
     body: el('div', {class: 'stack'},
       el('div', {class: 'card'}, el('b', {}, resultTitle(it)),
-        el('p', {class: 'small mute'}, [it.ui_subtitle || it.artist, it.size ? size(it.size) : null, duration ? mmss(duration) : null].filter(Boolean).join(' · ')),
+        el('p', {class: 'small mute'}, [resultBy(it), it.about?.year, it.size ? size(it.size) : null, duration ? mmss(duration) : null].filter(Boolean).join(' · ')),
         el('div', {class: 'row'}, formatBadge(it), el('span', {class: 'small mute'}, `${sourceEntries(it).length} source${sourceEntries(it).length === 1 ? '' : 's'} · ${peer.username}`))),
       el('div', {class: 'stack search-menu'},
         action(getLabel(tier, device, branch ? 'Get album' : 'Get'), 'down', () => { sheet.close(); openGet([it]); }),
@@ -588,12 +618,16 @@ function facts(it, parent) {
   const branch = resultKind(it) !== 'track';
   const sources = it.source_count || sourceEntries(it).length;
   const from = parent ? null : sources + (sources === 1 ? ' source' : ' sources');
-  if (!branch) return [parent ? null : it.ui_subtitle || it.artist, ...(it.file ? fileSpecs(it.file).slice(1) : []), from];
+  if (!branch) return [...(parent ? [] : it.about ? [it.about.artist, it.about.album] : [resultBy(it)]), ...(it.file ? fileSpecs(it.file).slice(1) : []), from];
   const F = wholeFolder(it), n = matchedRows(it, sourceChoice(it)).length;
-  return [it.ui_subtitle || it.artist, F?.files ? songs(F.files.length) : songs(n).replace(' ', ' matching '), from,
+  return [resultBy(it), it.about?.year, F?.files ? songs(F.files.length) : songs(n).replace(' ', ' matching '), from,
     // With one or two matches the numbers missing say nothing about the album.
     !F?.files && it.incomplete && n > 2 ? 'Incomplete' : null];
 }
+
+// A song's place in its album, as its file says.
+const songNo = it => (/^\s*[A-Da-d]?(\d{1,3})(?!\d)/.exec(it.file?.basename || '') || / - (\d{1,3}) - /.exec(it.file?.basename || '') || [])[1]?.replace(/^0+(?=\d)/, '') || '';
+const formatOf = it => formatBadge(it)?.textContent || '';
 
 function renderResult(it, parent = null) {
   const key = resultKey(it), title = resultTitle(it);
@@ -605,23 +639,28 @@ function renderResult(it, parent = null) {
   const problem = message.tone === 'problem';
   const progress = transfer?.state === 'transferring' ? Math.max(0, Math.min(100, Math.round(100 * (transfer.bytes || 0) / (transfer.size || 1)))) : null;
   const [presence, presenceLabel] = availability(sourceChoice(it));
-  const label = el('span', {class: 'grow', style: 'min-width:0'}, el('b', {class: 'search-line search-title ell', title}, title),
+  const label = el('span', {class: 'grow', style: 'min-width:0'}, el('b', {class: 'search-line search-title ell', title: sharedAs(it)}, title),
     el('span', {class: 'search-line search-sub ell ' + (problem ? 'problem' : 'mute')}, message.line || facts(it, parent).filter(Boolean).join(' · ')));
   const details = () => resultDetails(it, parent);
-  const badge = formatBadge(it) || icon(branch ? 'disc' : 'note');
+  const owned = it.is_in_library || it.owned_badge ? el('span', {class: 'search-owned', title: it.owned_badge || 'In your library', role: 'img', 'aria-label': it.owned_badge || 'In your library'}, icon('check')) : null;
+  // In an open album a song has its number, and its format only where it differs.
+  const lead = parent ? el('span', {class: 'search-no num', 'aria-hidden': 'true'}, songNo(it) || icon('note'))
+    : el('span', {class: 'search-art'}, resultArt(it), owned);
+  const badge = parent && formatOf(it) === formatOf(parent) ? null : formatBadge(it);
+  const dot = parent ? null : el('span', {class: 'dot ' + presence, title: presenceLabel, role: 'img', 'aria-label': presenceLabel});
   const row = el('div', {class: ['search-result', open && 'open', selected && 'selected', problem && 'problem'].filter(Boolean).join(' '),
     'data-result': key, oncontextmenu: e => { e.preventDefault(); details(); }},
     SR.selecting ? el('input', {type: 'checkbox', checked: selected, 'aria-label': 'Select ' + title, onchange: e => selectionToggle(it, e.target.checked)}) : null,
-    branch ? el('button', {class: 'ghost search-toggle', 'aria-expanded': String(open), onclick: () => toggleBranch(it)}, badge, label, el('span', {class: 'chevron'}, icon('chev')))
-      : [badge, label],
+    branch ? el('button', {class: 'ghost search-toggle', 'aria-expanded': String(open), onclick: () => toggleBranch(it)}, lead, label, badge, dot, el('span', {class: 'chevron'}, icon('chev')))
+      : [lead, label],
     !SR.selecting ? el('div', {class: 'row search-end'},
-      it.is_in_library || it.owned_badge ? el('span', {class: 'search-owned', title: it.owned_badge || 'In your library', 'aria-label': it.owned_badge || 'In your library'}, icon('check')) : null,
-      parent ? null : el('span', {class: 'dot ' + presence, title: presenceLabel, role: 'img', 'aria-label': presenceLabel}),
+      ...(branch ? [] : [parent ? owned : null, badge, dot]),
       recoveryButton(transfer),
       !branch && progress !== null ? el('button', {class: 'search-progress-ring', style: '--progress:' + progress + '%',
         'aria-label': `Download progress, ${progress}%`, title: progress + '%', onclick: () => go('downloads')}, icon('down')) : null,
       !branch && progress === null && !problem ? el('button', {class: 'ghost icon', title: 'Get ' + title, 'aria-label': 'Get ' + title, onclick: () => openGet([it])}, icon('down')) : null,
       el('button', {class: 'ghost icon', title: 'More for ' + title, 'aria-label': 'More for ' + title, onclick: details}, icon('more'))) : null);
+  if (parent) row.classList.add('song');
   if (!branch) return row;
   const F = wholeFolder(it);
   const {tier, device} = downloadOptions();
@@ -659,6 +698,35 @@ function syncChildren(parent, kids) {
   }
 }
 
+const calm = matchMedia('(prefers-reduced-motion:reduce)');
+
+// Rows that change places slide to the new one; only what is on screen.
+function slideRows(card, change) {
+  const was = new Map();
+  if (!calm.matches) for (const row of card.children) {
+    const y = row.getBoundingClientRect().top;
+    if (y > innerHeight) break;
+    if (row._rk) was.set(row, y);
+  }
+  const order = [...was.keys()];
+  change();
+  const now = order.filter(row => row.isConnected);
+  // Nothing passed anything else: the rows are where they were.
+  const kids = [...card.children];
+  if (!now.some((row, i) => kids[i] !== row)) return;
+  for (const row of now) {
+    const by = was.get(row) - row.getBoundingClientRect().top;
+    if (Math.abs(by) > 1) row.animate([{transform: `translateY(${by}px)`}, {transform: 'none'}], {duration: 320, easing: 'cubic-bezier(.2,.8,.2,1)'});
+  }
+}
+
+/// While nobody has answered yet: the rows to come, as on the phone.
+function waitingRows() {
+  return el('div', {class: 'card search-list search-waiting', 'aria-hidden': 'true'}, Array.from({length: 7}, (_, i) =>
+    el('div', {class: 'search-result', style: `--i:${i}`}, el('span', {class: 'search-art'}), el('span', {class: 'grow'},
+      el('i', {style: `width:${[34, 26, 41, 22, 37, 29, 24][i]}%`}), el('i', {style: `width:${[20, 24, 17, 22, 15, 21, 18][i]}%`})))));
+}
+
 function reconcileResultCard(existingCard, list, capKey) {
   const card = existingCard || el('div', {class: 'card search-list', 'data-keyed-list': capKey});
   const n = SR.showN[capKey] || SHOW_STEP;
@@ -668,12 +736,21 @@ function reconcileResultCard(existingCard, list, capKey) {
     if (node._rk) byKey.set(node._rk, node);
   }
   const nextNodes = [];
+  let came = 0;
   for (const it of shown) {
     const k = resultKey(it);
     const sig = resultSignature(it);
     let node = byKey.get(k);
     if (!node || node._sig !== sig) {
       const fresh = renderResult(it);
+      // The same picture stays, so it never blinks.
+      const art = node?.querySelector('.search-art>.cover'), next = fresh.querySelector('.search-art>.cover');
+      if (art && next && art.dataset.pic === next.dataset.pic) next.replaceWith(art);
+      if (!node) {
+        fresh.classList.add('came');
+        fresh.style.setProperty('--i', Math.min(came++, 10));
+        fresh.addEventListener('animationend', e => { if (e.target === fresh) fresh.classList.remove('came'); });
+      }
       if (node && node.classList.contains('search-branch') && fresh.classList.contains('search-branch')) {
         // Keep the branch & grid wrapper in place so grid-template-rows animates (F9).
         node.firstElementChild.replaceWith(fresh.firstElementChild);
@@ -690,7 +767,7 @@ function reconcileResultCard(existingCard, list, capKey) {
     }
     nextNodes.push(node);
   }
-  if (list.length > n) {
+  if (list.length > n || SR.rows.shown > list.length) {
     let sentinel = card.querySelector('.search-sentinel');
     if (!sentinel || sentinel.dataset.revealKey !== capKey) {
       sentinel = el('div', {class: 'search-sentinel', 'data-reveal-key': capKey, 'aria-hidden': 'true'});
@@ -698,12 +775,14 @@ function reconcileResultCard(existingCard, list, capKey) {
     }
     nextNodes.push(sentinel);
   }
-  syncChildren(card, nextNodes);
+  slideRows(card, () => syncChildren(card, nextNodes));
   return card;
 }
 
 // Reveal-on-scroll (F10): no "Show more" button and no remaining count.
-const SHOW_STEP = 200;
+const SHOW_STEP = 100;
+// A step more than the page shows, so scrolling on rarely waits.
+const mostRows = () => (SR.showN[wantedView()] || SHOW_STEP) + SHOW_STEP;
 const revealObserver = typeof IntersectionObserver !== 'undefined'
   ? new IntersectionObserver(entries => {
       for (const entry of entries) {
@@ -713,6 +792,7 @@ const revealObserver = typeof IntersectionObserver !== 'undefined'
         revealObserver.unobserve(entry.target);
         SR.showN[key] = (SR.showN[key] || SHOW_STEP) + SHOW_STEP;
         draw();
+        if (SR.rows?.shown > SR.rows?.rows.length) loadRows();
       }
     }, {rootMargin: '240px'})
   : null;
@@ -811,6 +891,8 @@ function bodyParts(rows) {
     kids.push(resultEmpty('search', SR.stopped ? 'Nothing found before you stopped.' : `Nobody shared anything matching “${SR.asked}”.`,
       'Try fewer words, or leave out the year or format.',
       slskCan('soulseek.wishlist_add') ? btn('Save to wishlist', () => saveToWishlist(SR.asked), 'primary small', 'list') : null));
+  } else if (SR.searchId) {
+    kids.push($('searchBody').querySelector('.search-waiting') || waitingRows());
   }
   return kids;
 }

@@ -458,6 +458,7 @@ class RemoteSearchService {
       refineFromWire(params['refine'], source: source),
       view: view,
       tier: _searchTier(params),
+      most: mostFromWire(params['most']),
     )!;
   }
 
@@ -958,7 +959,13 @@ class RemoteSearchService {
       if (ctx.cancelled) return;
       ctx.emit({
         'kind': 'rows',
-        ...?ranked.rows(ctx.id, refine, view: view, tier: _searchTier(params)),
+        ...?ranked.rows(
+          ctx.id,
+          refine,
+          view: view,
+          tier: _searchTier(params),
+          most: mostFromWire(params['most']),
+        ),
       });
     }
 

@@ -89,6 +89,7 @@ import 'host_engine_package.dart';
 import 'library_conversion.dart';
 import 'mac_soulseek.dart';
 import 'release_covers.dart';
+import 'search_covers.dart';
 import 'mac_soulseek_rpc.dart';
 import 'soulseek_download_runner.dart';
 import 'pin_guard.dart';
@@ -1187,6 +1188,14 @@ class CompanionServer {
     },
   );
   LibraryEdit? _edit;
+
+  /// Covers beside Soulseek's results on the page (5.3).
+  SearchCovers get searchCovers => _searchCovers ??= SearchCovers(
+    home.catalogue,
+    mayAsk: () => _factsHere && facts.on,
+    version: appVersion,
+  );
+  SearchCovers? _searchCovers;
 
   /// Lyrics (5.1): looked up here for every device, kept in the catalogue.
   late final LyricsService lyrics = LyricsService(
@@ -3037,6 +3046,7 @@ class CompanionServer {
       facts.close();
     }
     _edit?.close();
+    _searchCovers?.close();
     linkWatch.stop();
     _unwatch?.cancel();
     updates.stop();

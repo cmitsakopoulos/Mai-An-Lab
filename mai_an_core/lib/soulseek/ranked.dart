@@ -71,11 +71,16 @@ class RankedSearches {
   ///
   /// `total` counts the view before the filters, `shown` after. Null when
   /// the search is unknown (too old, or the phone restarted).
+  ///
+  /// With [most], only so many rows are made and a folder's songs say only
+  /// what the folder doesn't: a common search finds thousands of files, and
+  /// all of them in full are close to 30 MB, twice a second.
   Map<String, Object?>? rows(
     String id,
     SearchRefine refine, {
     String view = 'all',
     String tier = '',
+    int? most,
   }) {
     final slsk = _entries[id];
     if (slsk == null) return null;
@@ -93,9 +98,56 @@ class RankedSearches {
       'responses': slsk.responseCount,
       'files': slsk.fileCount,
       'rows': [
-        for (final m in grouped)
-          if (folders) _folderRow(m, slsk, refine) else _trackRow(m, slsk),
+        for (final m in most == null ? grouped : grouped.take(most))
+          if (!folders)
+            _trackRow(m, slsk)
+          else if (most == null)
+            _folderRow(m, slsk, refine)
+          else
+            _shortFolderRow(m, slsk, refine),
       ],
+    };
+  }
+
+  /// [_folderRow] for a page that puts it together again: each source has its
+  /// `songs`, and what they share is said once.
+  static Map<String, Object?> _shortFolderRow(
+    Map<String, Object?> m,
+    SoulseekResultSet slsk,
+    SearchRefine refine,
+  ) {
+    List<Map<String, Object?>> songs(String memberId) => [
+      for (final row in slsk.filesByMemberId(memberId))
+        if (row['slsk_file'] case final SoulseekFile f
+            when !refine.hasFileFilters || refine.fileMatches(row))
+          {
+            'filename': f.filename,
+            'size': f.size,
+            'bitRate': ?f.bitRate,
+            'bitDepth': ?f.bitDepth,
+            'sampleRate': ?f.sampleRate,
+            'lengthSeconds': ?f.lengthSeconds,
+            if (f.isVbr) 'isVbr': true,
+            if (f.isLossless) 'isLossless': true,
+            if (row['about'] case final Map<Object?, Object?> about)
+              'title': about['title'],
+            if (row['is_in_library'] == true) 'owned': true,
+          },
+    ];
+    final active = activeMemberId(m), rawSources = m['sources'];
+    return {
+      ...wireRow(m),
+      'songs': songs(active),
+      if (rawSources is List)
+        'sources': [
+          for (final s in rawSources)
+            if (s is Map)
+              {
+                for (final e in s.entries) '${e.key}': e.value,
+                if (s['member_id'] case final String id when id != active)
+                  'songs': songs(id),
+              },
+        ],
     };
   }
 
@@ -203,6 +255,10 @@ class RankedSearches {
     };
   }
 }
+
+/// How many rows the page asks for; null for a page before 5.3's last builds.
+int? mostFromWire(Object? raw) =>
+    raw is num ? raw.toInt().clamp(1, 20000) : null;
 
 /// The refine the page sends: the saved form plus the one-off `text`.
 SearchRefine refineFromWire(Object? raw, {required String source}) {

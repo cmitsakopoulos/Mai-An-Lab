@@ -482,7 +482,7 @@ async function renderFacts(body) {
   if (r && r._ok) facts = r;
   if (!facts) return;
   sw('factsOn', facts.on);
-  $('factsSay').textContent = factsNow(facts)[1] + '.';
+  $('factsSay').textContent = factsNow(facts)[1] + '.' + (facts.on && !facts.by ? ' Soulseek results get their covers too.' : '');
 }
 
 // ── This Mac's blocks: filled in place on every state push ──

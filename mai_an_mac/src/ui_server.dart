@@ -1163,6 +1163,21 @@ class UiServer {
           'application/json',
           jsonEncode({'covers': await server.coversFor(paths)}),
         );
+      // The albums Soulseek found (5.3), each `artist\\nalbum`.
+      case '/api/search/covers':
+        final raw = (await _body(req))['albums'];
+        if (raw is! List) return _bad(req, 'Missing albums');
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode({
+            'covers': await server.searchCovers.find([
+              for (final a in raw.take(20))
+                if (a is String && a.length <= 600) a,
+            ]),
+          }),
+        );
       // Artist pictures by name (4.2.0), the same way.
       case '/api/artists':
         final b = await _body(req);
