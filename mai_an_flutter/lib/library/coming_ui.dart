@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:mai_an_core/catalogue.dart' show FormatProfile;
 
 import '../core/notify.dart';
+import '../core/progress_notify.dart' show shortEta;
 import '../data/library_repository.dart';
 import '../sync/coming.dart';
 import '../sync/sync_manager.dart';
@@ -12,6 +13,7 @@ import '../ui/media_row.dart';
 import '../ui/reveal.dart';
 import '../ui/tokens.dart';
 import 'grey_actions.dart';
+import 'song_cover.dart';
 import 'track_row.dart';
 
 /// At the end of a song this phone lacks: an arrow to download it, a ring that
@@ -24,9 +26,14 @@ class ComingButton extends StatelessWidget {
     this.part,
     required this.onTap,
     this.height,
+    this.quiet = false,
   });
 
   final ComingState? state;
+
+  /// Its cover shows how far the song is ([ArrivingCover]): only what a tap
+  /// does is left to say.
+  final bool quiet;
 
   /// How much of it is here, 0 to 1, while it comes.
   final double? part;
@@ -44,6 +51,18 @@ class ComingButton extends StatelessWidget {
     final accent = Theme.of(context).colorScheme.primary;
     final still = MediaQuery.disableAnimationsOf(context);
     final (String label, Widget face) = switch (state) {
+      ComingState.waiting || ComingState.now when quiet => (
+        'Cancel download',
+        onTap == null
+            ? const SizedBox.shrink()
+            : Icon(
+                Icons.close_rounded,
+                key: const ValueKey('stop'),
+                size: 18,
+                color: context.tones.dim,
+              ),
+      ),
+      ComingState.came when quiet => ('Downloaded', const SizedBox.shrink()),
       null => (
         'Download',
         Icon(
@@ -208,6 +227,7 @@ class ComingCard extends StatelessWidget {
     this.found = false,
     this.title,
     this.onOpen,
+    this.listed = false,
     this.margin = const EdgeInsets.fromLTRB(16, 0, 16, 8),
   });
 
@@ -220,6 +240,9 @@ class ComingCard extends StatelessWidget {
 
   /// What the offer is called, in place of Download everything.
   final String? title;
+
+  /// The songs are listed under it: it says how long, not which one.
+  final bool listed;
 
   /// Opens the Downloads page.
   final VoidCallback? onOpen;
@@ -299,7 +322,12 @@ class ComingCard extends StatelessWidget {
         color: accent,
         icon: Icons.arrow_downward_rounded,
         title: 'Downloading ${coming.done + 1} of ${coming.total}',
-        detail: now?.title ?? '',
+        detail: !listed
+            ? now?.title ?? ''
+            : switch (coming.eta) {
+                final s? => shortEta(s),
+                null => 'Starting…',
+              },
         fraction: coming.fraction ?? 0,
         onTap: onOpen,
         action: (coming.all ? 'Pause' : 'Cancel', _cancel),
@@ -531,7 +559,95 @@ class _Card extends StatelessWidget {
   }
 }
 
-/// One song on its way, on the Downloads page: its name, where it comes from
+/// The cover of a song on its way: grey while it waits, its colours rise as
+/// the song comes, and a tick when it is here.
+class ArrivingCover extends StatelessWidget {
+  const ArrivingCover({
+    super.key,
+    required this.track,
+    required this.state,
+    this.part = 0,
+  });
+
+  final Track track;
+  final ComingState? state;
+
+  /// How much of it is here, 0 to 1.
+  final double part;
+
+  static const size = 46.0;
+
+  static const _grey = ColorFilter.matrix([
+    .2126, .7152, .0722, 0, 0, //
+    .2126, .7152, .0722, 0, 0,
+    .2126, .7152, .0722, 0, 0,
+    0, 0, 0, .4, 0,
+  ]);
+
+  @override
+  Widget build(BuildContext context) {
+    final still = MediaQuery.disableAnimationsOf(context);
+    final came = state == ComingState.came;
+    final cover = SongCover(
+      path: track.path,
+      artist: track.artist,
+      album: track.album,
+      size: size,
+    );
+    return SizedBox.square(
+      dimension: size,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          ColorFiltered(colorFilter: _grey, child: cover),
+          TweenAnimationBuilder<double>(
+            tween: Tween(end: came ? 1 : part.clamp(0, 1)),
+            duration: still ? Duration.zero : Tokens.motionSlow,
+            curve: Tokens.curveIn,
+            builder: (context, part, child) =>
+                ClipRect(clipper: _Risen(part), child: child),
+            child: cover,
+          ),
+          AnimatedOpacity(
+            opacity: came ? 1 : 0,
+            duration: still ? Duration.zero : Tokens.motionBase,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: .5),
+                borderRadius: BorderRadius.circular(Tokens.tileRadius(size)),
+              ),
+              child: AnimatedScale(
+                scale: came ? 1 : .5,
+                duration: still ? Duration.zero : Tokens.motionSlow,
+                curve: Curves.easeOutBack,
+                child: const Icon(
+                  Icons.check_rounded,
+                  size: 24,
+                  color: Tokens.accentGreen,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The lowest [part] of the box.
+class _Risen extends CustomClipper<Rect> {
+  const _Risen(this.part);
+  final double part;
+
+  @override
+  Rect getClip(Size size) =>
+      Rect.fromLTRB(0, size.height * (1 - part), size.width, size.height);
+
+  @override
+  bool shouldReclip(_Risen old) => old.part != part;
+}
+
+/// One song on its way, on the Downloads page: its cover, its name, where it comes from
 /// or why it didn't, and its [ComingButton].
 class ComingRow extends StatelessWidget {
   const ComingRow({
@@ -555,11 +671,16 @@ class ComingRow extends StatelessWidget {
         child: MediaRow(
           look: RowLook.search,
           badge: track.formatBadge,
+          leading: ArrivingCover(
+            track: track,
+            state: state,
+            part: state == ComingState.now ? coming.part ?? 0 : 0,
+          ),
           title: track.title,
           subtitle: coming.failed[uid] ?? TrackRow.placeSubtitle(track),
           trailing: ComingButton(
             state: state,
-            part: state == ComingState.now ? coming.part : null,
+            quiet: true,
             onTap: comingTap(sync, track, say: say, ask: context),
           ),
         ),

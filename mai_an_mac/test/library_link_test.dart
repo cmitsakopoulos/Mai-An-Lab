@@ -139,6 +139,20 @@ void main() {
       'paths': ['/m/b.flac', '/m/a.flac'],
     });
     expect(tracks(id), ['/m/b.flac', '/m/a.flac'], reason: 'once each');
+    // From the queue of a phone that streams them, songs go by their uid.
+    final uid = home.catalogue.db
+        .select(
+          "SELECT s.uid FROM songs s JOIN files f ON f.song_id = s.id "
+          "WHERE f.path = '/m/b.flac'",
+        )
+        .single['uid'];
+    final streamed = lib.enqueue({
+      'op': 'create',
+      'name': 'Streamed',
+      'paths': ['song:$uid'],
+    })['id']!;
+    expect(tracks(streamed), ['/m/b.flac']);
+    lib.enqueue({'op': 'delete', 'playlist': streamed});
     lib.enqueue({'op': 'rename', 'playlist': id, 'name': 'Fresher'});
     lib.enqueue({'op': 'color', 'playlist': id, 'color': '#00ff00'});
     final row = home.catalogue.db.select(
@@ -183,13 +197,9 @@ void main() {
     expect((top.first as Map)['n'], 2);
   });
 
-  test('groups and overview return enriched stats and sample covers', () {
-    final ov = lib.overview();
-    expect((ov['tracks'] as Map)['count'], 2);
-    expect((ov['albums'] as Map)['count'], 2);
-    expect((ov['artists'] as Map)['count'], 2);
-    expect((ov['playlists'] as Map)['count'], 1);
+  test('groups return their stats and sample covers', () {
     final albs = lib.groups('album');
+    expect(albs.every((g) => g['added'] is int), isTrue);
     expect(albs, hasLength(2));
     expect(albs.first['name'], 'One');
     expect(albs.first['artist'], 'Ana');

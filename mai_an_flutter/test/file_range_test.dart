@@ -291,7 +291,8 @@ void main() {
     connected = false;
     expect(
       await code({'sha': sha, 'start': 0, 'length': 1}),
-      RpcException.unavailable,
+      RpcException.offline,
+      reason: 'asked again, not a "no"',
     );
 
     // 5.3: Stream songs decides on mobile data; the first part is refused

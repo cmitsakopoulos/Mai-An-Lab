@@ -90,7 +90,7 @@ then every API v2 `call` method (contract §6) by its own name:
 | `setDraining` | `{"on": bool}` | `{}` |
 | `search` / `cancelSearch` | `{"id", "query"}` / `{"id"}` | `{}` |
 | `download` / `cancelDownload` | `{"id", "username", "filename", "size"}` / `{"id"}` | `{}`; progress comes as `onTransfer`. |
-| `methods`, `setShares`, `setClientVersion`, `setUploadLimits`, `storageAccess`, `cancelUpload`, `setWishlist`, `sendMessage`, `ackMessage`, `roomList`, `joinRoom`, `leaveRoom`, `sayInRoom`, `privileges`, `userInfo`, `browse`, `cancelBrowse` | as contract §6 | as contract §6 |
+| `methods`, `setShares`, `setClientVersion`, `setUploadLimits`, `storageAccess`, `cancelUpload`, `setWishlist`, `sendMessage`, `ackMessage`, `roomList`, `joinRoom`, `leaveRoom`, `sayInRoom`, `privileges`, `userInfo`, `browse`, `folder`, `cancelBrowse` | as contract §6 | as contract §6 |
 
 Ordering, as Mai-An's link: `connect` runs on its own; API v2 call methods run
 concurrently (await a reply before the next where order matters, as for

@@ -263,7 +263,7 @@ function drawAssistant(forceScroll = false) {
       el('h3', null, 'Jarvis'),
       el('p', {class: 'mute small'}, st && st.configured
         ? 'Ask naturally — Jarvis controls playback, queues, stations, metadata, and search on your phone.'
-        : 'Fast local commands work right away. Add a Gemini API key or Ollama endpoint in Settings → Phone for full AI chat.'),
+        : 'Fast local commands work right away. Add a Gemini API key or Ollama endpoint in Settings → AI Assistant for full AI chat.'),
       el('div', {class: 'jarvis-prompts'},
         ...PROMPTS.map(p => el('button', {
           type: 'button',

@@ -10,6 +10,7 @@ import '../settings/groups.dart' show HapticsGroup;
 import '../ui/tokens.dart';
 import 'package:mai_an_core/catalogue.dart' show FormatProfile;
 
+import '../library/track_query.dart' show LibrarySort;
 import '../stream/streamer.dart' show StreamMode;
 import 'keep_here.dart' show KeepHere, SyncChoice;
 import 'reachability.dart';
@@ -312,12 +313,15 @@ class RemoteSettingsService {
             if (!isIPhone && reach != null)
               {
                 'key': 'companion.reachable_battery',
-                'type': 'slider',
+                'type': 'enum',
                 'label': 'Stay reachable battery floor',
                 'help':
                     'Turns Stay reachable off automatically if the phone battery drops below this level.',
                 'value': reach.batteryFloor,
-                'constraints': {'min': 5, 'max': 50, 'step': 5, 'unit': '%'},
+                'options': [
+                  for (final f in Reachability.floorChoices)
+                    {'value': f, 'label': Reachability.floorLabel(f)},
+                ],
               },
             if (!isIPhone)
               {
@@ -390,13 +394,11 @@ class RemoteSettingsService {
             'type': 'enum',
             'label': 'Default library sort',
             'help': 'Initial sort order for tracks in the phone Library.',
+            'shared': true,
             'value': c.librarySort.name,
-            'options': const [
-              {'value': 'date', 'label': 'Date added'},
-              {'value': 'title', 'label': 'Title'},
-              {'value': 'artist', 'label': 'Artist'},
-              {'value': 'album', 'label': 'Album'},
-              {'value': 'duration', 'label': 'Duration'},
+            'options': [
+              for (final s in LibrarySort.values)
+                {'value': s.name, 'label': s.label},
             ],
           },
           {
@@ -429,6 +431,7 @@ class RemoteSettingsService {
             'type': 'string',
             'label': 'Accent color (hex)',
             'help': 'Six-digit hex accent color such as #FFD60A or #0A84FF.',
+            'shared': true,
             'value': rawAccent,
             'constraints': {
               'pattern': r'^#[0-9a-fA-F]{6}$',
@@ -579,6 +582,7 @@ class RemoteSettingsService {
             'type': 'enum',
             'label': 'Default quality',
             'help': 'Preferred audio tier for downloads.',
+            'shared': true,
             'value': _validQuality.contains(rawQuality) ? rawQuality : '',
             'options': const [
               {'value': '', 'label': 'Ask every time'},
@@ -964,7 +968,7 @@ class RemoteSettingsService {
             '$key must be between ${min ?? '-∞'} and ${max ?? '∞'}',
           );
         }
-        return key == 'companion.reachable_battery' ? v.round() : v;
+        return v;
       case 'secret':
         if (value == null) return '';
         if (value is! String) {

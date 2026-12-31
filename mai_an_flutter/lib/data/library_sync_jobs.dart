@@ -1,5 +1,6 @@
 import 'package:mai_an_core/catalogue.dart';
 import 'package:mai_an_core/household_logins.dart';
+import 'package:mai_an_core/shared_settings.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'catalogue_sync.dart';
@@ -379,4 +380,25 @@ int householdLoginResealJob(Database db, String from, String to) {
   final a = HouseholdKey.decode(from), b = HouseholdKey.decode(to);
   if (a == null || b == null) return 0;
   return HouseholdLogins(syncEngineOf(db).cat).reseal(a, b);
+}
+
+/// The settings shared by the whole household (5.3), by key: the choice
+/// (null when this version doesn't know it) and its clock.
+Map<String, SharedValue> sharedSettingsJob(Database db) {
+  final shared = SharedSettings(syncEngineOf(db).cat);
+  return {
+    for (final s in SharedSetting.values)
+      if (shared.clockOf(s) case final clock?)
+        s.key: (value: shared.read(s), clock: clock),
+  };
+}
+
+typedef SharedValue = ({String? value, String clock});
+
+/// Chooses [value] for the whole household. Returns the choice's clock.
+String? shareSettingJob(Database db, String key, String value) {
+  final s = SharedSetting.of(key);
+  if (s == null) return null;
+  final shared = SharedSettings(syncEngineOf(db).cat)..write(s, value);
+  return shared.clockOf(s);
 }

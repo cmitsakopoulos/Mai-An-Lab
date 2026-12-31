@@ -18,6 +18,7 @@ import 'package:mai_an_core/catalogue.dart'
         songIdForRef,
         storedLyrics;
 import 'package:mai_an_core/party.dart';
+import 'package:mai_an_core/shared_settings.dart';
 import 'net.dart' show lanIp;
 import 'package:mai_an_core/friends.dart'
     show PlayerNow, FriendActionRefused, friendAction, kFriendLocalActions;
@@ -38,8 +39,10 @@ import 'page_access.dart';
 import 'peers.dart';
 import 'multipart.dart';
 import 'notices.dart';
+import 'pcm_feed.dart';
 import 'playback.dart';
 import 'rpc.dart' show RpcBlob;
+import 'self_update.dart';
 import 'server.dart';
 import 'shared.dart';
 import 'ui_page.dart';
@@ -187,6 +190,7 @@ class UiServer {
   }
 
   Future<void> stop() async {
+    _pcm?.closeAll();
     await _http?.close(force: true);
     _http = null;
     // Event streams own their sockets (see _events): close them too.
@@ -197,6 +201,12 @@ class UiServer {
   }
 
   final _streams = <Socket>{};
+
+  /// Decoded songs for a page that needs them so; null without ffmpeg.
+  late final PcmFeed? _pcm = switch (server.ffmpeg) {
+    null => null,
+    final f => PcmFeed(ffmpeg: f.path, base: () => 'http://127.0.0.1:$port'),
+  };
 
   bool _hostOk(HttpRequest req) {
     final h = req.headers.value('host') ?? '';
@@ -384,16 +394,9 @@ class UiServer {
               req,
               200,
               'application/json',
-              jsonEncode(
-                by == 'overview'
-                    ? {'overview': server.library.overview(where: server.where)}
-                    : {
-                        'groups': server.library.groups(
-                          by,
-                          where: server.where,
-                        ),
-                      },
-              ),
+              jsonEncode({
+                'groups': server.library.groups(by, where: server.where),
+              }),
             );
           case '/api/library/stats':
             final q = req.uri.queryParameters;
@@ -492,6 +495,25 @@ class UiServer {
                 ),
               ),
             );
+          case '/api/play/pcm':
+            final Uint8List? piece;
+            try {
+              piece = await _pcm?.piece(
+                req.uri.queryParameters['id'] ?? '',
+                int.tryParse(req.uri.queryParameters['k'] ?? '') ?? -1,
+              );
+            } on FileSystemException catch (e) {
+              return await _send(req, 502, 'text/plain', e.message);
+            }
+            if (piece == null) {
+              return await _send(req, HttpStatus.gone, 'text/plain', 'Ended');
+            }
+            final r = req.response
+              ..headers.contentType = ContentType.binary
+              ..headers.set('cache-control', 'no-store')
+              ..contentLength = piece.length
+              ..add(piece);
+            return await r.close();
           case '/api/play/stream':
             return await server.playback.serveStream(
               req,
@@ -628,7 +650,7 @@ class UiServer {
           origin != 'http://127.0.0.1:$port') {
         return await _send(req, 403, 'text/plain', 'Forbidden');
       }
-      if (path.startsWith('/api/page/')) {
+      if (path.startsWith('/api/page/') && path != '/api/page/expect') {
         return await _pagePost(req, path, remote);
       }
       // The page's messages become this computer's notifications (M2);
@@ -842,7 +864,7 @@ class UiServer {
       return no(
         403,
         'Other apps are turned off: turn them on in Mai An → Settings → '
-        'Other apps.',
+        'AI Assistant.',
       );
     }
     if (!server.mcpKey.accepts(req.headers.value('authorization'))) {
@@ -1664,6 +1686,28 @@ class UiServer {
           'application/json',
           jsonEncode({'logins': server.loginStatus()}),
         );
+      // A setting that is the same on every device (5.3).
+      case '/api/settings/share':
+        final b = await _body(req);
+        final setting = SharedSetting.of(b['key']);
+        final value = b['value'];
+        if (setting == null || value is! String) {
+          return _bad(req, 'Unknown setting');
+        }
+        if (server.sharedSettings() == null) {
+          return _bad(req, 'The library is not open', 409);
+        }
+        try {
+          server.shareSetting(setting, value);
+        } on FormatException {
+          return _bad(req, 'Not one of the choices');
+        }
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode({'shared': server.sharedSettings()}),
+        );
       case final p when p.startsWith('/api/friends/'):
         return _friends(req, p.substring('/api/friends/'.length));
       case final p when p.startsWith('/api/party/'):
@@ -1775,6 +1819,29 @@ class UiServer {
         } on ArgumentError catch (e) {
           return _bad(req, '${e.message}');
         }
+        return _ok(req);
+      case '/api/play/pcm':
+        final b = await _body(req);
+        final (url, at, rate) = (b['url'], b['at'], b['rate']);
+        final pcm = _pcm;
+        if (pcm == null) return _bad(req, 'ffmpeg is missing');
+        if (url is! String || at is! num || rate is! int) {
+          return _bad(req, 'Missing url, at or rate');
+        }
+        try {
+          final s = await pcm.open(url, at: at.toDouble(), rate: rate);
+          return _send(
+            req,
+            200,
+            'application/json',
+            jsonEncode({'id': s.id, 'seconds': s.seconds, 'gain': s.gain}),
+          );
+        } on ArgumentError catch (e) {
+          return _bad(req, '${e.message}');
+        }
+      case '/api/play/pcm/close':
+        final b = await _body(req);
+        _pcm?.close('${b['id']}');
         return _ok(req);
       case '/api/play/prepare':
         final b = await _body(req);
@@ -2176,16 +2243,20 @@ class UiServer {
           200,
           'application/json',
           jsonEncode({
-            'items': server.playback.resolve(
-              [
-                for (final r in refs.take(1000))
-                  if (r is String && r.isNotEmpty) r,
-              ],
-              {
-                for (final c in (b['can'] as List?) ?? const [])
-                  if (c is String) c,
-              },
-            ),
+            'items': [
+              for (final item in server.playback.resolve(
+                [
+                  for (final r in refs.take(1000))
+                    if (r is String && r.isNotEmpty) r,
+                ],
+                {
+                  for (final c in (b['can'] as List?) ?? const [])
+                    if (c is String) c,
+                },
+              ))
+                // Its row in the Library's lists.
+                {...item, 'row': server.where.rowPathOf('${item['ref']}')},
+            ],
           }),
         );
       case '/api/catalogue/proposal':
@@ -2229,6 +2300,16 @@ class UiServer {
         server.settings.set('receive_dir', d);
         server.note('Tracks from the phone now go to $d');
         return _ok(req, {'path': d});
+      case '/api/choose-share-dir':
+        final b = await _body(req);
+        final d = existingFolder(b['path']);
+        if (d == null) return _bad(req, 'There is no folder there');
+        if (server.soulseekUnavailable case final why?) return _bad(req, why);
+        final now = await server.shareOnSoulseek(d);
+        return _ok(req, {
+          'now': now,
+          'files': server.soulseekHere['shareFiles'] ?? 0,
+        });
       case '/api/choose-send':
         final b = await _body(req);
         // Audio only, as the chooser shows.
@@ -2715,8 +2796,13 @@ void abortResponse(HttpRequest req) {
   } catch (_) {}
 }
 
-/// Open [url] in the default browser.
-Future<void> openBrowser(String url) => HostOs.current.open(url);
+/// Open the Companion's page at [url]: in its own window where there is one,
+/// else in the default browser.
+Future<void> openPage(MaiAnHome home, String url) => HostOs.current.openPage(
+  url,
+  bundle: SelfUpdate.bundleOf(Platform.resolvedExecutable),
+  dataDir: '${home.root.path}/window',
+);
 
 /// `http://<address>:<port>` on each network this computer is on, VPNs
 /// left out: where another device opens the page.

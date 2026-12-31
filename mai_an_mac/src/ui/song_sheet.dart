@@ -59,7 +59,7 @@ function fields(d) {
     [el('dt', {}, fieldName(k)), el('dd', {class: k === 'lyrics' ? 'lyrics' : ''}, String(d.fields[k]))]).flat();
   const sl = d.songLyrics;
   if (sl && (sl.status === 'synced' || sl.status === 'plain' || sl.status === 'instrumental')) {
-    const lbl = sl.status === 'synced' ? 'Timed lyrics (SQL)' : sl.status === 'instrumental' ? 'Lyrics (SQL)' : 'Lyrics (SQL)';
+    const lbl = sl.status === 'synced' ? 'Timed lyrics' : 'Lyrics';
     const val = sl.status === 'instrumental' ? 'Instrumental' : (sl.plain || sl.text || '');
     if (val) rows.push(el('dt', {}, lbl), el('dd', {class: 'lyrics'}, val));
   }
@@ -100,16 +100,24 @@ function listening(p) {
     p.first ? 'first ' + day(p.first * 1000) : null,
     p.last ? 'last ' + agoMs(p.last * 1000) : null,
   ].filter(Boolean).join(' · ');
-  const split = (m, names) => Object.entries(m).sort((a, b) => b[1] - a[1]).map(([k, n]) => (names ? names[k] || k : k === 'mac' ? 'This computer' : k) + ' ' + n).join(' · ');
+  // How many each: only where there is more than one to tell apart.
+  const split = (m, names) => Object.entries(m).sort((a, b) => b[1] - a[1]).map(([k, n], _, all) =>
+    (names ? names[k] || k : k === 'mac' ? 'This computer' : k === 'unknown' ? 'Not recorded' : k) + (all.length > 1 ? ' (' + n + ')' : '')).join(' · ');
+  const says = m => Object.keys(m).some(k => k !== 'unknown');
   return section('Listening', null, [
     el('p', {class: 'small'}, sum),
-    Object.keys(p.byDevice).length ? el('p', {class: 'small mute'}, 'Where: ' + split(p.byDevice)) : null,
-    Object.keys(p.bySource).length ? el('p', {class: 'small mute'}, 'Why: ' + split(p.bySource, SOURCES)) : null,
+    says(p.byDevice) ? el('p', {class: 'small mute'}, 'Where: ' + split(p.byDevice)) : null,
+    says(p.bySource) ? el('p', {class: 'small mute'}, 'Why: ' + split(p.bySource, SOURCES)) : null,
     el('div', {class: 'song-plays'}, ...p.recent.slice(0, 8).map(r => el('div', {class: 'tiny mute row', style: 'gap:8px'},
       el('span', {class: 'num'}, agoMs(r.at * 1000)), el('span', {}, r.event === 'skipped_early' ? 'skipped' : 'listened'),
       el('span', {}, r.device === 'mac' ? 'This computer' : r.device || ''), el('span', {}, SOURCES[r.source] || '')))),
   ]);
 }
+
+const AUTHORS = {mac: 'Edited here', undo: 'Undone', auto: 'Found online', picked: 'Found online, picked by you', match: 'Joined with the same song on another device', 'file-tags': 'Read from the file', 'mac (file-tags)': 'Read from the file, picked by you'};
+/// Who made a change of the history.
+const author = h => AUTHORS[h.author] || (String(h.author).startsWith('sync')
+  ? 'Came with sync' + (h.device && h.device !== 'mac' ? ' · ' + h.device : '') : 'Changed by ' + h.author);
 
 function history(d, ref) {
   if (!d.history.length) return section('History', null, el('p', {class: 'small mute'}, 'No changes yet.'));
@@ -117,7 +125,7 @@ function history(d, ref) {
   const say = (k, v) => k === 'artwork' ? (v ? 'a cover' : 'none') : k === 'alone' ? (v ? 'yes' : 'no') : v == null || v === '' ? '(empty)' : String(v);
   return section('History', null, d.history.map(h => el('div', {class: 'song-rev'},
     el('div', {class: 'row', style: 'gap:8px'},
-      el('b', {class: 'small'}, h.author === 'mac' ? 'Edited here' : h.author === 'undo' ? 'Undone' : h.author === 'auto' ? 'Found online' : h.author === 'picked' ? 'Found online, picked by you' : 'By ' + h.author),
+      el('b', {class: 'small'}, author(h)),
       el('span', {class: 'tiny mute'}, agoMs(h.at * 1000)),
       el('span', {class: 'grow'}),
       btn('Undo', async () => {

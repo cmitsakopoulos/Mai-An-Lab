@@ -15,7 +15,6 @@ class ActivityPill extends StatefulWidget {
     this.onSnack,
     this.onOpenAudioSettings,
     this.onOpenDevices,
-    this.onOpenDownloads,
     this.grouped = true,
   });
 
@@ -26,8 +25,6 @@ class ActivityPill extends StatefulWidget {
   /// Opens Devices & Sync, from a transfer's pill (L7).
   final VoidCallback? onOpenDevices;
 
-  /// Opens the Downloads page, from the pill of the songs coming here.
-  final VoidCallback? onOpenDownloads;
   final bool grouped;
 
   /// Whether [ActivityPill] currently occupies space above the mini player.
@@ -35,9 +32,10 @@ class ActivityPill extends StatefulWidget {
       analysis.running || transfer() != null;
 
   /// The job with another device to show (L7): sending, receiving, backup
-  /// or analysis on a computer. Soulseek downloads have the source capsule.
+  /// or analysis on a computer. Downloads, and the songs coming from the
+  /// household's other devices, have the source capsule.
   static ProgressSnapshot? transfer() =>
-      ProgressNotifier.computerJobs.firstOrNull;
+      ProgressNotifier.computerJobs.where((s) => s.job != 'fill').firstOrNull;
 
   @override
   State<ActivityPill> createState() => _ActivityPillState();
@@ -156,9 +154,7 @@ extension on _ActivityPillState {
       grouped: widget.grouped,
       progress: s.paused ? 0 : f,
       progressColor: s.paused ? context.tones.dim : accent,
-      onTap: s.job == 'fill'
-          ? widget.onOpenDownloads ?? widget.onOpenDevices
-          : widget.onOpenDevices,
+      onTap: widget.onOpenDevices,
       leading: _IconBadge(
         color: accent,
         child: _FlowArrow(

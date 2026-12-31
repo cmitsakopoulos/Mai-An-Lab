@@ -262,6 +262,21 @@ done
       expect(desk.posted, isEmpty);
     });
 
+    test('the app icon says a page is coming (maian open)', () async {
+      final ui = UiServer(make(), port: 0);
+      await ui.start();
+      addTearDown(ui.stop);
+      final c = HttpClient();
+      addTearDown(c.close);
+      final req = await c.postUrl(
+        Uri.parse('http://127.0.0.1:${ui.port}/api/page/expect'),
+      );
+      req.headers.set('x-maian', '1');
+      final r = await req.close();
+      await r.drain<void>();
+      expect(r.statusCode, 200);
+    });
+
     test('the page\'s messages arrive through /api/notify', () async {
       final s = make();
       final shown = <String>[];

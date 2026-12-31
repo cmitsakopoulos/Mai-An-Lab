@@ -33,17 +33,19 @@ typedef InPlaylistActions = ({
   VoidCallback? remove,
 });
 
+/// Getting a song onto this phone, or with [cancels] stopping it; greyed when
+/// [run] is null. [line] says what it weighs, or why not.
+typedef BringHere = ({bool cancels, String? line, VoidCallback? run});
+
 /// The long-press menu, the same for every song wherever its file is: the
-/// track card, four quick buttons (Play next, Queue, Playlist, and Radio, or
-/// for a song this phone streams Download), then Select, two groups that fold
-/// open, Share (to a computer or a friend) and On this phone (keep, convert,
-/// redownload, remove), Edit, and Delete from library on its own at the end. A
-/// group with one entry shows it as a plain row. On a playlist's page
+/// track card, quick buttons (Play next, Queue, Playlist, and Radio for a song
+/// that is here), then Select, Share (to a computer or a friend) and On this
+/// phone (keep, convert, redownload, remove), which fold open, Edit, and
+/// Delete from library on its own at the end. A group with one entry shows it
+/// as a plain row. For a song this phone lacks, [bring] stands where On this
+/// phone does, and says all there is to say about it. On a playlist's page
 /// ([inPlaylist]) the end is Remove from this playlist, and what only the
 /// Library does is left out. Each action runs after the sheet has closed.
-///
-/// [note] says under a song that can't play now why. [downloading]: it is on
-/// its way, and [download] cancels that.
 Future<void> showTrackMenu(
   BuildContext context,
   Track t,
@@ -59,9 +61,7 @@ Future<void> showTrackMenu(
   VoidCallback? edit,
   VoidCallback? playlistFrom,
   InPlaylistActions? inPlaylist,
-  VoidCallback? download,
-  bool downloading = false,
-  String? note,
+  BringHere? bring,
 }) async {
   final picked = await showFrostedSheet<VoidCallback>(
     context: context,
@@ -89,6 +89,14 @@ Future<void> showTrackMenu(
           ),
       ];
       final here = <_MenuEntry>[
+        if (bring != null)
+          _MenuEntry(
+            bring.cancels ? Icons.close_rounded : Icons.download_rounded,
+            bring.cancels ? 'Cancel download' : 'Download to this phone',
+            bring.run,
+            subtitle: bring.line,
+            iconColor: bring.run == null ? dim.withValues(alpha: .38) : null,
+          ),
         if (keep != null)
           _MenuEntry(
             kept ? Icons.push_pin_outlined : Icons.push_pin_rounded,
@@ -125,7 +133,7 @@ Future<void> showTrackMenu(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
           child: _TrackMenuBody(
-            card: TrackMenuCard(track: t, note: note),
+            card: TrackMenuCard(track: t),
             quick: [
               _QuickAction(
                 Icons.queue_play_next_rounded,
@@ -151,15 +159,6 @@ Future<void> showTrackMenu(
                   'Radio',
                   close(a.startRadio),
                   tooltip: 'Start Radio: similar tracks play on',
-                )
-              else
-                _QuickAction(
-                  downloading ? Icons.close_rounded : Icons.download_rounded,
-                  downloading ? 'Cancel' : 'Download',
-                  close(download),
-                  tooltip: downloading
-                      ? 'Cancel the download'
-                      : 'Download to this phone',
                 ),
             ],
             groups: [
@@ -423,11 +422,8 @@ class _QuickButton extends StatelessWidget {
 /// library.py `_build_context_menu_track_card`: art, title, "artist ·
 /// album", and the format, duration and bitrate badges.
 class TrackMenuCard extends StatelessWidget {
-  const TrackMenuCard({super.key, required this.track, this.note});
+  const TrackMenuCard({super.key, required this.track});
   final Track track;
-
-  /// Why it can't play now.
-  final String? note;
 
   @override
   Widget build(BuildContext context) {
@@ -516,22 +512,6 @@ class TrackMenuCard extends StatelessWidget {
                       ),
                   ],
                 ),
-                if (t.place case final place?) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    place,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: context.tones.dim, fontSize: 12),
-                  ),
-                ],
-                if (note case final note?) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    note,
-                    style: TextStyle(color: context.warning, fontSize: 12),
-                  ),
-                ],
               ],
             ),
           ),

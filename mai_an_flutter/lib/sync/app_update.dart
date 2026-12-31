@@ -670,9 +670,19 @@ class AppUpdater extends ChangeNotifier {
     if (code > b.versionCode) return AppUpdateState.available;
     final mine = await _ownHash();
     if (mine == null) return AppUpdateState.none;
-    return mine == o['sha256']
-        ? AppUpdateState.upToDate
+    if (mine == o['sha256']) return AppUpdateState.upToDate;
+    return !isEngine && _offeredBefore(b, o)
+        ? AppUpdateState.none
         : AppUpdateState.available;
+  }
+
+  /// Whether the computer has offered [o] since before [b] was installed.
+  /// Builds of one version differ only in their bytes: one installed by hand
+  /// is the newer then, and the offer would put the older one back. "Send
+  /// again" counts as offered now.
+  static bool _offeredBefore(AppBuild b, Map<String, Object?> o) {
+    final at = o['resent_at'] ?? o['published_at'];
+    return at is num && b.lastUpdateTime > 0 && at < b.lastUpdateTime;
   }
 
   /// A release: newer by version (the app), or different bytes from the

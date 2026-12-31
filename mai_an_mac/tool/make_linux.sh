@@ -16,6 +16,8 @@
 #                                the remote link. libusb is the system's.
 #   share/70-maian-phone.rules   the udev rule for the phone over USB
 #   share/mai-an-companion.*     the app icon and its launcher
+#   share/window/                its window (gjs and WebKitGTK, the system's);
+#                                without them the page opens in the browser
 #   VERSION, LICENSE.txt, *-LICENSES.txt
 #
 # install.sh unpacks it into ~/.local/share/mai-an-companion and links
@@ -77,6 +79,7 @@ fi
 cp "$SRC/mai_an_mac/build/icon.png" "$OUT/share/mai-an-companion.png"
 rm -rf /tmp/maian-release
 cp tool/linux/mai-an-companion.desktop "$OUT/share/"
+cp -R tool/linux/window "$OUT/share/window"
 cp "$P2P" "$OUT/lib/libmaian_p2p.so"
 strip --strip-unneeded "$OUT/lib/libmaian_p2p.so" 2>/dev/null || true
 cp tool/linux/70-maian-phone.rules "$OUT/share/"

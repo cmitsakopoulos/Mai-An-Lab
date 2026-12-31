@@ -501,8 +501,7 @@ class McpTools {
         'total': reviews.length,
         'note':
             'A scan wasn\'t sure these files are the songs they look like; '
-            'the listener settles them in Settings → Library & Files → To '
-            'review.',
+            'the listener settles them in Library → To review.',
         'items': [
           for (final r in reviews)
             {

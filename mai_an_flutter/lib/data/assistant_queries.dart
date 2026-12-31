@@ -9,6 +9,7 @@ import '../core/py_text.dart';
 import '../stream/stream_path.dart';
 import 'catalogue_sync.dart' show phoneLocation;
 import 'library_compat.dart';
+import 'streamed_songs.dart';
 
 /// Database queries for `AssistantRunner` and `llm_tools.execute_tool`
 /// (phase 5, stages c2 and d):
@@ -233,7 +234,8 @@ DbJob<Map<String, Object?>?> trackFullJob(String path) => (db) {
     ''',
     [path],
   );
-  return rows.isEmpty ? null : _rowMap(rows.first);
+  final r = rows.firstOrNull ?? streamedTrack(db, path);
+  return r == null ? null : _rowMap(r);
 };
 
 /// `db_manager.get_most_played(limit)` with every column `t.*`, album, artist,

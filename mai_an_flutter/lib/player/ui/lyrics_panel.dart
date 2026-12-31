@@ -136,7 +136,12 @@ class LyricsPanelState extends State<LyricsPanel> {
       _path = path;
       _error = null;
       _loading = path.isNotEmpty && ask != null;
-      if (!force) _take(null);
+      if (!force) {
+        // A hand on the last song's words says nothing about these.
+        _unhold?.cancel();
+        _heldUntil = DateTime(0);
+        _take(null);
+      }
     });
     if (!_loading) return;
     SongLyrics? got;
@@ -164,11 +169,23 @@ class LyricsPanelState extends State<LyricsPanel> {
     _settle();
   }
 
-  /// New words are laid out next: go to the current line without a glide,
-  /// and wait for the line after it.
+  /// New words, or a new width for them, are laid out next: go to the current
+  /// line without a glide, and wait for the line after it. The player may have
+  /// named that line before there was a place to scroll to, so go there also
+  /// when it is no news.
   void _settle() => WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (mounted) _clock.replan();
+    if (!mounted) return;
+    _clock.replan();
+    if (_lines.isNotEmpty) _follow(true);
   });
+
+  double? _width;
+
+  /// Another width wraps the lines anew: the current one is elsewhere.
+  void _laidOut(double width) {
+    if (_width != null && _width != width) _settle();
+    _width = width;
+  }
 
   void _take(SongLyrics? l) {
     _l = l;
@@ -418,21 +435,29 @@ class LyricsPanelState extends State<LyricsPanel> {
     if (_path.isEmpty) {
       body = _empty(Icons.lyrics_outlined, 'Nothing playing');
     } else if (_loading && l == null) {
-      body = Center(
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox.square(
-                dimension: 22,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-              SizedBox(height: 12),
-              Text(
-                'Looking up the lyrics…',
-                style: TextStyle(color: context.tones.dim, fontSize: 13),
-              ),
-            ],
+      // Kept words are here within a few frames: only a real lookup says so.
+      body = TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: 1),
+        duration: const Duration(milliseconds: 450),
+        curve: const Interval(.65, 1),
+        builder: (context, shown, child) =>
+            Opacity(opacity: shown, child: child),
+        child: Center(
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox.square(
+                  dimension: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                SizedBox(height: 12),
+                Text(
+                  'Looking up the lyrics…',
+                  style: TextStyle(color: context.tones.dim, fontSize: 13),
+                ),
+              ],
+            ),
           ),
         ),
       );
@@ -594,13 +619,16 @@ class LyricsPanelState extends State<LyricsPanel> {
           ).createShader(r),
           blendMode: BlendMode.dstIn,
           child: LayoutBuilder(
-            builder: (context, box) => SingleChildScrollView(
-              padding: _lines.isEmpty
-                  ? const EdgeInsets.only(top: 18, bottom: 24)
-                  // Timed: the first and last line reach the middle too.
-                  : EdgeInsets.symmetric(vertical: box.maxHeight / 2),
-              child: SizedBox(width: double.infinity, child: child),
-            ),
+            builder: (context, box) {
+              _laidOut(box.maxWidth);
+              return SingleChildScrollView(
+                padding: _lines.isEmpty
+                    ? const EdgeInsets.only(top: 18, bottom: 24)
+                    // Timed: the first and last line reach the middle too.
+                    : EdgeInsets.symmetric(vertical: box.maxHeight / 2),
+                child: SizedBox(width: double.infinity, child: child),
+              );
+            },
           ),
         ),
       );

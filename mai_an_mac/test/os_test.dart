@@ -57,6 +57,22 @@ destination: default
   });
 
   group('Linux', () {
+    test('the window: outside the service when the service opens it', () {
+      expect(
+        windowCommand(
+          '/b/main.js',
+          'http://localhost:1/',
+          '/d',
+          fromService: false,
+        ),
+        ['gjs', '-m', '/b/main.js', 'http://localhost:1/', '/d'],
+      );
+      expect(
+        windowCommand('/b/main.js', 'u', '/d', fromService: true).take(5),
+        ['systemd-run', '--user', '--scope', '--quiet', 'gjs'],
+      );
+    });
+
     test('ip -j addr: real prefix and broadcast, tunnels marked', () {
       const json = '''[
  {"ifindex":1,"ifname":"lo","addr_info":[{"family":"inet","local":"127.0.0.1","prefixlen":8}]},
@@ -179,6 +195,27 @@ destination: default
     expect(listed, androidVendorIds);
   });
 
+  test(
+    'the window opens the page, not its own file name',
+    () async {
+      // GTK puts the program's name first in what a start asks for.
+      final out = await Process.run('gjs', [
+        '-c',
+        "import('file://${Directory.current.path}/tool/linux/window/args.js')"
+            '.then(m => print(JSON.stringify(['
+            "m.pageIn(['/x/window/main.js', 'http://localhost:8946/']),"
+            "m.pageIn(['http://localhost:8946/#library']),"
+            "m.pageIn(['/x/window/main.js'])])));",
+      ]);
+      expect(
+        '${out.stdout}'.trim(),
+        '["http://localhost:8946/","http://localhost:8946/#library",null]',
+        reason: '${out.stderr}',
+      );
+    },
+    skip: _hasGjs ? false : 'needs gjs',
+  );
+
   test('the mount that holds a path', () {
     const info =
         '44 1 259:6 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n'
@@ -212,3 +249,7 @@ destination: default
     expect(disksIn(''), isEmpty);
   });
 }
+
+final _hasGjs =
+    Platform.isLinux &&
+    Process.runSync('sh', ['-c', 'command -v gjs']).exitCode == 0;

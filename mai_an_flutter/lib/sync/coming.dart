@@ -45,6 +45,17 @@ enum FillTrouble {
 /// grey song's own row, the download card and the Downloads page. The fill
 /// ([CompanionSyncManager.fillKeep]) writes it.
 class ComingSongs extends ChangeNotifier {
+  ComingSongs({Duration Function()? clock}) : _clock = clock ?? _since();
+
+  static Duration Function() _since() {
+    final watch = Stopwatch()..start();
+    return () => watch.elapsed;
+  }
+
+  final Duration Function() _clock;
+
+  /// When this batch began.
+  Duration _began = Duration.zero;
   Set<String> _marked = const {};
   bool _all = false;
   bool _paused = false;
@@ -52,6 +63,8 @@ class ComingSongs extends ChangeNotifier {
   String? _now;
   double? _part;
   int _done = 0, _total = 0;
+  String? _last;
+  int _batches = 0;
   final _failed = <String, String>{};
   final _came = <String>{};
 
@@ -79,6 +92,23 @@ class ComingSongs extends ChangeNotifier {
   int get done => _done;
   int get total => _total;
   bool get running => _now != null;
+
+  /// How many are still to come, the one under way included.
+  int get left => running ? _total - _done : 0;
+
+  /// The song that came last: it shows its tick until the next one is here.
+  String? get last => _last;
+
+  /// Goes up each time a batch is here whole.
+  int get batches => _batches;
+
+  /// Seconds left, going by the songs that came so far; null until one did.
+  int? get eta {
+    final through = _done + (_part ?? 0);
+    if (!running || through < 1) return null;
+    final spent = (_clock() - _began).inMilliseconds;
+    return (spent / through * (_total - through) / 1000).round();
+  }
 
   /// Why each song that couldn't be fetched couldn't.
   Map<String, String> get failed => Map.unmodifiable(_failed);
@@ -119,6 +149,7 @@ class ComingSongs extends ChangeNotifier {
   }
 
   void begin(String uid, {required int done, required int total}) {
+    if (_total == 0) _began = _clock();
     _now = uid;
     _part = null;
     _done = done;
@@ -138,6 +169,7 @@ class ComingSongs extends ChangeNotifier {
     if (uids.isEmpty) return;
     _came.addAll(uids);
     if (uids.contains(_now)) {
+      _last = _now;
       _done++;
       _part = null;
     }
@@ -161,6 +193,7 @@ class ComingSongs extends ChangeNotifier {
   /// Nothing is being fetched.
   void rest() {
     if (_now == null && _total == 0) return;
+    if (_total > 0 && _done >= _total) _batches++;
     _now = null;
     _part = null;
     _done = _total = 0;

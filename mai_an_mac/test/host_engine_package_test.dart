@@ -3,12 +3,13 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:cryptography/cryptography.dart' show Ed25519, SimplePublicKey;
+import 'package:mai_an_core/soulseek.dart';
 import 'package:test/test.dart';
 
 import '../src/addressed_download_runner.dart';
 import '../src/host_engine_package.dart';
 import '../src/host_soulseek_engine.dart';
-import '../src/mac_soulseek.dart';
+import '../src/share_folder.dart';
 
 void main() {
   late Directory scratch;
@@ -23,7 +24,7 @@ void main() {
     Link('${folder.path}/hidden.flac').createSync(outside.path);
     File('${folder.path}/notes.txt').writeAsStringSync('not music');
     File('${folder.path}/track.flac').writeAsStringSync('audio');
-    final entries = await hostShares(folder);
+    final entries = scanShare(folder.path, {}).$1;
     expect(entries.single.path, endsWith('track.flac'));
   });
   test(
@@ -72,6 +73,25 @@ void main() {
       await expectLater(package.verify(), refused);
     },
   );
+  test('the engine gets a private folder, and its reason is told', () async {
+    final fake = File('${scratch.path}/engine')
+      ..writeAsStringSync(
+        '#!/bin/sh\n'
+        'ls -ld "\$(dirname "\$2")" | cut -c1-10 >&2\n'
+        'exit 2\n',
+      );
+    Process.runSync('chmod', ['755', fake.path]);
+    await expectLater(
+      ProcessEngineLink.start(fake.path, scratch, 1),
+      throwsA(
+        isA<SoulseekEngineException>().having(
+          (e) => '$e',
+          'reason',
+          contains('did not start: drwx------'),
+        ),
+      ),
+    );
+  });
   final binary = Platform.environment['MAIAN_TEST_HOST_ENGINE'];
   test(
     'real guarded binary uses private API v2, refuses unguarded connect and exits',

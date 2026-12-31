@@ -50,6 +50,7 @@ sealed partial class Session
         ["privileges"] = Privileges,
         ["userInfo"] = UserInfoCall,
         ["browse"] = Browse,
+        ["folder"] = Folder,
         ["cancelBrowse"] = CancelBrowse,
     };
 
@@ -261,8 +262,42 @@ sealed partial class Session
     /// </summary>
     string Browse(JsonElement args)
     {
-        var id = (int)Calls.Num(args, "id", 0, int.MaxValue);
         var user = Chat.Name(args, "username");
+        return SendFiles(args, user, async (client, ct) =>
+            (await client.BrowseAsync(user, cancellationToken: ct)).Directories);
+    }
+
+    /// <summary>
+    /// One folder of a user's share, whole: a search only answers with the
+    /// files that matched its words. The same events as <c>browse</c>.
+    /// </summary>
+    string Folder(JsonElement args)
+    {
+        var user = Chat.Name(args, "username");
+        var folder = args.TryGetProperty("folder", out var f) && f.ValueKind == JsonValueKind.String
+            ? f.GetString()! : "";
+        if (folder.Length is 0 or > MaxFilenameLength) throw new CallException("That folder can't be opened.");
+        return SendFiles(args, user, async (client, ct) =>
+        {
+            using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            wait.CancelAfter(NetworkWait);
+            try
+            {
+                var found = await client.GetDirectoryContentsAsync(user, folder, cancellationToken: wait.Token);
+                // Some clients add the folders inside it: those are other releases.
+                return found.Where(d => string.Equals(d.Name.TrimEnd('\\'), folder, StringComparison.OrdinalIgnoreCase));
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                throw new TimeoutException();
+            }
+        });
+    }
+
+    string SendFiles(JsonElement args, string user,
+        Func<SoulseekClient, CancellationToken, Task<IEnumerable<Soulseek.Directory>>> read)
+    {
+        var id = (int)Calls.Num(args, "id", 0, int.MaxValue);
         var client = OnlineClient();
         var cts = new CancellationTokenSource();
         CancellationTokenSource? replaced;
@@ -277,10 +312,10 @@ sealed partial class Session
             string? error = null;
             try
             {
-                var b = await client.BrowseAsync(user, cancellationToken: cts.Token);
+                var directories = await read(client, cts.Token);
                 // Full names (folder\file), so a download asks for the right
                 // file; only what Mai-An can show and save.
-                var files = b.Directories
+                var files = directories
                     .SelectMany(d => d.Files.Select(f => new SFile(
                         f.Code, $"{d.Name}\\{f.Filename}", f.Size, f.Extension, f.Attributes)))
                     .Where(f => f.Filename.Length <= MaxFilenameLength && _platform.IsAudioName(f.Filename))

@@ -181,7 +181,7 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
     if job.hasPrefix("soulseek") { return "soulseek" }
     if job.hasPrefix("household-") { return "downloads" }
     switch job {
-    case "download", "receive": return "downloads"
+    case "download", "receive", "fill": return "downloads"
     case "sync", "send", "backup": return "sync"
     case "offload", "dsp": return "audio"
     case "metadata": return "workbench"

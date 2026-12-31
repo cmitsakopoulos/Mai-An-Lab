@@ -199,7 +199,7 @@ class SongStream {
       readAheadSeconds,
       onFetched: onFetched,
     );
-    final first = await s._fetch(0, s._part);
+    final first = await s._fetch(0, s._opening);
     s.entry = await cache.open(key, total: first.total, sha: sha, ext: ext);
     await s.entry!.write(0, first.bytes);
     await s._finishIfWhole();
@@ -249,6 +249,12 @@ class SongStream {
   /// How much to ask the device sending now for.
   int get _part => switch (from) {
     final s? => math.min(chunk, LinkPace.of(s.device).part),
+    null => chunk,
+  };
+
+  /// How much of a new song to ask for first.
+  int get _opening => switch (from) {
+    final s? => math.min(chunk, LinkPace.of(s.device).opening),
     null => chunk,
   };
 

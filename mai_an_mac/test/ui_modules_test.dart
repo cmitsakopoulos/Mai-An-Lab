@@ -331,36 +331,64 @@ void main() {
     },
   );
 
-  test(
-    'Home hosts unified search bar, conditional Downloads button, and Sort inside Filters',
-    () {
-      expect(uiHtml, isNot(contains('id="searchCaption"')));
-      expect(uiHtml, isNot(contains('id="homeSub"')));
-      expect(uiHtml, isNot(contains('data-page="search"')));
-      expect(
-        uiModules['/js/pages/search.js']!,
-        isNot(contains('landingCards')),
-      );
-      expect(
-        uiModules['/js/pages/search.js']!,
-        isNot(contains('Instant search over')),
-      );
-      expect(uiHtml, contains('id="homeSearchBar"'));
-      expect(uiHtml, contains('id="homeDownloadsBtn"'));
-      expect(uiHtml, contains('id="slskStatusBtn"'));
-      expect(uiHtml, contains('id="searchHidden"'));
-      final actionsStart = uiHtml.indexOf('id="searchActions"');
-      final refineStart = uiHtml.indexOf('id="searchRefine"');
-      final sortIdx = uiHtml.indexOf('id="searchSort"');
-      expect(actionsStart, greaterThan(0));
-      expect(refineStart, greaterThan(actionsStart));
-      expect(
-        sortIdx,
-        greaterThan(refineStart),
-        reason: 'searchSort lives in #searchRefine, not #searchActions',
-      );
-    },
-  );
+  test('Search is its own page, with one Filters and one status button', () {
+    final start = uiHtml.indexOf('<section class="page" data-page="search"');
+    expect(start, greaterThan(0));
+    final page = uiHtml.substring(start, uiHtml.indexOf('</section>', start));
+    expect(uiHtml, contains('href="#search"'));
+    for (final id in [
+      'searchQ',
+      'searchFilters',
+      'slskStatusBtn',
+      'searchHidden',
+      'searchBody',
+    ]) {
+      expect('id="$id"'.allMatches(uiHtml), hasLength(1), reason: id);
+      expect(page, contains('id="$id"'));
+    }
+    // Sort is one of the filters.
+    expect(
+      page.indexOf('id="searchSort"'),
+      greaterThan(page.indexOf('id="searchRefine"')),
+    );
+    // The controls that said the same thing twice are gone.
+    expect(uiHtml, isNot(contains('id="searchSettings"')));
+    expect(uiHtml, isNot(contains('id="searchSrc"')));
+    // Home searches the library and points to Search.
+    final homeStart = uiHtml.indexOf('<section class="page" data-page="home"');
+    final home = uiHtml.substring(
+      homeStart,
+      uiHtml.indexOf('</section>', homeStart),
+    );
+    expect(home, contains('id="homeQ"'));
+    expect('id="downloadsBtn"'.allMatches(uiHtml), hasLength(1));
+    expect(home, isNot(contains('id="slskStatusBtn"')));
+    expect(
+      uiModules['/js/pages/home_search.js'],
+      contains("btn('Search Soulseek'"),
+    );
+    expect(uiModules['/js/omni.js'], contains('Search Soulseek for “'));
+  });
+
+  test('a finished search reads its whole list before saying what it found, '
+      'and leaving the page keeps it', () {
+    final js = uiModules['/js/pages/search.js']!;
+    final run = js.substring(
+      js.indexOf('async function runSearch('),
+      js.indexOf('// ── Recent searches'),
+    );
+    expect(
+      run.lastIndexOf('await loadRows()'),
+      greaterThan(run.lastIndexOf('endSearch()')),
+    );
+    expect(js, contains('SR.rows && !SR.searchId && !SR.error'));
+    final leave = js.substring(
+      js.indexOf('export function leaveSearch('),
+      js.indexOf('/// Opens the page and searches'),
+    );
+    expect(leave, isNot(contains('forgetSearch')));
+    expect(leave, isNot(contains('rpcCancel')));
+  });
 
   test('Top segmented header replaces left sidebar', () {
     expect(uiHtml, contains('class="topbar"'));
@@ -391,10 +419,9 @@ void main() {
     expect(uiModules['/js/app.js'], contains('Quit Companion'));
   });
 
-  test('Downloads section and module exist without sidebar nav entry', () {
+  test('Downloads is a page of its own, one icon in the menu', () {
     expect(uiHtml, contains('data-page="downloads"'));
-    expect(uiHtml, isNot(contains('href="#downloads"')));
-    expect(uiHtml, isNot(contains('href="#search"')));
+    expect(uiHtml, contains('href="#downloads"'));
     expect(uiHtml, contains('id="dlBody"'));
     expect(uiModules.containsKey('/js/pages/downloads.js'), isTrue);
     expect(
@@ -418,7 +445,7 @@ void main() {
   );
 
   test('one Edit, and nothing asks for the editors before it', () {
-    for (final page in ['library', 'playlists', 'home', 'search']) {
+    for (final page in ['library', 'playlists', 'home', 'home_search']) {
       expect(uiModules['/js/pages/$page.js'], contains('openEdit('));
     }
     expect(uiModules['/js/player.js'], contains('openEdit('));
@@ -482,16 +509,25 @@ void main() {
   );
 
   test(
-    'Playlists lives in Library and Metadata, Review, Jarvis live in Tools',
+    'the menu has four pages; the rest opens one step in, and can be pinned',
     () {
       final navStart = uiHtml.indexOf('id="menu"');
       final navEnd = uiHtml.indexOf('</nav>', navStart);
       final navHtml = uiHtml.substring(navStart, navEnd);
-      expect(navHtml, contains('href="#tools"'));
+      for (final p in ['home', 'search', 'library', 'hub', 'settings']) {
+        expect(navHtml, contains('href="#$p"'));
+      }
+      expect(navHtml, contains('id="powerBtn"'));
+      expect(navHtml, contains('id="navPins"'));
+      expect(navHtml, isNot(contains('href="#tools"')));
+      expect(navHtml, isNot(contains('href="#audio"')));
+      for (final id in ['libOpenMeta', 'setOpenDiag', 'setOpenUpdates']) {
+        expect(uiHtml, contains('id="$id"'));
+      }
+      expect(uiHtml, contains('id="miniSound"'));
       expect(navHtml, isNot(contains('href="#playlists"')));
       expect(navHtml, isNot(contains('href="#jarvis"')));
       expect(uiHtml, contains('data-page="tools"'));
-      expect(uiHtml, contains('id="toolsTabs"'));
       expect(uiHtml, contains('id="libPlaylists"'));
       expect(uiHtml, isNot(contains('data-page="playlists"')));
       expect(uiHtml, isNot(contains('data-page="jarvis"')));
@@ -499,28 +535,37 @@ void main() {
   );
 
   test(
-    'Library defaults to equal-flushed tiled Overview and supports Tracks, Albums, Artists, Genres, Playlists',
+    'Library opens on Albums, as plain covers; Home is music, health is in Settings',
     () {
       final libJs = uiModules['/js/pages/library.js']!;
       final plJs = uiModules['/js/pages/playlists.js']!;
-      expect(uiHtml, contains('id="libOverview"'));
-      expect(uiHtml, contains('id="libOvGrid"'));
       expect(uiHtml, contains('id="libBrowser"'));
       expect(uiHtml, contains('id="libGrid"'));
-      expect(uiHtml, contains('data-v="overview"'));
+      expect(uiHtml, isNot(contains('data-v="overview"')));
       expect(uiHtml, contains('data-v="albums"'));
       expect(uiHtml, contains('data-v="artists"'));
       expect(uiHtml, contains('data-v="genres"'));
       expect(uiHtml, contains('data-v="playlists"'));
       expect(uiHtml, contains('id="plGrid"'));
       expect(uiHtml, contains('id="plBackGrid"'));
-      expect(libJs, contains('/api/library/groups?by=overview'));
-      expect(libJs, contains("view: 'overview'"));
+      expect(libJs, isNot(contains('overview')));
+      expect(libJs, contains("view: 'albums'"));
       expect(libJs, contains('lib-tile'));
       expect(plJs, contains('drawPlaylistGrid'));
-      expect(uiCss, contains('--tile-flush:14px'));
-      expect(uiCss, contains('gap:var(--tile-flush)'));
-      expect(uiCss, contains('padding:var(--tile-flush)'));
+      // Home: played first, no health card; an alarm marks Settings instead.
+      final order = [
+        for (final id in ['played', 'added', 'mine', 'releases', 'listening'])
+          uiHtml.indexOf('id="sec-$id"'),
+      ];
+      expect(order, everyElement(greaterThan(0)));
+      expect(order, orderedEquals([...order]..sort()));
+      expect(uiHtml, isNot(contains('healthCard')));
+      expect(uiHtml, contains('id="healthSetBody"'));
+      expect(uiModules['/js/health.js'], contains('app.libraryAlarm'));
+      expect(
+        uiModules['/js/app.js'],
+        contains('app.libraryAlarm || s.reports.unseen'),
+      );
       expect(uiCss, contains('@keyframes lib-tile-in'));
     },
   );
@@ -552,17 +597,16 @@ void main() {
         toolsStart,
         uiHtml.indexOf('<!-- ── Audio', toolsStart),
       );
-      final tabStart = toolsHtml.indexOf('id="toolsTabs"');
-      final tabHtml = toolsHtml.substring(
-        tabStart,
-        toolsHtml.indexOf('</div>', tabStart),
+      // Transfers is part of Downloads since 5.3; old links go there.
+      expect(toolsHtml, isNot(contains('data-tab="transfers"')));
+      expect(
+        uiModules['/js/pages/downloads.js'],
+        allOf(contains("'Between your devices'"), contains('movingSongs(s')),
       );
-      for (final t in ['transfers', 'updates', 'diagnostics']) {
-        expect(tabHtml, contains('data-tv="$t"'));
+      expect(uiModules.keys, isNot(contains('/js/pages/transfers.js')));
+      for (final t in ['updates', 'diagnostics']) {
         expect(toolsHtml, contains('class="dev-panel" data-tab="$t"'));
       }
-      expect(tabHtml, isNot(contains('data-tv="health"')));
-      expect(tabHtml, isNot(contains('data-tv="care"')));
       final appJs = uiModules['/js/app.js']!;
       expect(appJs, isNot(contains('renderDevices')));
       expect(
@@ -726,12 +770,18 @@ Set<String> _unknownCalls(String js) {
 /// What the browser and the language bring.
 const _browser = {
   'AbortController', 'AbortSignal', 'Array', 'Audio', 'AudioContext', //
-  'AudioWorkletNode', 'BigInt', 'Blob', 'Boolean', 'CustomEvent', 'Date',
+  'AudioBuffer',
+  'AudioWorkletNode',
+  'BigInt',
+  'Blob',
+  'Boolean',
+  'CustomEvent',
+  'Date',
   'Error', 'Event', 'EventSource', 'FileReader', 'FormData', 'Image',
   'IntersectionObserver', 'Map', 'MutationObserver', 'Number', 'Object',
   'Path2D', 'Promise', 'RegExp', 'ResizeObserver', 'Set', 'String', 'Symbol',
   'URL', 'URLSearchParams', 'WeakMap', 'WeakSet', 'WebSocket',
-  'addEventListener',
+  'addEventListener', 'removeEventListener',
   'alert',
   'atob',
   'btoa',

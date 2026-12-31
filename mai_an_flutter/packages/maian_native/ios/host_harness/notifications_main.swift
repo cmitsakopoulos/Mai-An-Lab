@@ -73,6 +73,7 @@ struct NotificationsHarnessMain {
       ("soulseek-file-9", "soulseek"),
       ("download", "downloads"),
       ("receive", "downloads"),
+      ("fill", "downloads"),
       ("sync", "sync"),
       ("send", "sync"),
       ("dsp", "audio"),

@@ -9,10 +9,24 @@ import 'playback.dart';
 /// Songs the phone holds are edited there (the phone keeps their truth and
 /// their history); songs this Mac holds are edited and undone here.
 class SongPage {
-  SongPage(this._cat, this._pb, {this.phoneLive});
+  SongPage(this._cat, this._pb, {this.phoneLive, this.me});
   final Catalogue _cat;
   final MacPlayback _pb;
   final bool Function()? phoneLive;
+
+  /// This computer's id in the catalogue.
+  final String? me;
+
+  /// What a person calls the device [id] stands for (its uid, or how that
+  /// starts): `mac` is this computer, as in the plays it keeps.
+  String _deviceName(String id) {
+    if (id == 'mac' || (me != null && me!.startsWith(id))) return 'mac';
+    final r = _cat.db.select(
+      'SELECT name FROM devices WHERE substr(uid, 1, ?) = ? LIMIT 1',
+      [id.length, id],
+    );
+    return r.isEmpty ? 'A device no longer linked' : r.first['name'] as String;
+  }
 
   /// Fields the page edits for a song this Mac holds.
   static const editable = [
@@ -78,11 +92,14 @@ class SongPage {
       'WHERE song_id = ? ORDER BY at DESC',
       [sid],
     );
+    final names = <String, String>{};
+    String? device(Object? id) =>
+        id == null ? null : names['$id'] ??= _deviceName('$id');
     Map<String, int> count(String k) {
       final m = <String, int>{};
       for (final p in plays) {
         if (p['event'] == 'skipped_early') continue;
-        final v = '${p[k] ?? 'unknown'}';
+        final v = (k == 'device' ? device(p[k]) : p[k] as String?) ?? 'unknown';
         m[v] = (m[v] ?? 0) + 1;
       }
       return m;
@@ -101,7 +118,14 @@ class SongPage {
       'rev': song['meta_rev'],
       'editable': true,
       'files': files,
-      'history': _cat.history(sid),
+      'history': [
+        for (final h in _cat.history(sid))
+          {
+            ...h,
+            if ('${h['author']}'.startsWith('sync:'))
+              'device': device('${h['author']}'.substring(5)),
+          },
+      ],
       'plays': {
         'listens': listens,
         'skips': plays.length - listens,
@@ -119,7 +143,7 @@ class SongPage {
               'at': p['at'],
               'event': p['event'],
               'source': p['source'],
-              'device': p['device'],
+              'device': device(p['device']),
             },
         ],
       },
@@ -166,10 +190,7 @@ class SongPage {
     for (var i = 0; i < ids.length; i++) {
       final id = ids[i];
       if (_cat.song(id) == null) continue;
-      final patch = {
-        ...clean,
-        if (renumber) 'track_no': startTrack + i,
-      };
+      final patch = {...clean, if (renumber) 'track_no': startTrack + i};
       if (patch.isEmpty) continue;
       _cat.editSong(id, patch, author: author);
       updated.add(id);
@@ -308,7 +329,9 @@ class SongPage {
       if (!keep) continue;
 
       if (words.isNotEmpty) {
-        final hay = '$title $artist $albumArtist $album $genre ${s['composer'] ?? ''} ${fs.phonePath ?? ''}'.toLowerCase();
+        final hay =
+            '$title $artist $albumArtist $album $genre ${s['composer'] ?? ''} ${fs.phonePath ?? ''}'
+                .toLowerCase();
         if (!words.every(hay.contains)) continue;
       }
 
@@ -348,8 +371,8 @@ class SongPage {
       return x.compareTo(y);
     }
 
-    int cmpNum(Object? a, Object? b) =>
-        ((a as num?)?.toInt() ?? 999999).compareTo((b as num?)?.toInt() ?? 999999);
+    int cmpNum(Object? a, Object? b) => ((a as num?)?.toInt() ?? 999999)
+        .compareTo((b as num?)?.toInt() ?? 999999);
 
     final counts = {
       'songs': songRows.length,
@@ -380,8 +403,14 @@ class SongPage {
             return cmpText(a['title'], b['title']);
           });
         final first = list.first;
-        final years = {for (final x in list) if ('${x['year']}'.isNotEmpty) '${x['year']}'};
-        final genres = {for (final x in list) if ('${x['genre']}'.isNotEmpty) '${x['genre']}'};
+        final years = {
+          for (final x in list)
+            if ('${x['year']}'.isNotEmpty) '${x['year']}',
+        };
+        final genres = {
+          for (final x in list)
+            if ('${x['genre']}'.isNotEmpty) '${x['genre']}',
+        };
         final phonePaths = [
           for (final x in list)
             if (x['phonePath'] is String) x['phonePath']! as String,
@@ -390,16 +419,24 @@ class SongPage {
           'key': e.key,
           'album': first['album'],
           'artist': first['_albBy'] ?? first['artist'],
-          'year': years.length == 1 ? years.first : (years.isEmpty ? '' : 'Mixed'),
-          'genre': genres.length == 1 ? genres.first : (genres.isEmpty ? '' : 'Mixed'),
+          'year': years.length == 1
+              ? years.first
+              : (years.isEmpty ? '' : 'Mixed'),
+          'genre': genres.length == 1
+              ? genres.first
+              : (genres.isEmpty ? '' : 'Mixed'),
           'trackCount': list.length,
           'songIds': [for (final x in list) x['id']],
           'phonePaths': phonePaths,
-          'coverRef': phonePaths.isNotEmpty ? phonePaths.first : first['coverRef'],
+          'coverRef': phonePaths.isNotEmpty
+              ? phonePaths.first
+              : first['coverRef'],
           'hasMac': list.any((x) => x['hasMac'] == true),
           'macWritable': list.any((x) => x['macWritable'] == true),
           'stale': list.any((x) => x['stale'] == true),
-          'missing': list.where((x) => '${x['genre']}'.isEmpty || '${x['year']}'.isEmpty).length,
+          'missing': list
+              .where((x) => '${x['genre']}'.isEmpty || '${x['year']}'.isEmpty)
+              .length,
           'tracks': [for (final x in list) _shown(x)],
         });
       }
@@ -407,8 +444,12 @@ class SongPage {
         final c = switch (sort) {
           'album' => cmpText(a['album'], b['album']),
           'year' => cmpText(b['year'], a['year']),
-          'tracks' => ((b['trackCount'] as int?) ?? 0).compareTo((a['trackCount'] as int?) ?? 0),
-          'missing' => ((b['missing'] as int?) ?? 0).compareTo((a['missing'] as int?) ?? 0),
+          'tracks' => ((b['trackCount'] as int?) ?? 0).compareTo(
+            (a['trackCount'] as int?) ?? 0,
+          ),
+          'missing' => ((b['missing'] as int?) ?? 0).compareTo(
+            (a['missing'] as int?) ?? 0,
+          ),
           _ => cmpText(a['artist'], b['artist']),
         };
         if (c != 0) return c;
@@ -429,10 +470,16 @@ class SongPage {
         'title' => cmpText(a['title'], b['title']),
         'album' => cmpText(a['album'], b['album']),
         'year' => cmpText(b['year'], a['year']),
-        'recent' => ((b['added'] as num?) ?? 0).compareTo((a['added'] as num?) ?? 0),
-        'missing' => (('${a['genre']}'.isEmpty ? 1 : 0) + ('${a['year']}'.isEmpty ? 1 : 0))
-            .compareTo(('${b['genre']}'.isEmpty ? 1 : 0) + ('${b['year']}'.isEmpty ? 1 : 0)) *
-            -1,
+        'recent' => ((b['added'] as num?) ?? 0).compareTo(
+          (a['added'] as num?) ?? 0,
+        ),
+        'missing' =>
+          (('${a['genre']}'.isEmpty ? 1 : 0) + ('${a['year']}'.isEmpty ? 1 : 0))
+                  .compareTo(
+                    ('${b['genre']}'.isEmpty ? 1 : 0) +
+                        ('${b['year']}'.isEmpty ? 1 : 0),
+                  ) *
+              -1,
         _ => cmpText(a['artist'], b['artist']),
       };
       if (c != 0) return c;

@@ -106,8 +106,8 @@ export function renderMini(s) {
   }
   miniPlaying(n.playing);
   paintToggles(n);
-  // Quality and Plays on, a pair: a word over what plays ("FLAC 24/96"),
-  // and over the device it plays on.
+  // Quality and Plays on, a pair: what plays ("FLAC 24/96"), and the device
+  // it plays on. Their titles say the rest.
   // While the player's streaming pick holds (5.3), the label says so, as
   // the phone's does; a song from this computer's own disk isn't streamed.
   const sp = app.S && app.S.stream_prefs, yours = mac && sp && sp.pick_label && (n.from === 'phone' || n.from === 'computer');
@@ -123,7 +123,7 @@ export function renderMini(s) {
   const qKey = qWord + '|' + qType;
   if (canQ && qb.dataset.k !== qKey) {
     qb.dataset.k = qKey;
-    qb.replaceChildren(el('small', {}, qWord), el('span', {class: 'q-type'}, qType));
+    qb.replaceChildren(el('span', {class: 'q-type'}, qType));
   }
   if (canQ) {
     const t = ((n.stream && n.stream.words) || 'Playing ' + qualitySays(n) + (yours ? ', your choice' : '')).replace(/…$/, '') + '. Click to change the quality';
@@ -147,7 +147,7 @@ function paintPlace(n, mac) {
   if (b.dataset.k === key) return;
   const moved = b.dataset.k != null;
   b.dataset.k = key;
-  b.replaceChildren(el('small', {}, 'PLAYS ON'), el('span', {class: 'dev-row' + (moved ? ' new' : '')}, icon(to ? 'mac' : 'phone'), el('span', {class: 'dev-name'}, where)));
+  b.replaceChildren(el('span', {class: 'dev-row' + (moved ? ' new' : '')}, icon(to ? 'mac' : 'phone'), el('span', {class: 'dev-name'}, where)));
 }
 
 const phoneName = known => known || (app.live && app.live.name) || (app.S && app.S.queue && app.S.queue.device) || 'The phone';
@@ -174,7 +174,6 @@ function miniMenu(b) {
     {label: 'Add to a playlist…', icon: 'addpl', disabled: !n.path, run: () => app.addToPlaylist(b, [n.path], '“' + (n.title || 'It') + '”')},
     n.path && app.S?.friends?.can_send ? {label: 'Send to a friend…', icon: 'send', run: () => sendToFriend(n.path, '“' + (n.title || 'It') + '”', npPos())} : null,
     {label: 'Edit…', icon: 'file', disabled: !n.path, run: () => openEdit('song', {ref: n.path})},
-    !mac && rpcCan(app.S, 'dsp.state') ? {label: 'Sound: EQ and Punch…', icon: 'sliders', run: () => go('audio')} : null,
     '-',
     {note: 'Space plays or pauses · ← → jump 10 s · ⇧← ⇧→ skip'},
   ];
@@ -739,7 +738,6 @@ export function renderQueue(s) {
   }
   const after = Math.max(0, q.total - 1);
   $('miniQueue').title = (after ? 'Up next: ' + after.toLocaleString() + ' track' + (after === 1 ? '' : 's') : 'Up next');
-  $('miniQueueN').textContent = after ? (after > 999 ? '999+' : String(after)) : '';
   if (app.qdOpen && q.rev !== qdRev && qdDrag == null) { fetchQueue(); if (qdMode === 'roadmap') showRoad(); }
 }
 
@@ -762,6 +760,8 @@ export function openQueue(mode) {
   app.qdOpen = true; $('qd').classList.add('open'); $('qdScrim').classList.add('open');
   drawNP();
   syncQdMode();
+  // Said at once: arriving later it would push what is read down.
+  sayNext(!hasQueue() ? null : isMac() ? macQueue() : app.S.queue);
   if (qdMode === 'roadmap') {
     showRoad(true);
   } else if (qdMode === 'lyrics') {
@@ -786,11 +786,17 @@ async function queueCmd(op, extra) {
   return r;
 }
 
+/// Under the drawer's title: where the queue is, and what is left of it.
+function sayNext(q) {
+  const after = q ? Math.max(0, q.total - 1) : 0;
+  $('qdSub').textContent = q ? 'On ' + q.device + ' · ' + (after ? nTracks(after) + ' up next' : 'nothing after this') : '';
+}
+
 function drawQueue() {
   const d = QD; if (!d) return;
   const rows = d.rows, rest = rows.slice(1);
   const mac = isMac(), after = Math.max(0, d.total - 1), canMove = !d.shuffle || mac;
-  $('qdSub').textContent = 'On ' + d.device + ' · ' + (after ? nTracks(after) + ' up next' : 'nothing after this');
+  sayNext(d);
   fill('qdMore', more(b => [
     {label: 'Save up next as a playlist…', icon: 'addpl', disabled: !rows.length, run: () => app.newPlaylistPop(b, rows.map(x => x.path))},
     {label: 'Clear up next', icon: 'trash', danger: true, disabled: !rest.length, run: clearUpcoming},

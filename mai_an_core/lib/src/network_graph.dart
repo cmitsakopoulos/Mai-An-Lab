@@ -158,7 +158,10 @@ int changesNotSeen(Catalogue cat, Map<String, int> theirs) {
     if ((r['top'] as int) <= seen) continue;
     n +=
         cat.db.select(
-              'SELECT COUNT(*) AS n FROM sync_log WHERE origin = ? AND seq > ?',
+              // A device's note that it is there (`friend_device`) is no
+              // change of anybody's.
+              'SELECT COUNT(*) AS n FROM sync_log WHERE origin = ? '
+              "AND seq > ? AND entity <> 'friend_device'",
               [origin, seen],
             ).first['n']
             as int;

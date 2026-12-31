@@ -9,6 +9,7 @@ import '../soulseek/soulseek_models.dart';
 import '../soulseek/soulseek_session.dart';
 import '../soulseek/soulseek_ui.dart'
     show showSoulseekSheet, soulseekShortStatus;
+import '../sync/coming.dart';
 import 'frost.dart';
 import 'tokens.dart';
 
@@ -21,6 +22,8 @@ import 'tokens.dart';
 ///   and fade): active download progress ring + count + percent (distinguishing
 ///   `On <Mac>` Companion offloads from on-phone downloads), "✓ Done"
 ///   (collapses after ~3 s), or "! N failed" (tinted warning, stays until tapped).
+/// - Songs coming from the household's other devices are downloads like any
+///   other. While they are all there is, the left half says so.
 /// - No looping animations (§3.4c); numbers use tabular figures with fixed
 ///   minimum width so ticks never jitter (§3.4b).
 class SourceCapsule extends StatefulWidget {
@@ -29,6 +32,7 @@ class SourceCapsule extends StatefulWidget {
     this.search,
     this.soulseek,
     this.downloads,
+    this.coming,
     required this.onSearchTab,
     required this.onOpenDownloads,
     this.onOpenSoulseek,
@@ -38,6 +42,7 @@ class SourceCapsule extends StatefulWidget {
   final SearchTabController? search;
   final SoulseekSession? soulseek;
   final DownloadQueue? downloads;
+  final ComingSongs? coming;
   final bool onSearchTab;
   final VoidCallback onOpenDownloads;
   final VoidCallback? onOpenSoulseek;
@@ -51,6 +56,10 @@ enum _RightMode { hidden, active, done, failed }
 
 class _SourceCapsuleState extends State<SourceCapsule> {
   Object? _completion;
+  int _batches = 0;
+
+  /// What the right half shows, or showed last, came from the devices.
+  bool _devices = false;
   Set<Object> _seenFailures = {};
   bool _justDone = false;
   Timer? _doneTimer;
@@ -63,6 +72,9 @@ class _SourceCapsuleState extends State<SourceCapsule> {
     _completion = widget.downloads?.completion;
     _seenFailures = _currentFailures();
     widget.downloads?.addListener(_onDownloadsChanged);
+    _batches = widget.coming?.batches ?? 0;
+    _devices = widget.coming?.running ?? false;
+    widget.coming?.addListener(_onComingChanged);
   }
 
   @override
@@ -76,26 +88,56 @@ class _SourceCapsuleState extends State<SourceCapsule> {
       _completion = widget.downloads?.completion;
       _seenFailures = _currentFailures();
     }
+    if (oldWidget.coming != widget.coming) {
+      oldWidget.coming?.removeListener(_onComingChanged);
+      widget.coming?.addListener(_onComingChanged);
+      _batches = widget.coming?.batches ?? 0;
+      _devices = widget.coming?.running ?? false;
+      _seenFailures = _currentFailures();
+    }
   }
 
   @override
   void dispose() {
     _doneTimer?.cancel();
     widget.downloads?.removeListener(_onDownloadsChanged);
+    widget.coming?.removeListener(_onComingChanged);
     super.dispose();
   }
 
   Set<Object> _currentFailures() {
     final q = widget.downloads;
-    if (q == null) return {};
     return {
-      for (final j in q.jobs)
-        if (j.state == JobState.failed) j,
-      for (final t in q.soulseek?.transfers ?? const <SoulseekTransfer>[])
-        if (t.state == TransferState.failed) t,
-      for (final j in q.household?.jobs ?? const <remote.DownloadJob>[])
-        if (j.phase == remote.DownloadJobPhase.failed) (q.household, j.uid),
+      for (final uid in widget.coming?.failed.keys ?? const <String>[])
+        ('coming', uid),
+      if (q != null) ..._queueFailures(q),
     };
+  }
+
+  static Set<Object> _queueFailures(DownloadQueue q) => {
+    for (final j in q.jobs)
+      if (j.state == JobState.failed) j,
+    for (final t in q.soulseek?.transfers ?? const <SoulseekTransfer>[])
+      if (t.state == TransferState.failed) t,
+    for (final j in q.household?.jobs ?? const <remote.DownloadJob>[])
+      if (j.phase == remote.DownloadJobPhase.failed) (q.household, j.uid),
+  };
+
+  void _onComingChanged() {
+    final coming = widget.coming!;
+    _seenFailures.retainAll(_currentFailures());
+    if (coming.running) _devices = true;
+    if (coming.batches == _batches) return;
+    _batches = coming.batches;
+    if ((widget.downloads?.visibleActiveCount ?? 0) == 0) _showDone();
+  }
+
+  void _showDone() {
+    _doneTimer?.cancel();
+    if (mounted) setState(() => _justDone = true);
+    _doneTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _justDone = false);
+    });
   }
 
   void _onDownloadsChanged() {
@@ -106,14 +148,8 @@ class _SourceCapsuleState extends State<SourceCapsule> {
     if (_completion == completion && !failed) return;
     _completion = completion;
     if (completion != null && !failed) {
-      _doneTimer?.cancel();
-      if (mounted) {
-        // The finish is felt via Haptics 'download_done' (download queue).
-        setState(() => _justDone = true);
-      }
-      _doneTimer = Timer(const Duration(seconds: 3), () {
-        if (mounted) setState(() => _justDone = false);
-      });
+      // The finish is felt via Haptics 'download_done' (download queue).
+      _showDone();
     } else if (_justDone) {
       _doneTimer?.cancel();
       if (mounted) setState(() => _justDone = false);
@@ -149,6 +185,17 @@ class _SourceCapsuleState extends State<SourceCapsule> {
     return null;
   }
 
+  /// Both kinds of download as one, each by how many it is.
+  double? _together(DownloadQueue? q, int queued) {
+    final part = q == null || queued == 0 ? null : _overallProgress(q);
+    final left = widget.coming?.left ?? 0;
+    if (left == 0) return part;
+    final came = widget.coming!.fraction ?? 0;
+    return queued == 0
+        ? came
+        : ((part ?? 0) * queued + came * left) / (queued + left);
+  }
+
   /// Returns the target Companion name when active downloads are running
   /// exclusively on a Companion device (not on this phone), else null.
   String? _companionHostLabel(DownloadQueue? q) {
@@ -171,6 +218,7 @@ class _SourceCapsuleState extends State<SourceCapsule> {
       ?widget.soulseek?.listenable,
       ?widget.soulseek?.chat.listenable,
       ?widget.downloads,
+      ?widget.coming,
     ];
     return ListenableBuilder(
       listenable: Listenable.merge(listenables),
@@ -178,7 +226,9 @@ class _SourceCapsuleState extends State<SourceCapsule> {
         final q = widget.downloads;
         final s = widget.soulseek;
         final search = widget.search;
-        final active = q?.visibleActiveCount ?? 0;
+        final queued = q?.visibleActiveCount ?? 0;
+        final active = queued + (widget.coming?.left ?? 0);
+        if (queued > 0) _devices = false;
         final failures = _currentFailures();
         final unseenFailed = failures.difference(_seenFailures).length;
         final soulseekUp =
@@ -204,14 +254,26 @@ class _SourceCapsuleState extends State<SourceCapsule> {
         final noMotion = MediaQuery.disableAnimationsOf(context);
 
         Widget capsuleBody() {
+          // No source has a part in these.
+          final devices =
+              _devices &&
+              queued == 0 &&
+              !soulseekUp &&
+              !widget.onSearchTab &&
+              rightMode != _RightMode.hidden;
           final src = soulseekUp && !widget.onSearchTab
               ? 'soulseek'
               : (search?.selectedSource ?? 'soulseek');
           final isSlsk =
-              src == 'soulseek' || (soulseekUp && !widget.onSearchTab);
+              !devices &&
+              (src == 'soulseek' || (soulseekUp && !widget.onSearchTab));
           final ended = isSlsk && s != null && s.phase == SoulseekPhase.offline;
-          final dotColor = ended ? context.tones.dim : context.source(src);
-          final leftTitle = isSlsk && s?.isIPhone == true
+          final dotColor = ended
+              ? context.tones.dim
+              : context.source(devices ? 'companion' : src);
+          final leftTitle = devices
+              ? 'Your devices'
+              : isSlsk && s?.isIPhone == true
               ? switch (s!.iphoneMode) {
                   IPhoneSoulseekMode.direct => 'Soulseek · Direct',
                   IPhoneSoulseekMode.companion => 'Soulseek · Mac',
@@ -220,12 +282,14 @@ class _SourceCapsuleState extends State<SourceCapsule> {
               : isSlsk
               ? 'Soulseek'
               : sourceDisplayName(src);
-          final leftStatus = isSlsk && s != null
+          final leftStatus = devices
+              ? ''
+              : isSlsk && s != null
               ? soulseekShortStatus(s)
               : (search?.sourceStatus(src).text ?? 'Ready');
           final unread = isSlsk && !ended ? (s?.chat.badgeCount ?? 0) : 0;
           final showRight = rightMode != _RightMode.hidden;
-          final companionHost = _companionHostLabel(q);
+          final companionHost = active > queued ? null : _companionHostLabel(q);
           final borderColor = rightMode == _RightMode.failed
               ? context.warning.withValues(alpha: 0.55)
               : dotColor.withValues(alpha: 0.45);
@@ -326,7 +390,8 @@ class _SourceCapsuleState extends State<SourceCapsule> {
                                         ),
                                       ),
                                     ),
-                                    const SizedBox(width: 6),
+                                    if (leftStatus.isNotEmpty)
+                                      const SizedBox(width: 6),
                                     Flexible(
                                       child: Text(
                                         leftStatus,
@@ -405,9 +470,7 @@ class _SourceCapsuleState extends State<SourceCapsule> {
                                     key: const ValueKey('capsule-right'),
                                     mode: rightMode,
                                     active: active,
-                                    progress: q == null
-                                        ? null
-                                        : _overallProgress(q),
+                                    progress: _together(q, queued),
                                     companionHost: companionHost,
                                     unseenFailed: unseenFailed,
                                     noMotion: noMotion,
@@ -493,7 +556,9 @@ class _SourceCapsuleState extends State<SourceCapsule> {
                 ),
               )
             : Icon(innerIcon, size: 14, color: tint);
-        final countPct = widget.downloads?.filingOnly == true
+        final countPct =
+            widget.downloads?.filingOnly == true &&
+                (widget.coming?.left ?? 0) == 0
             ? 'Saving…'
             : pct != null
             ? '$active · $pct'

@@ -285,6 +285,9 @@ export function openFacts() {
     const newest = (shown, of) => of > shown ? el('div', {class: 'tiny mute'}, 'The newest ' + compact(shown) + ' of ' + compact(of) + ' are listed.') : null;
     const top = sheet.bodyEl.scrollTop;
     sheet.setBody(any ? [
+      // At the top, away from Close, as on the phone. It asks first.
+      el('div', {class: 'found-all'}, el('span', {class: 'small mute'}, 'So far: ' + foundText(d)),
+        btn('Undo all…', () => undoMany({undoAll: true}, foundText(d)), 'ghost small danger', 'undo')),
       art.length ? part('pictures', pictures, someOf(art.map(a => a.title || a.artist)), () => [
         ...art.map(a => el('div', {class: 'item'}, keptPicture(a.hash, !a.title),
           el('div', {class: 't'}, el('b', {}, a.title || a.artist), el('small', {}, a.title ? a.artist : 'Artist')),
@@ -316,8 +319,7 @@ export function openFacts() {
       d.ids ? part('ids', plural(d.ids, 'more song') + ' got only an ID', 'It tells the exact recording and shows nowhere', () => ids.map(song(true))) : null,
     ].filter(Boolean) : empty('check', 'Nothing filled in', 'What is found shows here, with an Undo beside it.'));
     sheet.bodyEl.scrollTop = top;
-    sheet.setActions([any ? btn('Undo all', () => undoMany({undoAll: true}, foundText(d)), 'ghost danger', 'undo') : null,
-      btn('Close', () => sheet.close(), 'ghost')]);
+    sheet.setActions([btn('Close', () => sheet.close(), 'ghost')]);
   };
   draw();
 }
@@ -413,7 +415,7 @@ function drawTracksStudio({forceInsp = false} = {}) {
           artCell,
           el('td', {}, el('b', {class: 'ell'}, r.album || 'Untitled album'), el('div', {class: 'tiny mute ell'}, r.artist || 'Unknown artist')),
           el('td', {}, r.genre ? el('span', {class: 'small ell'}, r.genre) : el('span', {class: 'tiny faint'}, '—')),
-          el('td', {class: 'small num'}, r.year || '—'),
+          el('td', {class: 'small num'}, String(r.year || '—').slice(0, 4)),
           el('td', {class: 'num', style: 'text-align:right'},
             String(r.trackCount || 0),
             r.missing ? el('div', {class: 'tiny', style: 'color:var(--warn)'}, r.missing + ' gap' + (r.missing === 1 ? '' : 's')) : null,
@@ -427,7 +429,7 @@ function drawTracksStudio({forceInsp = false} = {}) {
           ),
           el('td', {class: 'small ell'}, r.album || '—'),
           el('td', {}, r.genre ? el('span', {class: 'small ell'}, r.genre) : el('span', {class: 'tiny faint'}, '—')),
-          el('td', {class: 'small num'}, r.year || '—'),
+          el('td', {class: 'small num'}, String(r.year || '—').slice(0, 4)),
           el('td', {class: 'tiny mute'}, r.format || '—', r.stale ? el('div', {style: 'color:var(--warn)'}, 'stale') : null),
         ];
     return el('tr', {
@@ -1351,7 +1353,7 @@ async function drawLyricsInspector() {
     tapPane,
     el('div', {class: 'meta-insp-foot'},
       btn('Instrumental', () => saveLyrics('instrumental'), 'ghost small'),
-      btn('Save to SQL (⌘S)', () => saveLyrics(), 'primary small', 'check'),
+      btn('Save to SQL (' + SAVE_KEY + ')', () => saveLyrics(), 'primary small', 'check'),
     ),
   );
 }
@@ -1407,8 +1409,6 @@ export function initMetadata() {
       pollLyricsBatch(null);
     }
   });
-  const toolsTabs = $('toolsTabs');
-  if (toolsTabs) toolsTabs.addEventListener('click', () => setTimeout(() => { if (!onMeta()) cleanupInspectors(); }, 0));
   window.addEventListener('keydown', e => {
     if (!onMeta() || getMenuOpen() || hasOpenOverlay()) return;
     if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') {

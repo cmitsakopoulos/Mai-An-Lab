@@ -315,7 +315,7 @@ Future<int> _open(List<String> rest) async {
   }
   final home = MaiAnHome.resolve(a.opts['home']);
   final port = a.intOpt('ui-port') ?? home.uiPortFile.readAsStringSync().trim();
-  await openBrowser('http://localhost:$port/');
+  await openPage(home, 'http://localhost:$port/');
   return 0;
 }
 
@@ -364,7 +364,7 @@ Future<int> _serve(_Args a) async {
       return 1;
     }
     final port = home.uiPortFile.readAsStringSync().trim();
-    await openBrowser('http://localhost:$port/');
+    await openPage(home, 'http://localhost:$port/');
     return 0;
   }
   final guard = await StopGuard.start();
@@ -577,7 +577,7 @@ Future<int> _serve(_Args a) async {
     });
   }
   if (!headless && !a.flags.contains('no-open')) {
-    unawaited(openBrowser(ui.url));
+    unawaited(openPage(home, ui.url));
   }
 
   final done = Completer<void>();

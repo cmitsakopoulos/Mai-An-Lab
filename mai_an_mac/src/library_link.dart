@@ -265,14 +265,15 @@ class LibraryLink {
     return _rows[p] ?? _where?.call()?.rowFor(p);
   }
 
-  /// The song [p] names (a phone path or `song:<id>`), if it is one the
+  /// The song [p] names (a phone path or `song:<id or uid>`), if it is one the
   /// library holds with a file somewhere.
   int? _songOfKey(String p) {
     _refresh();
     final at = _songOf[p];
     if (at != null) return at;
     if (!p.startsWith('song:')) return null;
-    final id = int.tryParse(p.substring(5));
+    final key = p.substring(5);
+    final id = int.tryParse(key) ?? _home.catalogue.songIdByUid(key);
     return id != null && _hasFile.contains(id) ? id : null;
   }
 
@@ -573,11 +574,6 @@ class LibraryLink {
       _pathOf(r['song_id'] as int): r['n'] as int,
   };
 
-  static bool _isLosslessRow(Map<String, Object?> t) {
-    final f = '${t['f'] ?? ''}'.toUpperCase();
-    return f == 'FLAC' || f == 'ALAC' || f == 'WAV' || f == 'AIFF';
-  }
-
   /// Artists, albums, or genres (`by`) with their track counts and short stats,
   /// for both filter pickers and Library collection tiles:
   /// `{name, count, seconds, plays, covers, artist?, year?, albums?, artists?}`.
@@ -600,7 +596,14 @@ class LibraryLink {
           final n = part.trim();
           if (n.isEmpty || !seen.add(n.toLowerCase())) continue;
           final g = out.putIfAbsent(n.toLowerCase(), () => _GroupAcc(n));
-          g.add(p: p, seconds: sec, plays: pl, artists: by, album: al);
+          g.add(
+            p: p,
+            seconds: sec,
+            plays: pl,
+            artists: by,
+            album: al,
+            added: (t['ad'] as num?)?.toInt() ?? 0,
+          );
         }
       }
       return [for (final g in out.values) g.toJson(withCounts: true)]..sort(
@@ -624,6 +627,7 @@ class LibraryLink {
         artists: [(isAlbum ? albumArtist(t) : n).trim()],
         album: '${t['al'] ?? ''}'.trim(),
         year: '${t['y'] ?? ''}'.trim(),
+        added: (t['ad'] as num?)?.toInt() ?? 0,
       );
     }
 
@@ -645,98 +649,6 @@ class LibraryLink {
       (a, b) =>
           '${a['name']}'.toLowerCase().compareTo('${b['name']}'.toLowerCase()),
     );
-  }
-
-  /// High-level stats & sample covers for Library's 5 hero collection tiles:
-  /// Tracks, Genres, Albums, Artists, and Playlists.
-  Map<String, Object?> overview({LibraryWhere? where}) {
-    final rows = _catalogueWith(where).values;
-    final playsByPath = _playCounts();
-    var trackCount = 0, trackSecs = 0, trackPlays = 0, lossless = 0;
-    final trackCovers = <String>[];
-    final albums = <String, String>{};
-    final albumCovers = <String>[];
-    final artists = <String>{};
-    final artistCovers = <String>[];
-    final genreCounts = <String, int>{};
-    final genreCovers = <String>[];
-
-    void addCover(List<String> list, String p) {
-      if (p.isNotEmpty && !list.contains(p) && list.length < 4) list.add(p);
-    }
-
-    for (final t in rows) {
-      trackCount++;
-      trackSecs += (t['d'] as num?)?.round() ?? 0;
-      final p = '${t['p'] ?? ''}';
-      trackPlays += playsByPath[p] ?? 0;
-      if (_isLosslessRow(t)) lossless++;
-      addCover(trackCovers, p);
-
-      final al = '${t['al'] ?? ''}'.trim();
-      if (al.isNotEmpty && albums.putIfAbsent(al, () => p) == p) {
-        addCover(albumCovers, p);
-      }
-      for (final ar in byOf(t)) {
-        if (ar.isNotEmpty && artists.add(ar)) addCover(artistCovers, p);
-      }
-      final rawG = '${t['g'] ?? ''}';
-      if (rawG.isNotEmpty) {
-        for (final part in rawG.split(RegExp(r'[,;/]'))) {
-          final gn = part.trim();
-          if (gn.isEmpty) continue;
-          final k = gn.toLowerCase();
-          genreCounts[k] = (genreCounts[k] ?? 0) + 1;
-          addCover(genreCovers, p);
-        }
-      }
-    }
-    final topGenres = genreCounts.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
-
-    var smartPls = 0, plTracks = 0;
-    final plCovers = <String>[];
-    for (final pl in _playlists) {
-      if (pl['deleting'] == true) continue;
-      if (pl['smart'] != null) smartPls++;
-      plTracks += (pl['count'] as num?)?.toInt() ?? 0;
-      for (final a in (pl['art'] as List? ?? const [])) {
-        if (a is String) addCover(plCovers, a);
-      }
-    }
-
-    return {
-      'tracks': {
-        'count': trackCount,
-        'seconds': trackSecs,
-        'plays': trackPlays,
-        'lossless_pct': trackCount > 0
-            ? (lossless * 100 / trackCount).round()
-            : 0,
-        'covers': trackCovers,
-      },
-      'genres': {
-        'count': genreCounts.length,
-        'top': [for (final e in topGenres.take(3)) e.key],
-        'covers': genreCovers,
-      },
-      'albums': {
-        'count': albums.length,
-        'seconds': trackSecs,
-        'covers': albumCovers,
-      },
-      'artists': {
-        'count': artists.length,
-        'plays': trackPlays,
-        'covers': artistCovers,
-      },
-      'playlists': {
-        'count': _playlists.where((p) => p['deleting'] != true).length,
-        'smart': smartPls,
-        'tracks': plTracks,
-        'covers': plCovers,
-      },
-    };
   }
 
   /// Every device's plays from [since] up to [until] (epoch s), oldest
@@ -1573,6 +1485,7 @@ class _GroupAcc {
   int count = 0;
   int seconds = 0;
   int plays = 0;
+  int added = 0; // when its newest song came
   String? artist;
   String year = '';
   final Set<String> _artists = {};
@@ -1586,8 +1499,10 @@ class _GroupAcc {
     required List<String> artists,
     required String album,
     String year = '',
+    int added = 0,
   }) {
     count++;
+    if (added > this.added) this.added = added;
     this.seconds += seconds;
     this.plays += plays;
     for (final a in artists) {
@@ -1610,6 +1525,7 @@ class _GroupAcc {
     'count': count,
     'seconds': seconds,
     'plays': plays,
+    'added': added,
     'covers': _covers,
     if (isAlbum && artist != null) 'artist': artist,
     if (isAlbum && year.isNotEmpty) 'year': year,

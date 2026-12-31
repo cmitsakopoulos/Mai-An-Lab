@@ -12,6 +12,7 @@ import 'package:mai_an_core/catalogue.dart' show FormatProfile, StreamFailed;
 import 'package:mai_an_lab/core/haptics.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/library/browse_controller.dart';
+import 'package:mai_an_lab/library/browse_view.dart' show ViewBar;
 import 'package:mai_an_lab/library/coming_ui.dart';
 import 'package:mai_an_lab/library/grey_actions.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
@@ -367,9 +368,20 @@ void main() {
     await t.runAsync(lib.load);
     browse.setView(LibraryView.tracks);
     await settle();
-    expect(find.text('Not on this phone'), findsOneWidget);
+    expect(find.text('Not on this phone'), findsNothing);
     expect(find.text('Downloading 2 of 12'), findsOneWidget);
     await shot(t, 'new-6-filter');
+    final tracks = find
+        .descendant(of: find.byType(ViewBar), matching: find.byType(Tooltip))
+        .last;
+    await t.tap(tracks);
+    await settle();
+    expect(find.text('Not on this phone'), findsOneWidget);
+    await shot(t, 'new-7-choice');
+    await t.tap(find.text('Not on this phone'));
+    await settle();
+    expect(find.byIcon(Icons.cloud_outlined), findsOneWidget);
+    await shot(t, 'new-8-away');
 
     await t.pumpWidget(const SizedBox());
     browse.dispose();

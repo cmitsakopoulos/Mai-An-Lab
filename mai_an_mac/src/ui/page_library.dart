@@ -38,40 +38,21 @@ function libEmptyCard(s, live) {
       c.folders ? btn('Folders and drives', () => go('settings/locations'), 'ghost') : null));
 }
 
-/// The line under the title: every song, then where they are.
-function libSummary(L) {
-  const n = L.songs != null ? L.songs : L.tracks;
-  return [
-    compact(n) + ' song' + (n === 1 ? '' : 's'),
-    L.tracks ? compact(L.tracks) + ' on ' + (L.device || 'the phone') : null,
-    L.here ? compact(L.here) + ' on this computer' : null,
-    L.plays ? compact(L.plays) + ' plays' : null,
-    L.at ? 'synced ' + agoMs(L.at) : null,
-  ].filter(Boolean).join(' · ');
-}
-
 const LB = {
-  view: 'overview', from: null, q: '', sort: 'added', desc: true, artist: null, album: null, genre: null, where: null,
-  ov: null, ovKey: '', ovSig: '', ovSort: 'default',
-  gq: '', gsort: 'tracks', gdesc: true, gSig: '', gLimit: 240,
+  view: 'albums', from: null, q: '', sort: 'added', desc: true, artist: null, album: null, genre: null, where: null,
+  gq: '', gs: {albums: ['added', true], artists: ['tracks', true], genres: ['tracks', true]}, gSig: '', gLimit: 240,
   rows: [], total: 0, seconds: 0, key: '', sel: new Set(), anchor: null, cursor: null, groups: {}, groupsAt: 0,
 };
-let libReq = 0, ovReq = 0, grpReq = 0;
+let libReq = 0, grpReq = 0;
 
 const GROUP_SORTS = [
+  {v: 'added', label: 'Newest', desc: true},
   {v: 'tracks', label: 'Most tracks', desc: true},
   {v: 'name', label: 'Name (A–Z)', desc: false},
   {v: 'seconds', label: 'Longest', desc: true},
   {v: 'plays', label: 'Most played', desc: true},
   {v: 'year', label: 'Year', desc: true, albumOnly: true},
 ];
-const OV_SORTS = [
-  {v: 'default', label: 'Collection'},
-  {v: 'count', label: 'Most items'},
-  {v: 'seconds', label: 'Longest runtime'},
-  {v: 'name', label: 'Name (A–Z)'},
-];
-
 // The Where filter (2.10): which copies a song has.
 const WHERE = [
   {v: 'mac_only', label: 'Missing from the phone', icon: 'mac'},
@@ -103,7 +84,7 @@ function fmtBitrate(br) {
 }
 
 let libSub = '';
-const LIB_VIEWS = new Set(['overview', 'tracks', 'albums', 'artists', 'genres', 'playlists']);
+const LIB_VIEWS = new Set(['albums', 'artists', 'tracks', 'genres', 'playlists']);
 
 function switchLibView(v, opts = {}) {
   LB.view = libSub = app.sub = v;
@@ -118,148 +99,30 @@ function switchLibView(v, opts = {}) {
   if (app.S) renderLibrary(app.S);
 }
 
-function libStat(text, cls) {
-  return el('span', {class: 'lib-stat' + (cls ? ' ' + cls : '')}, text);
-}
-
-function libTile({art, title, sub, stats, badgeText, onOpen, onPlay, menu, index = 0, anim = true}) {
-  const artWrap = el('div', {class: 'lib-tile-art'},
-    art,
-    badgeText ? el('span', {class: 'lib-tile-badge'}, badgeText) : null,
-    onPlay ? el('button', {
+/// A cover, its name and one line: what the grid shows of an album, artist or
+/// genre. The rest is on its songs' own page.
+function libTile({art, title, sub, onOpen, onPlay, menu, index = 0}) {
+  const card = el('div', {
+    class: 'lib-tile anim',
+    tabindex: '0',
+    role: 'button',
+    title,
+    onclick: onOpen,
+    onkeydown: e => { if (e.target === card && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen(); } },
+    oncontextmenu: menu ? e => { e.preventDefault(); openMenu(card, menu, {x: e.clientX, y: e.clientY}); } : null,
+  },
+    el('div', {class: 'lib-tile-art'}, art, onPlay ? el('button', {
       type: 'button',
       class: 'lib-tile-play',
       title: 'Play ' + title,
       'aria-label': 'Play ' + title,
       onclick: e => { e.stopPropagation(); onPlay(); },
-    }, icon('play')) : null);
-  const body = el('div', {class: 'lib-tile-body'},
-    el('div', {},
-      el('div', {class: 'lib-tile-head'},
-        el('div', {class: 'lib-tile-title ell'}, title),
-        el('span', {class: 'tiny mute', style: 'flex:none'}, '→')),
-      sub ? el('div', {class: 'lib-tile-sub ell'}, sub) : null),
-    el('div', {class: 'lib-stats'}, ...(stats || []).filter(Boolean)));
-  const card = el('div', {
-    class: 'lib-tile' + (anim ? ' anim' : ''),
-    tabindex: '0',
-    role: 'button',
-    onclick: onOpen,
-    onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(); } },
-    oncontextmenu: menu ? e => { e.preventDefault(); openMenu(card, menu, {x: e.clientX, y: e.clientY}); } : null,
-  }, artWrap, body);
+    }, icon('play')) : null),
+    el('div', {class: 'lib-tile-body'},
+      el('div', {class: 'lib-tile-title ell'}, title),
+      sub ? el('div', {class: 'lib-tile-sub ell'}, sub) : null));
   card.style.setProperty('--i', String(index));
   return card;
-}
-
-async function fetchOverview(cacheKey) {
-  const rId = ++ovReq;
-  const d = await get('/api/library/groups?by=overview').catch(() => null);
-  if (rId !== ovReq || !d || !d.overview) return;
-  LB.ov = d.overview;
-  LB.ovKey = cacheKey;
-  if (LB.view === 'overview' && app.S) renderOverview(app.S);
-}
-
-function renderOverview(s) {
-  const L = s.library, cat = s.catalogue || {};
-  const cacheKey = [L.at, L.rev, L.tracks, L.plays, L.playlists.length, cat.rev].join('|');
-  if (LB.ovKey !== cacheKey) fetchOverview(cacheKey);
-
-  const ov = LB.ov || {
-    tracks: {count: L.tracks || 0, seconds: 0, plays: L.plays || 0, lossless_pct: 0, covers: []},
-    genres: {count: 0, seconds: 0, top: [], covers: []},
-    albums: {count: 0, seconds: 0, covers: []},
-    artists: {count: 0, seconds: 0, plays: 0, covers: []},
-    playlists: {count: L.playlists ? L.playlists.length : 0, smart: 0, tracks: 0, seconds: 0},
-  };
-  const plCovers = (L.playlists || []).flatMap(p => (p.art || []).map(a => a.p)).filter(Boolean).slice(0, 4);
-  const items = [
-    {
-      id: 'tracks', title: 'Tracks',
-      sub: ov.tracks.lossless_pct ? ov.tracks.lossless_pct + '% lossless catalogue' : 'Every song across devices',
-      count: ov.tracks.count || 0, seconds: ov.tracks.seconds || 0,
-      covers: ov.tracks.covers || [], glyph: 'note', color: '#FF9F0A',
-      stats: [
-        libStat(compact(ov.tracks.count || 0) + ' songs', 'acc'),
-        ov.tracks.seconds ? libStat(dur(ov.tracks.seconds)) : null,
-        ov.tracks.lossless_pct ? libStat(ov.tracks.lossless_pct + '% lossless', 'ok') : null,
-      ],
-      onPlay: app.canDo('play_paths') && (ov.tracks.count || 0) ? () => playGroup('q', '', 'Library') : null,
-    },
-    {
-      id: 'genres', title: 'Genres',
-      sub: ov.genres.top && ov.genres.top.length ? ov.genres.top.join(' · ') : 'Browse collections by genre',
-      count: ov.genres.count || 0, seconds: ov.genres.seconds || 0,
-      covers: ov.genres.covers || [], glyph: 'spark', color: '#5E5CE6',
-      stats: [
-        libStat(compact(ov.genres.count || 0) + ' genres', 'acc'),
-        ov.genres.top && ov.genres.top[0] ? libStat(ov.genres.top[0]) : null,
-      ],
-    },
-    {
-      id: 'albums', title: 'Albums',
-      sub: 'Records, EPs & compilations',
-      count: ov.albums.count || 0, seconds: ov.albums.seconds || 0,
-      covers: ov.albums.covers || [], glyph: 'disc', color: '#0A84FF',
-      stats: [
-        libStat(compact(ov.albums.count || 0) + ' albums', 'acc'),
-        ov.albums.seconds ? libStat(dur(ov.albums.seconds)) : null,
-      ],
-    },
-    {
-      id: 'artists', title: 'Artists',
-      sub: 'Bands, composers & performers',
-      count: ov.artists.count || 0, seconds: ov.artists.seconds || 0,
-      covers: ov.artists.covers || [], glyph: 'user', color: '#30D158',
-      stats: [
-        libStat(compact(ov.artists.count || 0) + ' artists', 'acc'),
-        ov.artists.plays ? libStat(compact(ov.artists.plays) + ' plays') : null,
-      ],
-    },
-    {
-      id: 'playlists', title: 'Playlists',
-      sub: L.known
-        ? ((ov.playlists.smart ? ov.playlists.smart + ' smart · ' : '') + (L.pending ? L.pending + ' pending' : 'Synced with phone'))
-        : 'Connect phone to edit playlists',
-      count: ov.playlists.count || 0, seconds: ov.playlists.seconds || 0,
-      covers: plCovers, glyph: 'list', color: '#FF375F',
-      stats: [
-        libStat(compact(ov.playlists.count || 0) + ' playlists', 'acc'),
-        ov.playlists.tracks ? libStat(compact(ov.playlists.tracks) + ' entries') : null,
-        L.pending ? libStat(L.pending + ' waiting', 'ok') : null,
-      ],
-      badgeText: ov.playlists.smart ? ov.playlists.smart + ' smart' : null,
-    },
-  ];
-  if (LB.ovSort === 'count') items.sort((a, b) => b.count - a.count);
-  else if (LB.ovSort === 'seconds') items.sort((a, b) => b.seconds - a.seconds);
-  else if (LB.ovSort === 'name') items.sort((a, b) => a.title.localeCompare(b.title));
-
-  const ovPill = $('libOvSort');
-  if (ovPill) {
-    const sDef = OV_SORTS.find(x => x.v === LB.ovSort) || OV_SORTS[0];
-    const lbl = 'Sort: ' + sDef.label;
-    if (ovPill.dataset.psig !== lbl) {
-      ovPill.dataset.psig = lbl;
-      ovPill.replaceChildren(el('span', {class: 'ell'}, lbl), el('span', {class: 'chev'}));
-    }
-  }
-  const sig = JSON.stringify([LB.ovKey, LB.ovSort, app.canDo('play_paths'), ov]);
-  if (sig === LB.ovSig) return;
-  LB.ovSig = sig;
-  const grid = $('libOvGrid');
-  if (!grid) return;
-  grid.replaceChildren(...items.map((it, idx) => libTile({
-    art: mosaic((it.covers || []).map(p => ({p})), {color: it.color, glyph: it.glyph}),
-    title: it.title,
-    sub: it.sub,
-    stats: it.stats,
-    badgeText: it.badgeText,
-    onOpen: () => switchLibView(it.id),
-    onPlay: it.onPlay,
-    index: idx,
-  })));
 }
 
 async function playGroup(filterKey, value, label) {
@@ -278,11 +141,11 @@ async function renderBrowser(s) {
   const qEl = $('libGroupQ');
   if (qEl && qEl.value !== LB.gq) qEl.value = LB.gq;
   if (qEl) qEl.placeholder = 'Filter ' + kind + '…';
-  if (by !== 'album' && LB.gsort === 'year') { LB.gsort = 'tracks'; LB.gdesc = true; }
+  const [gsort, gdesc] = LB.gs[kind];
   const sp = $('libGroupSort');
   if (sp) {
-    const sDef = GROUP_SORTS.find(x => x.v === LB.gsort) || GROUP_SORTS[0];
-    const lbl = 'Sort: ' + sDef.label + (LB.gdesc ? ' ↓' : ' ↑');
+    const sDef = GROUP_SORTS.find(x => x.v === gsort) || GROUP_SORTS[0];
+    const lbl = 'Sort: ' + sDef.label + (gdesc ? ' ↓' : ' ↑');
     if (sp.dataset.psig !== lbl) {
       sp.dataset.psig = lbl;
       sp.replaceChildren(el('span', {class: 'ell'}, lbl), el('span', {class: 'chev'}));
@@ -294,18 +157,19 @@ async function renderBrowser(s) {
 
   const q = LB.gq.trim().toLowerCase();
   const list = gs.filter(g => !q || String(g.name || '').toLowerCase().includes(q) || String(g.artist || '').toLowerCase().includes(q));
-  const dir = LB.gdesc ? -1 : 1;
+  const dir = gdesc ? -1 : 1;
   list.sort((a, b) => {
-    if (LB.gsort === 'name') return dir * String(a.name || '').localeCompare(String(b.name || ''));
-    if (LB.gsort === 'seconds') return dir * ((a.seconds || 0) - (b.seconds || 0)) || String(a.name || '').localeCompare(String(b.name || ''));
-    if (LB.gsort === 'plays') return dir * ((a.plays || 0) - (b.plays || 0)) || ((b.count || 0) - (a.count || 0));
-    if (LB.gsort === 'year') return dir * ((a.year || 0) - (b.year || 0)) || String(a.name || '').localeCompare(String(b.name || ''));
+    if (gsort === 'added') return dir * ((a.added || 0) - (b.added || 0)) || String(a.name || '').localeCompare(String(b.name || ''));
+    if (gsort === 'name') return dir * String(a.name || '').localeCompare(String(b.name || ''));
+    if (gsort === 'seconds') return dir * ((a.seconds || 0) - (b.seconds || 0)) || String(a.name || '').localeCompare(String(b.name || ''));
+    if (gsort === 'plays') return dir * ((a.plays || 0) - (b.plays || 0)) || ((b.count || 0) - (a.count || 0));
+    if (gsort === 'year') return dir * String(a.year || '').localeCompare(String(b.year || '')) || String(a.name || '').localeCompare(String(b.name || ''));
     return dir * ((a.count || 0) - (b.count || 0)) || String(a.name || '').localeCompare(String(b.name || ''));
   });
   const countEl = $('libGroupCount');
   if (countEl) countEl.textContent = compact(list.length) + ' ' + (list.length === 1 ? by : kind);
 
-  const sig = JSON.stringify([kind, LB.gsort, LB.gdesc, LB.gq, LB.gLimit, L.at, L.rev, s.artist_art, app.canDo('play_paths'), list.length, list[0] && list[0].name]);
+  const sig = JSON.stringify([kind, gsort, gdesc, LB.gq, LB.gLimit, L.at, L.rev, s.artist_art, app.canDo('play_paths'), list.length, list[0] && list[0].name]);
   if (sig === LB.gSig) return;
   LB.gSig = sig;
   const grid = $('libGrid');
@@ -331,12 +195,6 @@ async function renderBrowser(s) {
       : by === 'artist'
         ? ((g.albums || 0) + ' album' + ((g.albums || 0) === 1 ? '' : 's'))
         : ((g.artists || 0) + ' artist' + ((g.artists || 0) === 1 ? '' : 's'));
-    const stats = [
-      libStat(nTracks(g.count || 0), 'acc'),
-      g.seconds ? libStat(dur(g.seconds)) : null,
-      g.plays ? libStat(compact(g.plays) + ' plays') : null,
-      by === 'album' && g.year ? libStat(String(g.year)) : null,
-    ];
     const onOpen = () => {
       LB.from = kind;
       LB.view = libSub = app.sub = 'tracks';
@@ -354,7 +212,6 @@ async function renderBrowser(s) {
       art,
       title: g.name,
       sub,
-      stats,
       onOpen,
       onPlay: canPlay ? () => playGroup(by, g.name, g.name) : null,
       menu: by === 'genre' ? null : [
@@ -367,7 +224,7 @@ async function renderBrowser(s) {
     });
   });
   if (list.length > shown.length) {
-    cards.push(el('div', {class: 'lib-tile', style: 'justify-content:center;align-items:center;grid-column:1/-1', onclick: () => { LB.gLimit += 240; renderBrowser(app.S); }},
+    cards.push(el('div', {class: 'lib-more'},
       btn('Show more (' + compact(list.length - shown.length) + ' remaining)', () => { LB.gLimit += 240; renderBrowser(app.S); }, 'ghost')));
   }
   grid.replaceChildren(...cards);
@@ -376,7 +233,7 @@ async function renderBrowser(s) {
 export function renderLibrary(s) {
   const live = app.live;
   const L = s.library;
-  // `#library/overview|tracks|albums|artists|genres|playlists[/<id>]`, `#library/recent`.
+  // `#library/albums|artists|tracks|genres|playlists[/<id>]`, `#library/recent`.
   let plTarget = null;
   if (app.sub !== libSub) {
     libSub = app.sub;
@@ -401,12 +258,10 @@ export function renderLibrary(s) {
     }
   }
   for (const b of $('libTabs').children) b.classList.toggle('on', b.dataset.v === LB.view);
-  const ov = LB.view === 'overview';
   const br = LB.view === 'albums' || LB.view === 'artists' || LB.view === 'genres';
   const tr = LB.view === 'tracks';
   const pls = LB.view === 'playlists';
 
-  $('libOverview').hidden = !ov || !L.known;
   $('libBrowser').hidden = !br || !L.known;
   $('libMain').hidden = !tr || !L.known;
   if ($('libPlaylists')) $('libPlaylists').hidden = !pls;
@@ -414,14 +269,13 @@ export function renderLibrary(s) {
   if (pls) {
     fill('libEmpty');
     drawSelbar();
-    $('libSub').textContent = L.known ? L.playlists.length + (L.playlists.length === 1 ? ' playlist' : ' playlists') : '';
+    $('libSub').textContent = '';
     renderPlaylists(s, plTarget);
     return;
   }
   fill('libEmpty', L.known ? null : libEmptyCard(s, live));
-  $('libSub').textContent = L.known ? libSummary(L) : 'Add a music folder or drive on this computer, or connect a phone, and your songs appear here.';
+  $('libSub').textContent = L.known ? '' : 'Add a music folder or drive on this computer, or connect a phone, and your songs appear here.';
   if (!L.known) { drawSelbar(); return; }
-  if (ov) { drawSelbar(); renderOverview(s); return; }
   if (br) { drawSelbar(); renderBrowser(s); return; }
 
   const backBtn = $('libBackBtn');
@@ -442,6 +296,7 @@ export function renderLibrary(s) {
   if ($('libGenre')) pill($('libGenre'), LB.genre, 'All genres');
   const wh = WHERE.find(w => w.v === LB.where);
   pill($('libWhere'), wh && wh.label, 'Anywhere');
+  startSort(s);
   sortPill();
   const cat = s.catalogue || {};
   drawFetch(s);
@@ -466,6 +321,18 @@ function sortPill() {
   if (b.dataset.psig === label) return;
   b.dataset.psig = label;
   b.replaceChildren(el('span', {class: 'ell'}, label), el('span', {class: 'chev'}));
+}
+
+/// The sort the person chose for all devices (Settings → Appearance): what the
+/// library opens with, until another is picked here.
+const SHARED_SORT = {date: ['added', true], artist: ['artist', false], album: ['album', false], track: ['title', false]};
+function startSort(s) {
+  const want = (s.shared && s.shared.library_sort) || 'date';
+  if (!s.shared || want === LB.start) return;
+  const first = LB.start == null;
+  LB.start = want;
+  if (first && LB.sort !== 'added') return;
+  [LB.sort, LB.desc] = SHARED_SORT[want] || SHARED_SORT.date;
 }
 
 function setSort(v, desc) {
@@ -535,7 +402,7 @@ function drawLib() {
     const lnk = (text, k) => text ? el('span', {class: 'lnk', title: 'Show all by ' + text, onclick: e => { e.stopPropagation(); setFilter(k, text); }}, text) : el('span', {class: 'faint'}, '—');
     // Tags can hold a dozen genres: show the first, count the rest.
     const gs = (t.g || '').split(/\s*[;,/|]\s*/).filter(Boolean);
-    const subBits = [gs.length ? gs[0] + (gs.length > 1 ? ' +' + (gs.length - 1) : '') : '', t.y].filter(Boolean).join(' · ');
+    const subBits = [gs.length ? gs[0] + (gs.length > 1 ? ' +' + (gs.length - 1) : '') : '', String(t.y || '').slice(0, 4)].filter(Boolean).join(' · ');
     const tr = el('tr', {
       'data-i': i,
       class: (LB.sel.has(t.p) ? 'sel' : '') + (t.missing ? ' missing' : '') + (t.mac ? ' maconly' : ''),
@@ -595,7 +462,7 @@ function libCount() {
 }
 
 export function paintNowRow() {
-  const p = app.NP && app.NP.path;
+  const p = app.NP && (app.NP.row || app.NP.path);
   for (const tr of $('libTable').querySelectorAll('tbody tr[data-i]')) {
     const t = LB.rows[+tr.dataset.i], on = !!p && t && t.p === p;
     if (tr.classList.contains('playing') === on) continue;
@@ -725,7 +592,7 @@ async function keepAlbumHere(album, artist) {
   await keepHere(paths, true, null);
 }
 
-async function cancelComing() {
+export async function cancelComing() {
   const r = await post('/api/library/fetch/cancel');
   if (!r._ok) return;
   if (r.cancelled) notify(nTracks(r.cancelled) + (r.cancelled === 1 ? ' is' : ' are') + ' not downloaded after all');
@@ -971,7 +838,7 @@ function rowMenu(b, i) {
         mainGenre ? {label: 'Genre: ' + mainGenre, icon: 'spark', run: () => setFilter('genre', mainGenre)} : null,
         '-',
         t.mac ? null : {label: 'Start Radio from this track', icon: 'spark', disabled: !rpcCan(app.S, 'player.start_radio'), run: () => app.startRadio(t.p, t.t || 'track')},
-        {label: 'Redownload in Search…', icon: 'search', run: () => app.searchOnline([t.a, t.t].filter(Boolean).join(' '), 'soulseek')},
+        {label: 'Redownload in Search…', icon: 'search', run: () => app.searchOnline([t.a, t.t].filter(Boolean).join(' '))},
       ],
     } : null,
     {
@@ -1046,18 +913,12 @@ export function initLibrary() {
     items: WHERE.map(w => ({label: w.label, icon: w.icon, on: LB.where === w.v, run: () => { LB.where = w.v; LB.sel.clear(); renderLibrary(app.S); }})),
   }));
   let libT, libGT;
-  if ($('libOvSort')) {
-    popper($('libOvSort'), b => openPicker(b, {
-      placeholder: 'Sort collection tiles', empty: 'No such sort',
-      items: OV_SORTS.map(x => ({label: x.label, on: LB.ovSort === x.v, run: () => { LB.ovSort = x.v; if (app.S) renderOverview(app.S); }})),
-    }));
-  }
   if ($('libGroupSort')) {
     popper($('libGroupSort'), b => openPicker(b, {
       placeholder: 'Sort ' + LB.view, empty: 'No such sort',
       items: GROUP_SORTS.filter(x => !x.albumOnly || LB.view === 'albums').map(x => ({
-        label: x.label, icon: LB.gsort === x.v ? (LB.gdesc ? 'down' : 'up') : null, on: LB.gsort === x.v,
-        run: () => { if (LB.gsort === x.v) LB.gdesc = !LB.gdesc; else { LB.gsort = x.v; LB.gdesc = x.desc; } LB.gLimit = 240; if (app.S) renderBrowser(app.S); },
+        label: x.label, icon: LB.gs[LB.view][0] === x.v ? (LB.gs[LB.view][1] ? 'down' : 'up') : null, on: LB.gs[LB.view][0] === x.v,
+        run: () => { const [v, d] = LB.gs[LB.view]; LB.gs[LB.view] = [x.v, v === x.v ? !d : x.desc]; LB.gLimit = 240; if (app.S) renderBrowser(app.S); },
       })),
     }));
   }
@@ -1069,7 +930,7 @@ export function initLibrary() {
   }
   if ($('libBackBtn')) {
     $('libBackBtn').addEventListener('click', () => {
-      const dest = LB.from || 'overview';
+      const dest = LB.from || 'albums';
       switchLibView(dest, {clearFilters: true});
     });
   }

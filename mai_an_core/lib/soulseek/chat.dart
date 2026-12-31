@@ -260,13 +260,21 @@ class SoulseekChat extends Notifier {
 
   /// [username]'s shared files, as search answers; the stream ends when
   /// the browse does. Cancel the subscription to stop it.
-  Stream<SoulseekResponse> browse(String username) {
+  Stream<SoulseekResponse> browse(String username) =>
+      _files('browse', {'username': username});
+
+  /// One [folder] of [username]'s share, whole: a search only answers with
+  /// the files that matched its words. Fails on an engine without it.
+  Stream<SoulseekResponse> folder(String username, String folder) =>
+      _files('folder', {'username': username, 'folder': folder});
+
+  Stream<SoulseekResponse> _files(String method, Map<String, Object?> args) {
     final id = ++_nextBrowse;
     late final StreamController<SoulseekResponse> out;
     out = StreamController<SoulseekResponse>(
       onListen: () async {
         try {
-          await _call('browse', {'id': id, 'username': username});
+          await _call(method, {'id': id, ...args});
         } catch (e) {
           _browses.remove(id);
           if (!out.isClosed) {

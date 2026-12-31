@@ -50,10 +50,18 @@ class _AuthGroupState extends State<AuthGroup> {
     for (final c in _fields) {
       c.addListener(_changed);
     }
+    d.config.addListener(_qualityElsewhere);
+  }
+
+  /// The default quality is shared: another device may have changed it.
+  void _qualityElsewhere() {
+    final q = d.config.string('general', 'default_quality', '').toLowerCase();
+    if (mounted && q != _quality) setState(() => _quality = q);
   }
 
   @override
   void dispose() {
+    d.config.removeListener(_qualityElsewhere);
     for (final c in _fields) {
       c.dispose();
     }
@@ -162,7 +170,8 @@ class _AuthGroupState extends State<AuthGroup> {
       header: 'Downloads',
       info:
           'Pick a tier to skip the quality sheet on every download. '
-          '"Ask every time" restores the prompt.',
+          '"Ask every time" restores the prompt. The same on all your '
+          'devices.',
       children: rows,
     );
     if (household == null) return section([quality()]);

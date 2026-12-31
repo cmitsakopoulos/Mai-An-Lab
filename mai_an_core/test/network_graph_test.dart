@@ -64,6 +64,14 @@ void main() {
     expect(n, greaterThan(0));
     pull(b, a);
     expect(changesNotSeen(a.cat, b.engine.vector()), 0);
+
+    // A device's note that it is there is no change of anybody's.
+    final seen = a.engine.vector();
+    a.cat.db.execute(
+      "UPDATE sync_log SET seq = seq + 1, entity = 'friend_device' "
+      'WHERE id = (SELECT id FROM sync_log ORDER BY seq DESC LIMIT 1)',
+    );
+    expect(changesNotSeen(a.cat, seen), 0);
   });
 
   test('nodes and edges from the device looking, with lens data', () {

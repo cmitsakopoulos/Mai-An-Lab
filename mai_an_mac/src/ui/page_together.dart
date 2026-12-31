@@ -9,6 +9,7 @@
 /// core's chatSpans marks them (never download links), nothing is fetched
 /// to preview them, and a song not in this library only opens Search.
 const uiPageTogetherJs = r'''
+import {renderHealth} from '/js/health.js';
 import {$, el, fill, badge, btn, post, get, notify, agoMs, hhmm, clock, go, icon, copyText} from '/js/core.js';
 import {openSheet} from '/js/components.js';
 import {renderAssistant, leaveAssistant} from '/js/pages/assistant.js';
@@ -50,7 +51,7 @@ export function renderTogether(s) {
   // Party carries the friends' listen-along and shared things (H7), so it
   // loads friends too.
   if (view === 'party') renderParty(s);
-  if (view === 'home') renderNetwork(s);
+  if (view === 'home') { renderHealth(s); renderNetwork(s); }
   const want = view === 'chats' && sub !== 'messages' && sub !== 'chats' ? sub : '';
   const r = (s.friends || {}).rev;
   showJarvis(s, want === 'jarvis');
@@ -514,7 +515,7 @@ function bubble(m, first, last, isNew) {
           app.playPaths([ref], 0, '“' + (s.title || 'Song') + '”');
           if (m.start_ms) setTimeout(() => post('/api/now/cmd', {op: 'seek', ms: m.start_ms}), 700);
         }, m.out ? 'ghost' : '', 'play')
-          : m.out ? null : btn('Find this', () => app.searchOnline(q, 'soulseek'), 'ghost', 'search')),
+          : m.out ? null : btn('Find this', () => app.searchOnline(q), 'ghost', 'search')),
       m.note ? el('div', {class: 'tg-note'}, m.note) : null, meta(m));
   } else {
     body = el('div', {class: 'tg-text tg-card'},

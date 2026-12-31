@@ -603,7 +603,11 @@ class RemoteSearchService {
       'refreshingReleases': l.isRefreshingReleases,
       'newReleases': [
         for (final r in l.newReleases)
-          {...r.toJson(), 'dateLabel': releaseDateLabel(r.date)},
+          {
+            ...r.toJson(),
+            'artist': r.artist,
+            'dateLabel': releaseDateLabel(r.date),
+          },
       ],
       'releaseSync': sync == null
           ? null

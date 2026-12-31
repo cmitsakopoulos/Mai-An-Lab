@@ -34,6 +34,7 @@ class MediaRow extends StatelessWidget {
     this.depth = 0,
     this.dimmed = false,
     this.selected,
+    this.leading,
     this.trailing,
     this.onTap,
     this.onLongPress,
@@ -84,6 +85,9 @@ class MediaRow extends StatelessWidget {
   /// Selection mode: a checkbox in place of the badge, ticked when true.
   /// Null outside selection mode; [onTap] then toggles it.
   final bool? selected;
+
+  /// In place of the format badge.
+  final Widget? leading;
   final Widget? trailing;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
@@ -120,6 +124,7 @@ class MediaRow extends StatelessWidget {
                       onChanged: onTap == null ? null : (_) => onTap!(),
                     ),
                   ),
+                  null when leading != null => leading!,
                   null => FormatBadge(
                     // A cloud fades into the format as its file arrives.
                     key: ValueKey(cloud == null ? 'badge' : 'cloud'),

@@ -41,7 +41,6 @@ import 'track_row.dart';
 import '../ui/anchored_menu.dart';
 import '../ui/frost.dart';
 import '../ui/selection_bar.dart';
-import '../ui/sliding_segmented.dart';
 import '../ui/sweep_select.dart';
 import '../ui/page_header.dart';
 import '../ui/glass_search_bar.dart';
@@ -262,7 +261,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
         listenable: Listenable.merge([controller, browse]),
         builder: (context, _) {
           final hPad = Tokens.pagePad(context);
-          final showViewBar = browse.views.length >= 2;
+          // Tracks alone still has its choice of songs.
+          final scopes =
+              _hasScopes && browse.views.contains(LibraryView.tracks);
+          final showViewBar = browse.views.length >= 2 || scopes;
+          final scoped =
+              scopes &&
+              browse.view == LibraryView.tracks &&
+              controller.scope != LibraryScope.all;
           return PageHeader(
             title: 'Library',
             caption: _caption(),
@@ -318,6 +324,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     selected: browse.view,
                     onSelect: browse.setView,
                     grouped: true,
+                    // The icon says what is listed; on another view it is
+                    // the note again.
+                    tracksLabel: scoped
+                        ? 'Tracks, ${controller.scope.label}'
+                        : null,
+                    tracksIcon: scoped ? _scopeIcon(controller.scope) : null,
+                    onTracksMenu: scopes ? _scopeMenu : null,
                   ),
                 ),
               // Always there, folded to nothing between scans: a scan
@@ -575,60 +588,67 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _ => null,
   };
 
-  /// Over the songs, and scrolling away with them: which ones are listed, and
-  /// for those this phone lacks what is coming and a button for the rest.
-  Widget _listHeader(BuildContext context) {
-    final hPad = Tokens.pagePad(context), scope = controller.scope;
-    final sync = widget.sync;
-    if (controller.greyCount == 0) return const SizedBox.shrink();
-    // A new phone: nothing is here to tell apart, and the one thing to do is
-    // to download.
-    final bare = controller.everything == controller.greyCount;
-    final away = scope == LibraryScope.away;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Reveal(
-          child: bare && scope == LibraryScope.all
-              ? null
-              : Padding(
-                  padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
-                  child: SlidingSegmented<LibraryScope>(
-                    segments: [
-                      for (final s in LibraryScope.values)
-                        Segment(value: s, label: s.label),
-                    ],
-                    selected: scope,
-                    onSelect: (s) {
-                      widget.haptics.trigger('select');
-                      controller.setScope(s);
-                    },
-                    accent: Theme.of(context).colorScheme.primary,
-                    height: 36,
-                    frosted: false,
-                  ),
-                ),
-        ),
-        if (sync != null)
-          ComingCard(
-            sync: sync,
-            // The search leaves its mark on the offer alone.
-            songs: !away
-                ? controller.grey
-                : controller.closestMatch
-                ? const []
-                : controller.rows,
-            found: away && !controller.isGeneralView,
-            offer: away || (bare && controller.isGeneralView),
-            title: bare && controller.isGeneralView
-                ? 'Download your library'
-                : null,
-            say: _snack,
-            onOpen: widget.onOpenDownloads,
-            margin: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
+  /// A new phone: nothing is here to tell apart, and the one thing to do is
+  /// to download.
+  bool get _bare => controller.everything == controller.greyCount;
+
+  /// Whether there is a choice of which songs Tracks lists: some are not on
+  /// this phone.
+  bool get _hasScopes =>
+      controller.greyCount > 0 &&
+      !(_bare && controller.scope == LibraryScope.all);
+
+  static IconData _scopeIcon(LibraryScope s) => switch (s) {
+    LibraryScope.all => CategoryIcons.track,
+    LibraryScope.here => Icons.smartphone_rounded,
+    LibraryScope.away => Icons.cloud_outlined,
+  };
+
+  /// All, On this phone or Not on this phone, from the Tracks icon at
+  /// [anchor]: held, or tapped while Tracks is shown.
+  Future<void> _scopeMenu(BuildContext anchor) async {
+    widget.haptics.trigger('long_press');
+    browse.setView(LibraryView.tracks);
+    final picked = await showAnchoredMenu<LibraryScope>(
+      anchor,
+      selected: controller.scope,
+      items: [
+        for (final s in LibraryScope.values)
+          AnchoredMenuItem(
+            value: s,
+            label: s.label,
+            leading: Icon(_scopeIcon(s), size: 20, color: context.tones.dim),
           ),
       ],
+    );
+    if (!mounted || picked == null || picked == controller.scope) return;
+    widget.haptics.trigger('select');
+    controller.setScope(picked);
+  }
+
+  /// Over the songs, and scrolling away with them: for those this phone
+  /// lacks, what is coming and a button for the rest.
+  Widget _listHeader(BuildContext context) {
+    final hPad = Tokens.pagePad(context), sync = widget.sync;
+    if (controller.greyCount == 0 || sync == null) {
+      return const SizedBox.shrink();
+    }
+    final bare = _bare && controller.isGeneralView;
+    final away = controller.scope == LibraryScope.away;
+    return ComingCard(
+      sync: sync,
+      // The search leaves its mark on the offer alone.
+      songs: !away
+          ? controller.grey
+          : controller.closestMatch
+          ? const []
+          : controller.rows,
+      found: away && !controller.isGeneralView,
+      offer: away || bare,
+      title: bare ? 'Download your library' : null,
+      say: _snack,
+      onOpen: widget.onOpenDownloads,
+      margin: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
     );
   }
 
@@ -899,9 +919,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void _trackMenu(Track t) {
     final player = widget.player.value, sync = widget.sync, uid = t.songUid;
     final writable = controller.canWrite, here = t.onPhone;
-    // Mirror brings every song: there is nothing to ask for, or to cancel.
-    final coming = !here && (sync?.keepHere.isKept(uid) ?? false);
-    final why = here ? null : cannotGet(t);
     void queue({required bool next}) => unawaited(
       queueSongs(sync, player!, [t], next: next, say: _snack).then((n) {
         if (n > 0) widget.haptics.trigger('swipe_queue');
@@ -930,15 +947,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ? null
             : () => _deleteGrey(t),
       ),
-      note: why,
-      downloading: coming && !(sync?.coming.all ?? false),
-      download: here || sync == null || uid == null || sync.coming.all
-          ? null
-          : coming
-          ? () => sync.stopComing([uid])
-          : why == null
-          ? () => _keepGrey([t])
-          : null,
+      bring: bringHere(sync, t, download: () => _keepGrey([t])),
       redownload: !here || widget.onRedownloadTrack == null
           ? null
           : () => widget.onRedownloadTrack!(t),

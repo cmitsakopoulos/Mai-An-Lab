@@ -64,7 +64,7 @@ Future<int> mcpBridge(
       return fail(
         id,
         'Other apps are turned off: turn them on in Mai An → Settings → '
-        'Other apps.',
+        'AI Assistant.',
       );
     }
     try {

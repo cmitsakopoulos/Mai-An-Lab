@@ -12,11 +12,12 @@ const maxReleaseCoverBytes = 2500000;
 Future<({String type, List<int> bytes})?> fetchReleaseCover(
   String url, {
   Future<({List<int> bytes, String type})?> Function(
-    Uri url, {
-    required int maxBytes,
-    required bool Function(Uri) allow,
-  })
-  fetch = fetchLimited,
+        Uri url, {
+        required int maxBytes,
+        required bool Function(Uri) allow,
+      })
+      fetch =
+      fetchLimited,
 }) async {
   final u = Uri.tryParse(url);
   if (u == null || !isReleaseCoverHost(u)) return null;

@@ -9,10 +9,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/core/haptics.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/library/browse_controller.dart';
+import 'package:mai_an_lab/library/browse_view.dart' show ViewBar;
+import 'package:mai_an_lab/library/grey_actions.dart' show bringHere;
 import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/library/library_screen.dart';
 import 'package:mai_an_lab/library/playlist_actions.dart';
 import 'package:mai_an_lab/library/playlist_page.dart';
+import 'package:mai_an_lab/library/track_menu.dart' show BringHere;
 import 'package:mai_an_lab/library/track_query.dart';
 import 'package:mai_an_lab/library/track_row.dart';
 import 'package:mai_an_lab/player/player_controller.dart';
@@ -156,7 +159,10 @@ void main() {
     addTearDown(tester.view.reset);
 
     final lib = LibraryController(() async => repo);
-    final browse = BrowseController(lib, views: const [LibraryView.tracks]);
+    final browse = BrowseController(
+      lib,
+      views: const [LibraryView.albums, LibraryView.tracks],
+    )..setView(LibraryView.tracks);
     final spy = _Spy();
     addTearDown(spy.dispose);
     final player = ValueNotifier<PlayerController?>(null);
@@ -198,18 +204,51 @@ void main() {
     // What a play can use is only what is here.
     expect(lib.visible.map((t) => t.title), ['Here']);
 
-    // The chips over the list: On this phone lists only what is here, and
-    // stays whatever the sort.
+    // The Tracks icon holds the choice of songs: On this phone lists only
+    // what is here, and stays whatever the sort.
+    final tracks = find
+        .descendant(of: find.byType(ViewBar), matching: find.byType(Tooltip))
+        .last;
+    Finder icon(IconData i) =>
+        find.descendant(of: find.byType(ViewBar), matching: find.byIcon(i));
     Future<void> chip(LibraryScope scope) async {
+      await tester.tap(tracks);
+      await settle();
       await tester.tap(find.text(scope.label));
       await settle();
     }
+
+    expect(find.text('On this phone'), findsNothing);
+    expect(icon(Icons.music_note_outlined), findsOneWidget);
 
     await chip(LibraryScope.here);
     expect(lib.scope, LibraryScope.here);
     expect(find.text('Here'), findsOneWidget);
     expect(find.text('On the computer'), findsNothing);
     expect(find.text('1 of 4 tracks'), findsOneWidget);
+    expect(icon(Icons.smartphone_rounded), findsOneWidget);
+    expect(icon(Icons.music_note_outlined), findsNothing);
+    // On another view the icon is the note again; one tap goes back, and
+    // opens nothing.
+    await tester.tap(icon(Icons.album_outlined));
+    await settle();
+    expect(icon(Icons.music_note_outlined), findsOneWidget);
+    expect(icon(Icons.smartphone_rounded), findsNothing);
+    await tester.tap(tracks);
+    await settle();
+    expect(find.text('Not on this phone'), findsNothing);
+    expect(icon(Icons.smartphone_rounded), findsOneWidget);
+    // Held from another view, it goes to Tracks and opens the choice; put
+    // away, nothing changes.
+    await tester.tap(icon(Icons.album_outlined));
+    await settle();
+    await tester.longPress(tracks);
+    await settle();
+    expect(find.text('Not on this phone'), findsOneWidget);
+    await tester.tapAt(const Offset(5, 5));
+    await settle();
+    expect(find.text('Not on this phone'), findsNothing);
+    expect(lib.scope, LibraryScope.here);
     await tester.tap(find.byTooltip('Sort'));
     await settle();
     await tester.tap(find.text(LibrarySort.values.last.label));
@@ -223,6 +262,7 @@ void main() {
     expect(find.text('Here'), findsNothing);
     expect(find.text('Only Mac'), findsOneWidget);
     expect(find.text('3 of 4 tracks'), findsOneWidget);
+    expect(icon(Icons.cloud_outlined), findsOneWidget);
     expect(find.text('Download the rest'), findsOneWidget);
     expect(find.text('2 songs · 41.0 MB'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, 'Download'));
@@ -234,11 +274,29 @@ void main() {
     expect(find.text('On the computer'), findsOneWidget);
     expect(find.text('4 tracks'), findsOneWidget);
 
-    // Held: the menu of any song, with where it is and Download.
+    // One row of the menu is about having the song here: what it weighs, or
+    // why it can't come.
+    BringHere? bring(String title) => bringHere(
+      spy,
+      lib.rows.firstWhere((t) => t.title == title),
+      download: () {},
+    );
+    expect(bring('Here'), isNull);
+    expect(bring('On the computer')!.line, '29.6 MB');
+    expect(bring('On the computer')!.run, isNotNull);
+    expect(bring('Drive')!.line, 'Archive drive (not connected)');
+    expect(bring('Drive')!.run, isNull);
+    spy.coming.choose(marked: const {}, all: true);
+    expect(bring('Here'), isNull);
+    expect(bring('On the computer')!.line, contains('keeps every song'));
+    expect(bring('On the computer')!.run, isNull);
+    spy.coming.choose(marked: const {}, all: false);
+
+    // Held: the menu of any song, with Download.
     await tester.longPress(find.text('On the computer'));
     await settle();
-    expect(find.text('On Studio computer · Music'), findsOneWidget);
-    await tester.tap(find.text('Download'));
+    expect(find.text('29.6 MB'), findsOneWidget);
+    await tester.tap(find.text('Download to this phone'));
     await settle();
     expect(spy.asked, hasLength(1));
     expect(spy.asked.single.uids, ['u-flac']);
@@ -253,8 +311,8 @@ void main() {
     // A song on a drive that is not connected says why, and can't be asked.
     await tester.longPress(find.text('Drive'));
     await settle();
-    expect(find.textContaining('Connect it to the computer'), findsOneWidget);
-    await tester.tap(find.text('Download'), warnIfMissed: false);
+    expect(find.text('Archive drive (not connected)'), findsOneWidget);
+    await tester.tap(find.text('Download to this phone'), warnIfMissed: false);
     await settle();
     expect(spy.asked, hasLength(1));
     await tester.tapAt(const Offset(10, 20)); // out of the sheet
@@ -545,7 +603,7 @@ void main() {
     }
 
     await held('Only Mac');
-    expect(find.text('On Studio computer · Music'), findsOneWidget);
+    expect(find.text('Download to this phone'), findsOneWidget);
     await tester.tap(find.text('Move'));
     await settle();
     await tester.tap(find.text('To the top'));

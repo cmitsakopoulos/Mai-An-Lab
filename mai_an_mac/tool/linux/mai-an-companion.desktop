@@ -8,6 +8,7 @@ Terminal=false
 Categories=AudioVideo;Audio;
 Keywords=music;server;maian;
 StartupNotify=false
+StartupWMClass=mai-an-companion
 Actions=stop;
 
 [Desktop Action stop]

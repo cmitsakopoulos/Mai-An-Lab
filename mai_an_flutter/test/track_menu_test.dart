@@ -148,9 +148,11 @@ void main() {
           removeFromDevice: null,
           deleteFromLibrary: () => ran.add('delete'),
         ),
-        download: canGet ? () => ran.add('download') : null,
-        downloading: downloading,
-        note: canGet ? null : 'It is on a drive that is not connected.',
+        bring: (
+          cancels: downloading,
+          line: canGet ? '29.6 MB' : 'Archive (not connected)',
+          run: canGet ? () => ran.add('download') : null,
+        ),
         edit: () => ran.add('edit'),
       );
       await tester.pumpAndSettle();
@@ -161,32 +163,31 @@ void main() {
       'Play next',
       'Queue',
       'Playlist',
-      'Download',
+      'Download to this phone',
+      '29.6 MB',
       'Select',
       'Edit',
       'Delete from library',
-      'On Studio · Music',
     ]) {
       expect(find.text(q), findsOneWidget, reason: q);
     }
     expect(find.text('Radio'), findsNothing);
     expect(find.text('On this phone'), findsNothing);
-    await tester.tap(find.text('Download'));
+    // Where it is is not said while it can come: the card is as any song's.
+    expect(find.textContaining('On Studio'), findsNothing);
+    await tester.tap(find.text('Download to this phone'));
     await tester.pumpAndSettle();
     expect(ran, ['download']);
 
     await menu(downloading: true);
-    expect(find.text('Cancel'), findsOneWidget);
+    expect(find.text('Cancel download'), findsOneWidget);
     await tester.tap(find.text('Edit'));
     await tester.pumpAndSettle();
     expect(ran, ['download', 'edit']);
 
     await menu(canGet: false);
-    expect(
-      find.text('It is on a drive that is not connected.'),
-      findsOneWidget,
-    );
-    await tester.tap(find.text('Download'), warnIfMissed: false);
+    expect(find.text('Archive (not connected)'), findsOneWidget);
+    await tester.tap(find.text('Download to this phone'), warnIfMissed: false);
     await tester.pumpAndSettle();
     expect(ran, ['download', 'edit']);
   });

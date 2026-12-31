@@ -13,6 +13,15 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Added
 
+- **Pin what you use to the menu** (Companion). Metadata, Sound, Updates and
+  Diagnostics each have a "Pin to menu" button. Right-click a pin to take it out.
+- **Search is not empty before you search** (Companion): your last searches, new
+  releases from your artists, and your top artists and songs of the last 30
+  days. It shows the parts your phone's Search page shows.
+- **The Companion has its own window on Linux.** The app icon opens Mai An in a
+  window of its own, without a browser around it, which remembers its size. It
+  uses GNOME's own web view (gjs and WebKitGTK); without those the page opens
+  in the browser as before.
 - **Your Companion reaches your server from anywhere.** Away from home it goes on
   syncing and streaming over an encrypted link, as the phone does, and goes
   straight to the server again when it is back. Nothing to set up: a computer
@@ -22,6 +31,28 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 - **Play the original when connected** (phone, off by default). A song the phone
   holds a smaller copy of plays the server's file instead, on Wi-Fi, and goes on
   with the phone's own when the connection drops. *(Untested on devices.)*
+- **Accent colour, library sort and default quality are the same on all your
+  devices.** Choose them on the phone or on the Companion, and the others follow
+  at their next sync. A new phone takes what you had. Everything else in Settings
+  belongs to the device it is on.
+- **One line says how the sync stands** (Companion), on the Hub and at the top of
+  Devices & Sync: everything is in sync, what is on its way, or what waits for
+  which device, with Sync now beside it.
+- **Choose what Soulseek shares** (Companion): Settings → Soulseek, as on the
+  phone. The folder was fixed and shown nowhere, and an
+  empty one stops downloads on this computer.
+- **Search has its own page** (Companion), laid out like the phone's: one box,
+  Folders or Tracks, one Filters button and one Soulseek button that holds
+  everything about the connection. Home's box searches your library and offers
+  to search Soulseek. A search goes on while you are on another page, and its
+  results are there when you come back. Results that arrived last were lost,
+  which could show "Nobody shared anything" after 250 people had answered.
+- **The whole folder** (Companion). Opening a folder in Search lists every song
+  in it, not only those that matched your words, and **Get album** downloads
+  them all.
+- **What Soulseek shares is remembered** (Companion) over a restart, with each
+  song's length and quality for the people who find it. A folder whose drive is
+  not connected says so.
 - **Library health** (Companion): whether every device is up to date, the
   database is sound and backed up, and what needs a look.
 - **Hold and swipe to pick many songs** (phone). Hold a song and keep moving up
@@ -32,11 +63,16 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   about to download take, in the quality your phone keeps.
   *(Untested on devices.)*
 - **See every song on its way to your phone.** A song you download shows a ring
-  that fills, then a tick. Tap the ring to cancel. Songs has three chips, **All**,
-  **On this phone** and **Not on this phone**; the last one has a download button
+  that fills, then a tick. Tap the ring to cancel. Hold the Tracks icon, or
+  tap it again while you are on Tracks, to list **All**, **On this phone** or
+  **Not on this phone**; the icon shows which. The last one has a download button
   on each song and one to
   download everything, or just what you searched for, and says how much space it
-  takes. The Downloads page lists what is coming **From your devices**.
+  takes. The Downloads page lists what is coming **Between your devices**: each
+  cover fills with colour as its song arrives. The capsule over the mini player
+  counts them, the computer's card in Devices & Sync has one line with the time
+  left, and the notification opens Downloads. The history keeps one line for
+  the whole batch.
   *(Untested on devices.)*
 - **A new phone fills up in two taps.** Pair with your computer and its library
   appears, with one button: **Download your library**. The first download asks
@@ -526,6 +562,45 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Changed
 
+- **The Companion's menu is four pages**: Home, Search, Library and Hub, with
+  Downloads, Settings and power as icons. Tools is gone as a page: Metadata and
+  To review open from Library, Updates and Diagnostics from Settings, and Sound
+  from the player.
+- **A quieter player bar** (Companion): no small captions, and no count on the
+  queue. What they said is in the buttons' tips.
+- **Albums open on the newest** (Companion), and the line of numbers over the
+  Library is gone.
+- **To review asks once for each kind of tag** (Companion): all the years, all
+  the artists. Each song is still there one step in.
+- **Settings on the Companion are the phone's** (Companion): the same pages with
+  the same names, one open at a time instead of one very long page. This
+  computer's settings come first, then those of your phone under its name. The
+  Phone, Computer and Both filter is gone; what is technical (backup, the
+  connection, repairs) is under Advanced.
+- **The Hub says less** (Companion): one Sync now, and only the kinds of link you
+  have are explained.
+- **Home and Library are about the music** (Companion). Home opens with what you
+  played last, then recently added, your playlists and new releases, with larger
+  covers. Library opens on Albums: just covers and names, with no boxes and labels
+  around them, and no Overview page before them. The library's health is in
+  Settings → Devices & Sync; a damaged library or a drive that isn't connected
+  marks the Settings button.
+- **Downloads shows everything that moves** (Companion), as on the phone:
+  between your devices, now, and the history by day. The Transfers tab in Tools
+  is gone; songs sent to the phone by hand are one line per batch in Downloads,
+  where **Send songs to the phone** is too. Dropping files anywhere still sends
+  them. Their format and folder are in Settings → Devices & Sync.
+- **Soulseek uses the device whose VPN is on** (Companion). With the VPN on only
+  on the phone, a search ran on the computer and was refused. When neither has
+  one on, the page says so before asking to go online.
+- **The Companion's window rests when nothing moves.** A small animation beside
+  the phone's name drew the whole window again 60 times a second, for as long as
+  the phone was connected. It now runs only while something moves, in few steps.
+- **Undo all** in Found for your library is away from Close. Clear history and
+  Remove in Downloads say again what they are about to do (Companion).
+- **One menu for every song** (phone). Held, a song that isn't on the phone has
+  the same menu as one that is. One row says all about having it here: Download
+  with its size, Cancel download, or why it can't come.
 - **Devices & Sync is one simple page**, the same on the phone and the computer:
   your devices, with a green icon when connected and a red cross when the server
   is lost; the music kept here; and the rest under More. Each row opens to its
@@ -781,6 +856,46 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **Auto-Play and stations work with songs you stream** (phone). They only knew the
+  songs stored on the phone, and said a streamed one was not analysed. They now
+  choose from the whole library, and keep to the phone's own songs while
+  nothing can stream.
+- **Stations start on a new install** (phone). A library made by this version
+  lacked a mark they look for, so none ever opened.
+- **Jarvis no longer calls a streamed library empty** (phone).
+- **A new release opens a search for its artist too** (Companion). The phone sent
+  only the title. Needs this version on the phone.
+- **To review counts each question once** (Companion), not once for the computer
+  and again for the phone.
+- **"1 change on the way" no longer stays** (Companion) because a device said it
+  was online.
+- **Lyrics open at the line being sung** (phone and Companion). Opening them, or
+  coming back to them from the queue, could leave them at the start of the song
+  until the next line. Turning the phone keeps the line in its place too.
+- **Songs a phone streams have their covers on the Companion**, in the roadmap
+  and the queue. They light up in the Library while they play, and can be added
+  to a playlist from the queue.
+- **A song's page names devices**, not their codes, in its listening and history.
+- **Soulseek starts on Linux.** The engine wants a private folder for its
+  connection and got one the user's group could write to, so every login
+  ended in "No element". A failed start now says why.
+- **The Companion sees your VPN on Linux.** The check expected field names the
+  system's `ip` tool does not write, so it refused WireGuard VPNs such as
+  Proton. What it accepts is no looser: all public traffic must go through
+  the VPN.
+- **An app installed by hand is no longer replaced by an older one** (phone). A
+  computer still offering an earlier build of the same version asked to
+  install it over the newer one.
+- **Clean, gapless sound in the Linux window** (Companion). Songs played on the
+  computer clicked a few times a minute and lost about a second; now each starts
+  on the last sample of the one before. Needs ffmpeg.
+- **The Companion's app icon opens the running one at once** (Linux). Its request was
+  refused, so it tried to start a second Companion first.
+- **Songs start sooner on mobile data** (phone and Companion). The first part
+  asked for is about a second's worth of what the connection carries, instead of
+  up to 512 KB. When the phone can't convert a song, the computer plays the
+  original at once instead of asking three times, and it stops waiting for a
+  lost part after 20 seconds, not 30. *(Untested on devices.)*
 - **Songs that only the computer has get the same care** (Companion). Their
   tempo and mood were never worked out and their lyrics never looked up, as
   phones do that for the songs they hold. The computer now does it by itself,

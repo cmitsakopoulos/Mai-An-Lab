@@ -3,9 +3,10 @@
 /// is a row that opens to what can be done with it; adding one, by PIN, QR
 /// code or address, is the last row. Below: what this computer keeps.
 const uiHouseholdJs = r'''
-import {$, el, fill, icon, btn, post, get, notify, agoMs, size, fieldError, viaOf} from '/js/core.js';
+import {$, el, fill, icon, btn, post, get, notify, agoMs, size, fieldError, viaOf, remote} from '/js/core.js';
 import {app} from '/js/state.js';
-import {confirmPrompt, openSheet} from '/js/components.js';
+import {confirmPrompt, openSheet, choosePath} from '/js/components.js';
+import {stepOf} from '/js/health.js';
 
 let rev = null, info = null, loading = false, adding = false, devSig = null;
 
@@ -71,8 +72,9 @@ function phoneRow(s, d) {
   const up = c && app.live && app.live.name === c.name;
   const away = !up && s.away && s.away.device === d.name ? s.away : null;
   return fold('dev-' + d.uid, {lead: devIcon('phone', up ? 'on' : 'away'), title: d.name || 'Phone',
-    sub: up ? 'Connected · ' + viaOf(c) : 'Not connected · ' + seen(d.seen)},
+    sub: [up ? 'Connected' : 'Not connected', stepOf(d.uid) || (up ? '' : seen(d.seen))].filter(Boolean).join(' · ')},
     away ? opt(away.title, away.detail) : null,
+    up ? opt('Reached over', viaOf(c)) : null,
     c && c.app_version ? opt('Mai An', 'Version ' + c.app_version.replace('+', ' (') + (c.app_version.includes('+') ? ')' : '')) : null,
     forgetOpt(() => forgetHere({id: d.id, uid: d.uid, name: d.name || 'this device'})));
 }
@@ -121,6 +123,9 @@ function addForm() {
     el('div', {class: 'tiny mute', style: 'padding-top:10px'}, 'Is it somewhere else? Pair it with your phone there. The phone introduces it to your server, and they connect over an encrypted link.')];
 }
 
+/// The devices' steps are read with the library's health (health.js).
+export function stepsChanged() { if (app.S) drawDevices(app.S); }
+
 function draw() {
   devSig = null;
   if (app.S) drawDevices(app.S);
@@ -133,7 +138,7 @@ function drawDevices(s) {
   if (!$('hhAdd').childElementCount) fill('hhAdd', ...addForm());
   const me = info.me || {}, cs = info.computers || [], ds = (info.devices || []).filter(d => d.kind !== 'computer'), others = info.others || [];
   const live = app.live;
-  const sig = JSON.stringify([info, s.role, s.server_only, live && [live.name, live.ip, live.app_version], s.remote && s.remote.path, s.away && s.away.at, (s.layout || {}).choice,
+  const sig = JSON.stringify([info, ds.map(d => stepOf(d.uid)), s.role, s.server_only, live && [live.name, live.ip, live.app_version], s.remote && s.remote.path, s.away && s.away.at, (s.layout || {}).choice,
     ((s.household || {}).devices || []).map(d => d.uid + d.role), Math.floor(Date.now() / 60000)]);
   if (sig === devSig) return;
   devSig = sig;
@@ -260,12 +265,29 @@ function choiceSeg(now, onPick, label) {
     ...CHOICES.map(([k, name]) => el('button', {class: now === k ? 'on' : '', 'aria-pressed': String(now === k), onclick: () => onPick(k)}, name)));
 }
 
+/// Songs sent by hand between this computer and the phone: the format they go
+/// out in, and the folder they come into.
+const SENT_AS = [['original', 'Original'], ['aac_256k', 'AAC 256'], ['aac_vbr_max', 'AAC best']];
+function sentByHand(s) {
+  const now = (SENT_AS.find(q => q[0] === s.quality) || SENT_AS[2])[1];
+  const pick = el('select', {'aria-label': 'Format sent to the phone', onchange: () => post('/api/quality', {quality: pick.value})},
+    ...SENT_AS.map(([k, name]) => el('option', {value: k, selected: k === s.quality}, name)));
+  return fold('sending', {ic: 'arrow', title: 'Songs you send yourself', sub: 'To the phone as ' + now},
+    opt('Format sent to the phone', '', pick),
+    opt('Folder for songs from the phone', s.receive_dir,
+      s.headless || remote ? null : btn('Open', () => post('/api/open-folder'), 'ghost'),
+      btn('Change…', async () => {
+        const path = await choosePath({title: 'Save songs from the phone in', start: s.receive_dir, memo: 'receive'});
+        if (path) await post('/api/choose-receive-dir', {path});
+      }, 'ghost')));
+}
+
 function renderLayout(s) {
   const L = s.layout;
   if (!L || !$('layBody')) return;
   const choice = L.choice, look = L.look || {}, formats = L.formats || [];
   const sp = s.stream_prefs;
-  const key = [s.stream_cache?.used, s.stream_cache?.limit, JSON.stringify(sp || null), s.role, choice, L.format, L.kept, L.missing, L.above, JSON.stringify(look), JSON.stringify(s.quick || null), s.waiting_songs, s.drive_away, s.mac?.free, (s.fetch || {}).left, (s.fetch || {}).waiting].join('|');
+  const key = [s.quality, s.receive_dir, s.stream_cache?.used, s.stream_cache?.limit, JSON.stringify(sp || null), s.role, choice, L.format, L.kept, L.missing, L.above, JSON.stringify(look), JSON.stringify(s.quick || null), s.waiting_songs, s.drive_away, s.mac?.free, (s.fetch || {}).left, (s.fetch || {}).waiting].join('|');
   if (key === layoutKey) return;
   layoutKey = key;
   const cur = CHOICES.find(c => c[0] === choice) || CHOICES[1];
@@ -288,6 +310,7 @@ function renderLayout(s) {
     server ? null : fold('streaming', {ic: 'wave', title: 'Streaming', sub: 'Songs whose files are on another device'},
       ...(sp ? streamPrefs(sp) : []), s.stream_cache ? cacheSetting(s.stream_cache) : null),
     server && s.stream_cache ? fold('streaming', {ic: 'wave', title: 'Streamed songs', sub: s.stream_cache.used == null ? 'Kept for a while' : cacheSize(s.stream_cache.used) + ' kept for a while'}, cacheSetting(s.stream_cache)) : null,
+    sentByHand(s),
     mirrors ? null : el('div', {class: 'fr-row'}, el('div', {class: 'thumb acc'}, icon('trash')),
       el('div', {class: 't'}, el('b', {}, 'Free up space'), el('small', {}, 'Removes files another device also holds, the longest unplayed first')),
       btn('Choose how much…', freeUpSheet, 'ghost')));

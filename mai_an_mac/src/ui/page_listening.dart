@@ -283,7 +283,6 @@ function library(lib) {
   const order = ['hi-res', 'lossless', '256+', '192–255', '<192'];
   const bandLabel = {'hi-res': 'Hi-res (1400+ kbps)', lossless: 'CD lossless (700+)', '256+': '256–699 kbps', '192–255': '192–255 kbps', '<192': 'Under 192 kbps'};
   const bands = order.filter(k => lib.bitrates && lib.bitrates[k]).map(k => [k, lib.bitrates[k]]);
-  const share = Math.round(lib.lossless / lib.tracks * 100);
   const added = (lib.added || []);
   const growth = added.length > 1 ? el('div', {class: 'card'}, el('div', {class: 'head'}, el('h2', {}, 'Added per month'),
       el('div', {class: 'sub'}, added.reduce((a, m) => a + m.n, 0).toLocaleString() + ' tracks in the last ' + added.length + ' months')),
@@ -292,7 +291,7 @@ function library(lib) {
       return {value: m.n, label: i === 0 || d.getMonth() === 0 || (added.length <= 12) ? d.toLocaleDateString([], {month: 'short', ...(i === 0 || d.getMonth() === 0 ? {year: '2-digit'} : {})}) : '',
         lines: [d.toLocaleDateString([], {month: 'long', year: 'numeric'}), m.n.toLocaleString() + ' tracks added']};
     }), v => String(v), {height: 110})) : null;
-  return el('section', {class: 'sec', id: 'sec-library'}, secHead('Your library', lib.tracks.toLocaleString() + ' tracks · ' + share + '% lossless', btn('Open Library', () => go('library'), 'ghost', 'arrow')),
+  return el('section', {class: 'sec', id: 'sec-library'}, secHead('Your library', lib.tracks.toLocaleString() + ' tracks', btn('Open Library', () => go('library'), 'ghost', 'arrow')),
     el('div', {class: 'ls-grid'},
       el('div', {class: 'card'}, el('div', {class: 'head'}, el('h2', {}, 'Formats')), meterRows(shown, lib.tracks, k => k === 'other' ? 'Unknown' : k === 'other formats' ? 'Other' : k.toUpperCase())),
       bands.length ? el('div', {class: 'card'}, el('div', {class: 'head'}, el('h2', {}, 'Bitrate')), meterRows(bands, lib.tracks, k => bandLabel[k] || k)) : null),

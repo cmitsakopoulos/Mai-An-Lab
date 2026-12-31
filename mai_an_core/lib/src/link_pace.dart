@@ -51,6 +51,11 @@ class LinkPace {
     return _part;
   }
 
+  /// How many bytes to ask for first of a song: about a second's worth at
+  /// the speed seen lately, so that it starts soon. When that isn't known
+  /// (a while ago, or on another network) at most [first].
+  int get opening => math.min(part, math.max(first, (kbps ?? 0) * 125));
+
   /// Too slow for a song just now.
   bool get weak {
     final at = _weakAt;

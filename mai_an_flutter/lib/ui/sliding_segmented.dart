@@ -12,6 +12,7 @@ class Segment<T> {
     this.icon,
     this.color,
     this.badge = 0,
+    this.onMenu,
   });
 
   final T value;
@@ -20,6 +21,10 @@ class Segment<T> {
 
   /// A count on the icon (unread chats on Together); none at 0.
   final int badge;
+
+  /// Opens the segment's own choices, given the segment's context to grow
+  /// from: held, or tapped while it is the selected one. Null: it has none.
+  final ValueChanged<BuildContext>? onMenu;
 
   /// Null: the control's [SlidingSegmented.accent].
   final Color? color;
@@ -90,6 +95,7 @@ class SlidingSegmented<T> extends StatelessWidget {
               iconOnly: iconOnly,
               inactive: inactiveInk,
               onTap: () => onSelect(s.value),
+              onMenu: s.onMenu,
             ),
           ),
       ],
@@ -183,6 +189,7 @@ class _Cell extends StatelessWidget {
     required this.hPad,
     required this.iconOnly,
     required this.onTap,
+    this.onMenu,
     this.inactive,
   });
 
@@ -194,6 +201,7 @@ class _Cell extends StatelessWidget {
   final double fontSize, iconSize, hPad;
   final bool iconOnly;
   final VoidCallback onTap;
+  final ValueChanged<BuildContext>? onMenu;
   final Color? inactive;
 
   @override
@@ -206,7 +214,8 @@ class _Cell extends StatelessWidget {
         (!context.tones.isLight && color.computeLuminance() < .35);
     final child = GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: onTap,
+      onTap: active && onMenu != null ? () => onMenu!(context) : onTap,
+      onLongPress: onMenu == null ? null : () => onMenu!(context),
       child: Padding(
         padding: EdgeInsets.symmetric(horizontal: iconOnly ? 2 : hPad),
         child: Center(
@@ -214,7 +223,25 @@ class _Cell extends StatelessWidget {
               ? TweenAnimationBuilder<Color?>(
                   tween: ColorTween(end: active ? color : dim),
                   duration: Tokens.motionBase,
-                  builder: (_, c, _) => Icon(icon, size: iconSize, color: c),
+                  builder: (_, c, _) => AnimatedSwitcher(
+                    // Another icon takes its place: the old one shrinks away
+                    // as the new one grows.
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : Tokens.motionSlow,
+                    switchInCurve: Tokens.curveIn,
+                    switchOutCurve: Tokens.curveIn.flipped,
+                    transitionBuilder: (child, a) => FadeTransition(
+                      opacity: a,
+                      child: ScaleTransition(scale: a, child: child),
+                    ),
+                    child: Icon(
+                      icon,
+                      key: ValueKey(icon),
+                      size: iconSize,
+                      color: c,
+                    ),
+                  ),
                 )
               : Row(
                   mainAxisSize: MainAxisSize.min,
@@ -269,7 +296,13 @@ class _Cell extends StatelessWidget {
       label: label,
       selected: active,
       button: true,
-      child: Tooltip(message: label, child: child),
+      onLongPressHint: onMenu == null ? null : 'Choose what is listed',
+      child: Tooltip(
+        message: label,
+        // Held, it opens its choices instead.
+        triggerMode: onMenu == null ? null : TooltipTriggerMode.manual,
+        child: child,
+      ),
     );
   }
 }

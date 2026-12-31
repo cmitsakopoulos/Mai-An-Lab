@@ -44,6 +44,32 @@ void main() {
     expect(pace.weak, isFalse);
   });
 
+  test('a song opens with about a second of what the link carries', () {
+    expect(pace.opening, LinkPace.first, reason: 'nothing known yet');
+    // Fast Wi-Fi: the most there is.
+    for (final kb in [128, 256, 512]) {
+      pace.moved(kb << 10, 50);
+    }
+    expect(pace.opening, LinkPace.most);
+    // Mobile data at 1 Mbit/s: parts stay large, the first one doesn't.
+    for (var i = 0; i < 12; i++) {
+      pace.moved(512 << 10, 4200);
+    }
+    expect(pace.part, LinkPace.most);
+    expect(pace.opening, LinkPace.first);
+    // What was learned a while ago may be of another network.
+    for (var i = 0; i < 12; i++) {
+      pace.moved(512 << 10, 50);
+    }
+    expect(pace.opening, LinkPace.most);
+    now = now.add(const Duration(minutes: 3));
+    expect(pace.part, LinkPace.most);
+    expect(pace.opening, LinkPace.first);
+    // A link known to be weak opens smaller still.
+    pace.gaveUp(512 << 10);
+    expect(pace.opening, 64 << 10);
+  });
+
   test('weak passes with a good part, or with time; so does the size', () {
     pace.gaveUp(512 << 10);
     pace.moved(64 << 10, 300);

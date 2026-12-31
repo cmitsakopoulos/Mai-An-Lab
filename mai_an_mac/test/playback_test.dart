@@ -8,6 +8,7 @@ import 'package:mai_an_core/catalogue.dart'
     show
         PartTimedOut,
         StreamDevice,
+        StreamFailed,
         StreamNotNow,
         StreamPlan,
         StreamQuality,
@@ -1075,7 +1076,7 @@ void main() {
     await expectLater(
       pb.phoneRange(loc: 'pixel', path: '/sdcard/x.flac', start: 0, length: 1),
       throwsA(
-        isA<StateError>().having((e) => e.message, 'm', contains('no such')),
+        isA<StreamFailed>().having((e) => e.message, 'm', contains('no such')),
       ),
     );
     expect(asked.last, {
@@ -1084,6 +1085,55 @@ void main() {
       'start': 0,
       'length': 1,
     });
+  });
+
+  test('5.3: a "no" of the phone is not asked again, a dropped link is, and '
+      'how long a part may take', () async {
+    var code = 'unavailable', sleeps = false;
+    final waits = <int>[];
+    final pb = MacPlayback(
+      home,
+      askPhone: (m, p, t, {cancel}) async {
+        waits.add(t.inSeconds);
+        return RpcResult.err(code, 'Not this one');
+      },
+      phoneSleeps: () => sleeps,
+      takeBlob: (_) => null,
+    );
+    Future<Object> says({String? as, int start = 0, bool fill = false}) async {
+      try {
+        await pb.phoneRange(
+          sha: 'ab',
+          start: start,
+          length: 9,
+          as: as,
+          background: fill,
+        );
+        fail('It answered');
+      } on TestFailure {
+        rethrow;
+      } catch (e) {
+        return e;
+      }
+    }
+
+    // It can't convert this song: the original plays at once.
+    expect(await says(as: 'opus_192k'), isA<StreamFailed>());
+    // Halfway through, or the file as it is: it may come when asked again.
+    expect(await says(as: 'opus_192k', start: 9), isA<StateError>());
+    expect(await says(), isA<StateError>());
+    code = 'offline';
+    expect(await says(as: 'opus_192k'), isA<StateError>());
+    code = 'not_found';
+    expect(await says(), isA<StreamFailed>());
+    expect(waits, [30, 30, 20, 30, 20]);
+
+    waits.clear();
+    await says(as: 'aac256');
+    await says(fill: true);
+    sleeps = true;
+    await says();
+    expect(waits, [120, 30, 30]);
   });
 
   test('5.3: a phone too slow for a part is asked for a smaller one', () async {

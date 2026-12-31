@@ -1,11 +1,11 @@
-/// Settings page module (`/js/pages/settings.js`): one page for both devices,
-/// grouped by what a setting is for (Companion 3.3, step 1b).
+/// Settings page module (`/js/pages/settings.js`): the phone's pages by the
+/// phone's names, one open at a time (5.3). In each, this computer's settings
+/// come first, then the connected phone's, under its name.
 ///
-/// The phone's rows come from `settings.manifest` (each field carries
-/// `group`, `keywords`, `default` and `advanced`; older phones are grouped by
-/// section). This Mac's own blocks live in `#setMacBlocks` and are moved into
-/// their group. `#settings/<group>` and `#settings/<key>` land on a group or
-/// a single row, highlighted.
+/// The phone's rows come from `settings.manifest`; this computer's own blocks
+/// live in `#setMacBlocks` and are moved into the open page.
+/// `#settings/<page>`, `#settings/<block>` and `#settings/<key>` open the page
+/// it is on and mark it.
 const uiPageSettingsJs = r'''
 import {renderLibraryFiles, initLibraryFiles} from '/js/library_files.js';
 import {renderMcp, initMcp} from '/js/mcp.js';
@@ -15,59 +15,59 @@ import {renderHealth} from '/js/health.js';
 import {renderBackup} from '/js/backup.js';
 import {app} from '/js/state.js';
 import {
-  $, post, el, hhmm, sw, fill, badge, btn, qrPair, PAIR_BY_PIN, viaOf, awaySince,
-  linked, SVCS, notify, stateBox, hl, go, notice, agoMs, size,
+  $, post, el, hhmm, sw, fill, badge, btn, icon, qrPair, PAIR_BY_PIN, viaOf, awaySince,
+  linked, SVCS, notify, hl, go, notice, agoMs, size, copyText,
 } from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
-import {confirmPrompt, renderManifestForm, openSheet} from '/js/components.js';
+import {confirmPrompt, choosePath, renderManifestForm, openSheet} from '/js/components.js';
+import {applyTheme, setTheme, share, ACCENT} from '/js/look.js';
+import {ACCENTS} from '/js/accents.js';
+import {factsNow} from '/js/pages/metadata.js';
 
-// Rail order. The phone sends group ids; the titles live here.
+const REPO = 'https://github.com/cmitsakopoulos/Mai-An-Lab';
+
+// [id, heading in the rail, icon, title, what it is, the phone has rows here]:
+// the phone's Settings pages, in its order and words.
 const GROUPS = [
-  ['playback', 'Playback & Sound', 'How the phone plays music.'],
-  ['library', 'Library & Files', 'Where the music lives and how the library opens.'],
-  ['online', 'Online', 'Soulseek, download quality, what Search shows first, and artist details.'],
-  ['jarvis', 'Jarvis', 'The assistant: provider, model and personality.'],
-  ['look', 'Look & feel', 'The phone app\'s glass, accent and category colours.'],
-  ['sync', 'Devices & Sync', 'Your devices, and the music each one keeps.'],
-  ['mac', 'This computer', 'Notifications, login, and what runs in the background.'],
-  ['system', 'Phone system', 'System permissions and supported haptics.'],
-  ['advanced', 'Advanced', 'The phone\'s database, caches and config.toml.'],
+  ['sync', null, 'refresh', 'Devices & Sync', 'All your devices have the same library. Each keeps the files you want on it.', true],
+  ['library', 'Library', 'folder', 'Storage', 'Where the music files are.', true],
+  ['metadata', null, 'disc', 'Metadata', 'The year, genre, cover and other details of your songs.', true],
+  ['online', 'Services', 'globe', 'Soulseek', 'The login, the quality of downloads, and what you share.', true],
+  ['jarvis', null, 'bot', 'AI Assistant (Jarvis)', 'The assistant, and other apps that may use your library.', true],
+  ['playback', 'Listening', 'eq', 'Audio & DSP', 'How the music sounds.', false],
+  ['haptics', null, 'phone', 'Haptic Feedback', 'What the phone does in your hand.', true],
+  ['look', 'App', 'hq', 'Appearance', 'Colours, and how the library opens.', true],
+  ['mac', null, 'mac', 'This computer', 'Notifications, starting up, and what runs in the background.', false],
+  ['permissions', null, 'lock', 'Permissions', 'What the phone lets Mai An do.', true],
+  ['updates', null, 'up', 'Updates', 'New versions, here and on the phone.', true],
+  ['advanced', null, 'wrench', 'Advanced', 'Backup, the connection, and repairs.', true],
+  ['about', null, 'info', 'About', 'Versions and the project.', false],
 ];
-const TITLE = Object.fromEntries(GROUPS.map(([id, t]) => [id, t]));
-// The phone still sends its own group ids; two thin ones share one card
-// here (5.3 fixes W4).
-const GROUP_ALIAS = {downloads: 'online', discovery: 'online'};
-// Phones before 3.3 send no `group`: place their rows by section.
-const SECTION_GROUP = {
-  companion: 'sync', storage: 'online', appearance: 'look', haptics: 'system',
-  accounts: 'online', assistant: 'jarvis', metadata: 'online', permissions: 'system',
+const TITLE = Object.fromEntries(GROUPS.map(g => [g[0], g[3]]));
+const PHONE_HAS = new Set(GROUPS.filter(g => g[5]).map(g => g[0]));
+// Pages with nothing of this computer's: there only while there is a phone.
+const PHONE_ONLY = new Set(['haptics', 'permissions']);
+// Older names of pages, still in links.
+const ALIAS = {downloads: 'online', discovery: 'metadata', system: 'permissions', health: 'libhealth', remote: 'links', more: 'links'};
+// Which page a row of the phone's is on, as in the phone app itself.
+const PAGE_OF = {
+  companion: 'sync', storage: 'library', appearance: 'look', haptics: 'haptics', accounts: 'online',
+  assistant: 'jarvis', metadata: 'metadata', updates: 'updates', permissions: 'permissions',
 };
-// Within a group, rows sit in cards named for what they hold.
-const ON_PHONE = 'On your phone';
+const groupOf = (f, sec) => PAGE_OF[sec.id] || (TITLE[f.group] ? f.group : ALIAS[f.group]) || 'advanced';
+// Rows sit in cards named for what they hold.
 const FAMILIES = [
-  [/^companion\./, ON_PHONE],
-  [/^(general\.default_quality|storage\.downloads_folder)$/, 'Downloads'],
-  [/^(storage\.library_folder|general\.startup_page|general\.library_sort)$/, 'Library'],
-  [/^appearance\.show_(playlists|genres|artists|albums|tracks)$/, 'Library tabs'],
-  [/^appearance\.(glass_opacity|pill_style|accent_color)$/, 'Colours and glass'],
+  [/^companion\.sync/, 'Songs it keeps'],
+  [/^companion\.(stream_|play_)/, 'Streaming'],
+  [/^companion\./, 'Stay reachable'],
+  [/^storage\./, 'Folders'],
+  [/^appearance\.(glass_opacity|pill_style|accent_color)$/, 'Glass & color'],
+  [/^(general\.|appearance\.show_)/, 'Pages'],
+  [/^landing\./, 'Search page'],
   [/^soulseek\./, 'Soulseek'],
-  [/^landing\./, 'Search landing'],
   [/^assistant\.(gemini_|load_models)/, 'Gemini'], [/^assistant\.ollama_/, 'Ollama'],
-  [/^(appearance\.show_jarvis|assistant\.)/, 'Assistant'],
-  [/^haptics\./, 'Haptics'], [/^permissions\./, 'Permissions'],
 ];
-const familyOf = (f, sec) => (FAMILIES.find(([re]) => re.test(f.key)) || [0, sec.title])[1];
-// Where a setting acts: 'phone', 'mac', or 'both' for how the two work
-// together (pairing, reaching the Mac, transfers). Phone, Mac and Both
-// filter as sets: Phone and Mac each include what's shared; Both is only
-// what's shared.
-const DEV_SAYS = {phone: 'Phone', mac: 'Computer', both: 'Phone & computer'};
-const showsDev = d => !device || d === 'both' || d === device;
-const deviceOf = (f, sec) => f.device || (groupOf(f, sec) === 'sync' ? 'both' : 'phone');
-const groupOf = (f, sec) => {
-  const g = f.group || (f.key === 'storage.library_folder' ? 'library' : SECTION_GROUP[sec.id]) || 'advanced';
-  return GROUP_ALIAS[g] || g;
-};
+const familyOf = (f, sec) => sec.id === 'appearance' || !/^general\./.test(f.key) ? (FAMILIES.find(([re]) => re.test(f.key)) || [0, sec.title])[1] : sec.title;
 
 // The phone's rows that are the household's logins, shown in the Logins card.
 const LOGIN_KEYS = new Set([
@@ -152,6 +152,39 @@ function renderLogins(s) {
   }));
 }
 
+// ── Soulseek sharing, as in the phone's Settings: the folder and its count ──
+let sharingSig = '';
+const sharedText = n => n ? n.toLocaleString() + (n === 1 ? ' file' : ' files') + ' shared' : 'Nothing to share here yet';
+
+function renderSharing(s) {
+  const box = $('sharingCard'), st = s.soulseek_here || {};
+  if (!box) return;
+  const sig = JSON.stringify([st.available, st.unavailable, st.shareFolder, st.shareFiles, st.shareScanning, st.shareMissing, Math.floor((st.shareScannedAtMs || 0) / 60000)]);
+  if (sig === sharingSig) return;
+  sharingSig = sig;
+  if (!st.available) { fill(box, el('div', {class: 'small mute'}, st.unavailable || 'Soulseek does not run on this computer.')); return; }
+  fill(box,
+    el('div', {class: 'opt', style: 'border-top:0'},
+      el('div', {}, el('div', {class: 't'}, 'Shared folder'), el('div', {class: 'x'}, st.shareFolder)),
+      el('div', {class: 'btns'}, btn('Change…', chooseShare))),
+    el('div', {class: 'opt'},
+      el('div', {}, el('div', {class: 't'}, st.shareScanning ? 'Reading the folder…' : st.shareMissing ? 'The folder isn’t there now. Is its drive connected?' : st.shareFiles == null ? 'Not read yet' : sharedText(st.shareFiles) + (st.shareScannedAtMs ? ' · read ' + new Date(st.shareScannedAtMs).toLocaleString([], {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}) : '')),
+        el('div', {class: 'x'}, 'Other Soulseek users can search and download the music in this folder, and only this folder. Share only music you are allowed to. This computer downloads from Soulseek only while it shares something.')),
+      el('div', {class: 'btns'}, btn('Rescan', async () => {
+        try {
+          const r = await rpcCall('soulseek.share_rescan', {}, {timeoutMs: 120000, device: 'this'});
+          notify(sharedText((r && r.files) || 0));
+        } catch (e) { notify(e.message || 'Could not read the folder', {kind: 'problem'}); }
+      }, 'ghost', 'refresh'))));
+}
+
+async function chooseShare() {
+  const path = await choosePath({title: 'Share on Soulseek', confirm: 'Share this folder', start: app.S.receive_dir, memo: 'share'});
+  if (!path) return;
+  const r = await post('/api/choose-share-dir', {path});
+  if (r._ok) notify(sharedText(r.files) + (r.now ? '' : '. The old folder stays shared until the files moving now are done.'));
+}
+
 async function removeLogin(src, title) {
   const ok = await confirmPrompt({
     title: 'Remove the ' + title + ' login?',
@@ -165,13 +198,14 @@ async function removeLogin(src, title) {
 
 let relayUi = null;
 let manifest = null, loading = false, loadError = null, wasLive = false;
-let query = '', device = '', showAdvanced = false, systemOpen = false;
-let pendingSub = '', lastSub = null, drawnSig = '';
+let query = '', current = 'sync', showAdvanced = false;
+let pendingSub = '', lastSub = null, drawnSig = '', manifestSig = '', manifestAt = 0;
 const busyKeys = new Set();
 // Gemini models the phone listed for its saved key (Load Gemini models /
 // Test connection): the model field becomes a list to pick from.
 let geminiModels = null;
-const sections = {}; // group id → {sec, cards, link}
+let blocks = []; // this computer's, in the page's own order
+const sections = {}; // page id → {sec, cards, link}
 
 const terms = () => query.trim().toLowerCase().split(/\s+/).filter(Boolean);
 const matches = (hay, ts) => ts.every(t => hay.includes(t));
@@ -180,15 +214,20 @@ export function renderSettings(s) {
   const can = rpcCan(s, 'settings.manifest');
   if (can && !wasLive) { manifest = null; loadError = null; }
   wasLive = can;
-  if (can && !manifest && !loading && !loadError) loadManifest();
+  // Read again now and then, for what was changed on the phone meanwhile.
+  const stale = Date.now() - manifestAt > 45000 && !busyKeys.size && !document.hidden;
+  if (can && !loading && !loadError && (!manifest || stale)) loadManifest(!!manifest);
   renderMacBlocks(s);
+  renderShared(s);
   renderLogins(s);
+  renderSharing(s);
   renderLibraryFiles(s); // folders and drives (To review is in Library)
   renderMcp(s);
   renderPageAccess(s);
   renderHousehold(s);
   renderHealth(s);
   renderBackup(s);
+  if (current === 'metadata' && !query) renderFacts();
   if (app.sub !== lastSub) { lastSub = app.sub; pendingSub = app.sub || ''; }
   draw();
 }
@@ -200,129 +239,133 @@ async function loadManifest(silent = false) {
   if (!silent) draw();
   try {
     manifest = await rpcCall('settings.manifest', {}, {timeoutMs: 8000});
+    manifestSig = JSON.stringify(manifest.sections);
   } catch (e) {
     // The phone left or changed how it connects mid-read: no error, it's
-    // read again once it's back.
-    if (e.code !== 'offline') loadError = e.message || 'Could not load settings from the phone';
+    // read again once it's back. So is a look that was only a refresh.
+    if (e.code !== 'offline' && !silent) loadError = e.message || 'Could not load settings from the phone';
   } finally {
+    manifestAt = Date.now();
     loading = false;
-    draw(true);
+    draw();
   }
 }
 
-// The phone's rows and this Mac's blocks, sorted into groups, filtered.
-// Only redrawn when something it shows changed, so typing in a field isn't
-// interrupted by the state the Mac pushes every few seconds.
-function draw(force = false) {
-  if (document.body.dataset.page !== 'settings') return;
-  const S = app.S;
-  const can = !!S && rpcCan(S, 'settings.manifest');
-  const ts = terms();
-  // A deep link opens what it points into, and it stays open.
-  if (pendingSub === 'system') systemOpen = true;
-  if (pendingSub && manifest) for (const sec of manifest.sections || []) for (const f of sec.fields || []) {
-    if (f.key !== pendingSub) continue;
-    if (f.advanced) showAdvanced = true;
-    if (groupOf(f, sec) === 'system') systemOpen = true;
+/// The phone these pages show, or the one that was here last.
+function phoneName(s) {
+  if (app.live) return app.live.name;
+  const known = (s.clients || [])[0] || ((s.household || {}).devices || []).find(d => d.kind === 'phone');
+  return (s.away && s.away.device) || (known && known.name) || '';
+}
+
+/// The page [sub] is on: a page, a block of this computer's, a row in one,
+/// or a row of the phone's. Null: not here (yet).
+function pageOf(sub) {
+  if (TITLE[sub]) return sub;
+  if (TITLE[ALIAS[sub]]) return ALIAS[sub];
+  const at = targetOf(sub), block = at && at.closest('[data-block]');
+  if (block) return block.dataset.group;
+  for (const sec of (manifest && manifest.sections) || []) for (const f of sec.fields || []) {
+    if (f.key === sub) { if (f.advanced) showAdvanced = true; return groupOf(f, sec); }
   }
-  const sig = JSON.stringify([can, loading, loadError, manifest && manifest.rev, query, device, showAdvanced, systemOpen, pendingSub,
-    !!geminiModels, [...busyKeys], S && rpcCan(S, 'config.raw_read')]);
-  if (!force && sig === drawnSig) { resolvePending(); return; }
+  return null;
+}
+const targetOf = sub => document.getElementById('set-' + sub) || document.querySelector('[data-block="' + CSS.escape(ALIAS[sub] || sub) + '"]');
+
+// The phone's rows and this computer's blocks of the open page (of every
+// page with a match, while searching). Only redrawn when something it shows
+// changed, so typing in a field isn't interrupted by the state pushed every
+// few seconds.
+function draw() {
+  if (document.body.dataset.page !== 'settings' || !app.S) return;
+  const S = app.S, can = rpcCan(S, 'settings.manifest'), name = phoneName(S);
+  if (pendingSub) {
+    const g = pageOf(pendingSub);
+    if (g) { current = g; if (query) { query = ''; $('setQ').value = ''; } }
+  }
+  const ts = terms();
+  const sig = JSON.stringify([can, name, loading && !manifest, loadError, manifestSig, query, current, showAdvanced,
+    !!geminiModels, [...busyKeys], rpcCan(S, 'config.raw_read')]);
+  if (sig === drawnSig) { resolvePending(); return; }
   drawnSig = sig;
 
-  // The state line above the groups: loading, offline, error.
-  const name = app.live ? app.live.name : 'the phone';
-  // Whose settings these are; the revision is for debugging only.
-  $('setMeta').textContent = manifest && can ? 'Read from ' + name : '';
-  $('setMeta').title = manifest && can ? 'Settings revision ' + manifest.rev : '';
-  $('setRefresh').hidden = !can;
-  // With no phone, the notice only shows under the Phone filter: that's
-  // where its settings would be. An older phone's is always said.
-  fill('setState',
-    !can ? (app.live
-      ? stateBox('offline', 'The phone\'s settings show when it\'s connected', app.live.name + ' needs an update to share its settings over the live link.')
-      : device === 'phone'
-        ? stateBox('offline', 'The phone\'s settings show when it\'s connected', 'Connect the phone. This computer\'s own settings are below.')
-        : null) :
-    loadError ? stateBox('error', 'Could not load the phone\'s settings', loadError, btn('Try again', () => loadManifest(), 'primary', 'refresh')) :
-    !manifest ? stateBox('loading', 'Reading the phone\'s settings…', 'Fetching them over the live link.') : null);
-
-  // Phone fields by group, each group keeping the phone's section order.
+  // The phone's rows by page, each keeping the phone's order.
   const byGroup = {};
   for (const sec of (manifest && can ? manifest.sections || [] : [])) {
     for (const f0 of sec.fields || []) {
       const f = f0.key === 'assistant.gemini_model' && geminiModels ? {...f0, type: 'enum', options: geminiModels} : f0;
+      // The same on all devices: said once, with this computer's.
+      if (f.shared || LOGIN_KEYS.has(f.key)) continue;
       const g = groupOf(f, sec);
-      if (!showsDev(deviceOf(f, sec))) continue;
-      // The household's logins live in the Logins card (5.2 F11).
-      if (LOGIN_KEYS.has(f.key)) continue;
       if (ts.length && !matches([f.label, f.help, f.key, sec.title, TITLE[g], ...(f.keywords || [])].join(' ').toLowerCase(), ts)) continue;
       const fam = familyOf(f, sec);
-      ((byGroup[g] = byGroup[g] || {})[fam] = byGroup[g][fam] || {title: fam, dev: deviceOf(f, sec), fields: []}).fields.push(f);
+      ((byGroup[g] = byGroup[g] || {})[fam] = byGroup[g][fam] || {title: fam, fields: []}).fields.push(
+        // Its card says it already.
+        {...f, label: String(f.label || '').replace(/^(Library view|Search landing|Soulseek|Stay reachable)(: | (?=[a-z]))/, '').replace(/^./, c => c.toUpperCase())});
     }
   }
 
+  // What every page not shown had goes back first.
   let any = false;
+  const home = $('setMacBlocks');
   for (const [g] of GROUPS) {
     const {sec, cards, link} = sections[g];
-    const parts = [];
+    const here = !PHONE_ONLY.has(g) || !!name;
+    link.hidden = !here;
+    const wanted = here && (ts.length > 0 || g === current);
+    const mine = [], theirs = [];
     let rows = 0;
-    // Phone cards, one per phone section, advanced rows folded.
-    for (const {title: famTitle, dev, fields} of Object.values(byGroup[g] || {})) {
+    for (const b of blocks.filter(b => b.dataset.group === g)) {
+      const ok = wanted && (!b.dataset.needs || rpcCan(S, b.dataset.needs)) &&
+        (!ts.length || matches((b.dataset.keywords + ' ' + TITLE[g] + ' ' + b.textContent).toLowerCase(), ts));
+      if (!ok) { home.append(b); continue; }
+      const h2 = b.querySelector('.head h2');
+      if (h2) { h2.dataset.t = h2.dataset.t || h2.textContent; h2.replaceChildren(...hl(h2.dataset.t, ts)); }
+      (b.dataset.of === 'phone' ? theirs : mine).push(b);
+      rows++;
+    }
+    const cardsOf = wanted ? Object.values(byGroup[g] || {}) : [];
+    for (const {title, fields} of cardsOf.reverse()) {
       const shown = showAdvanced || ts.length ? fields : fields.filter(f => !f.advanced);
       const hidden = fields.length - shown.length;
-      const adv = fields.some(f => f.advanced);
       rows += fields.length;
-      parts.push({order: 50, node: renderManifestForm([{
-        title: famTitle,
-        right: famTitle === ON_PHONE ? null : badge(DEV_SAYS[dev], 'dev'),
+      theirs.unshift(renderManifestForm([{
+        // One card needs no name: the page has it.
+        title: cardsOf.length > 1 && title !== TITLE[g] ? title : null,
         fields: shown,
-        footer: hidden ? el('button', {class: 'set-more', onclick: () => { showAdvanced = true; draw(); }}, 'Show ' + hidden + ' advanced') :
-          adv && showAdvanced && !ts.length ? el('button', {class: 'set-more', onclick: () => { showAdvanced = false; draw(); }}, 'Hide advanced') : null,
+        footer: hidden ? el('button', {class: 'set-more', onclick: () => { showAdvanced = true; draw(); }}, 'Show ' + hidden + ' more') :
+          fields.some(f => f.advanced) && !ts.length ? el('button', {class: 'set-more', onclick: () => { showAdvanced = false; draw(); }}, 'Show fewer') : null,
       }], {
         busyKeys, highlight: ts, rowIds: true,
         onAction: (key, field) => runPhoneAction(key, field),
         onChange: setPhone,
-      })});
+      }));
     }
-    // This Mac's blocks for the group.
-    for (const b of document.querySelectorAll('[data-block][data-group="' + g + '"]')) {
-      const ok = (!b.dataset.needs || (S && rpcCan(S, b.dataset.needs))) &&
-        showsDev(b.dataset.device) &&
-        (!ts.length || matches((b.dataset.keywords + ' ' + TITLE[g] + ' ' + b.textContent).toLowerCase(), ts));
-      if (!ok) { $('setMacBlocks').append(b); continue; }
-      const h2 = b.querySelector('.head h2');
-      if (h2) { h2.dataset.t = h2.dataset.t || h2.textContent; h2.replaceChildren(...hl(h2.dataset.t, ts)); }
-      // Devices & Sync says it in its titles.
-      if (g !== 'sync' && !b.querySelector('.head .dev')) {
-        const head = b.querySelector('.head');
-        let right = head.querySelector('.right');
-        if (!right) head.append(right = el('div', {class: 'right'}));
-        right.prepend(badge(DEV_SAYS[b.dataset.device] || 'Phone', 'dev'));
-      }
-      parts.push({order: {logins: 5, household: 5, layout: 10, locations: 10, sound: 10, general: 10, services: 20, more: 80, rawcfg: 90}[b.dataset.block] || 70, node: b});
-      rows++;
+    const parts = [...mine];
+    if (theirs.length && can && manifest) parts.push(el('div', {class: 'set-on'}, icon('phone'), 'On ' + name), ...theirs);
+    else {
+      for (const b of theirs) home.append(b);
+      if (wanted && !ts.length && PHONE_HAS.has(g) && name) parts.push(phoneAway(S, can, name));
     }
-    parts.sort((a, b) => a.order - b.order);
-    // Phone system starts folded: Android-only, rarely needed from a Mac.
-    const folded = g === 'system' && !systemOpen && !ts.length;
-    if (folded && parts.length) {
-      for (const p of parts) if (p.node.dataset && p.node.dataset.block) $('setMacBlocks').append(p.node);
-      cards.replaceChildren(el('button', {class: 'ghost set-unfold', onclick: () => { systemOpen = true; draw(); }}, 'Show ' + rows + ' phone setting' + (rows === 1 ? '' : 's')));
-    } else {
-      cards.replaceChildren(...parts.map(p => p.node));
-    }
-    sec.hidden = !parts.length;
-    link.classList.toggle('dim', !parts.length);
-    link.querySelector('.count').textContent = (ts.length || device) && parts.length ? String(rows) : '';
-    any = any || parts.length > 0;
+    cards.replaceChildren(...parts.filter(Boolean));
+    sec.hidden = !wanted || !parts.length;
+    link.classList.toggle('on', !ts.length && g === current);
+    if (!ts.length && g === current) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
+    link.classList.toggle('dim', ts.length > 0 && !parts.length);
+    link.querySelector('.count').textContent = ts.length && parts.length ? String(rows) : '';
+    any = any || !sec.hidden;
   }
-  $('setNone').hidden = any || (!manifest && can);
-  // Section heads stick just under the toolbar, whatever its height.
-  const bar = $('setBar');
-  $('setGroups').style.setProperty('--set-top', bar.offsetHeight + (parseFloat(getComputedStyle(bar).top) || 0) + 'px');
-  spy();
+  $('setNone').hidden = any;
   resolvePending();
+}
+
+/// Where the phone's rows would be, while they aren't.
+function phoneAway(s, can, name) {
+  const line = (text, b) => el('div', {class: 'set-away', role: 'status'}, icon('phone'), el('span', {}, text), b);
+  if (loadError) return line('Couldn’t read the settings of ' + name + ': ' + loadError, btn('Try again', () => loadManifest(), 'ghost'));
+  if (can && !manifest) return line('Reading the settings of ' + name + '…');
+  if (can) return null;
+  return line(app.live ? name + ' needs an update to show its settings here.' : 'The settings of ' + name + ' show here when it is connected.');
 }
 
 async function setPhone(key, value, field) {
@@ -369,53 +412,75 @@ async function runPhoneAction(key, field) {
   }
 }
 
-// `#settings/<group>` or `#settings/<key>`: scroll there and flash it, once
+// `#settings/<block>` or `#settings/<key>`: scroll there and flash it, once
 // it exists (a phone row appears only after the manifest arrives).
 function resolvePending() {
   const sub = pendingSub;
   if (!sub) return;
-  // The phone's rows are still on their way: they grow the groups above
-  // any target, so a scroll now would land on the wrong group.
-  if (loading || (!manifest && !loadError && app.S && rpcCan(app.S, 'settings.manifest'))) return;
-  const t = document.getElementById('sec-' + sub) || document.getElementById('set-' + sub) || document.querySelector('[data-block="' + CSS.escape(sub) + '"]');
-  if (!t) {
-    // A phone key still on its way: wait, unless there's no phone to ask.
-    if (sub.includes('.') && (query || device)) { query = ''; device = ''; syncBar(); pendingSub = sub; draw(true); return; }
-    pendingSub = '';
-    return;
-  }
+  if (TITLE[sub] || TITLE[ALIAS[sub]]) { pendingSub = ''; scrollTo({top: 0}); return; }
+  const t = targetOf(sub);
+  // The phone's rows are still on their way.
+  if (!t && (loading || (!manifest && !loadError && app.S && rpcCan(app.S, 'settings.manifest')))) return;
   pendingSub = '';
-  if (t.closest('[hidden]')) return;
+  if (!t || t.closest('[hidden]')) return;
   // A row that opens: what was asked for is in it.
-  const row = t.closest('details');
+  const row = t.closest('details') || (t.children.length === 1 && t.querySelector(':scope>details'));
   if (row) row.open = true;
+  const show = () => { if (t.isConnected && document.body.dataset.page === 'settings') t.scrollIntoView({block: 'nearest', behavior: 'smooth'}); };
   setTimeout(() => {
-    t.scrollIntoView({behavior: 'smooth', block: t.classList.contains('set-group') ? 'start' : 'center'});
+    show();
     t.classList.add('flash');
     setTimeout(() => t.classList.remove('flash'), 1600);
   }, 40);
 }
 
-// Scroll-spy: the rail marks the group under the toolbar.
-function spy() {
-  if (document.body.dataset.page !== 'settings') return;
-  const bar = $('setBar').getBoundingClientRect().bottom;
-  let cur = null;
-  for (const [g] of GROUPS) {
-    const sec = sections[g].sec;
-    if (sec.hidden) continue;
-    if (!cur || sec.getBoundingClientRect().top <= bar + 24) cur = g;
-  }
-  if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) {
-    const last = GROUPS.map(([g]) => g).filter(g => !sections[g].sec.hidden).pop();
-    if (last) cur = last;
-  }
-  for (const [g] of GROUPS) sections[g].link.classList.toggle('on', g === cur);
+function openPage(g) {
+  query = ''; $('setQ').value = '';
+  current = lastSub = app.sub = g;
+  history.replaceState(null, '', '#settings/' + g);
+  scrollTo({top: 0});
+  if (app.S) renderSettings(app.S);
 }
 
-function syncBar() {
-  $('setQ').value = query;
-  for (const b of $('setDev').children) { b.classList.toggle('on', b.dataset.d === device); b.setAttribute('aria-pressed', String(b.dataset.d === device)); }
+// ── The settings that are the same on every device (5.3) ──
+const SORT_BY = [['date', 'Date Added'], ['artist', 'Artist (A–Z)'], ['album', 'Album (A–Z)'], ['track', 'Track (A–Z)']];
+const QUALITY = [['', 'Ask every time'], ['mp3', 'High · MP3 / AAC 320kbps'], ['cd', 'CD Quality · 16-bit FLAC'], ['hires', 'Hi-Res · 24-bit FLAC']];
+let sharedSig = '';
+
+function renderShared(s) {
+  const h = s.shared;
+  $('phoneAppSay').textContent = app.live && app.live.app_version ? app.live.name + ' has v' + versionOf(app.live.app_version).slice(1) + '.' : 'This computer can send your phone a new version.';
+  $('aboutPhone').hidden = !(app.live && app.live.app_version);
+  if (app.live && app.live.app_version) { $('aboutPhoneT').textContent = app.live.name; $('aboutPhoneV').textContent = versionOf(app.live.app_version); }
+  const sig = JSON.stringify(h);
+  if (!h || sig === sharedSig) return;
+  sharedSig = sig;
+  const pick = (id, key, options, initial) => {
+    const now = h[key] ?? initial;
+    fill(id, ...options.map(([v, label]) => el('option', {value: v, selected: v === now}, label)));
+    $(id).onchange = async e => { if (!await share(key, e.target.value)) { sharedSig = ''; renderShared(app.S); } };
+  };
+  pick('shSort', 'library_sort', SORT_BY, 'date');
+  pick('shQuality', 'default_quality', QUALITY, '');
+  const now = h.accent || ACCENT, own = !ACCENTS.some(a => a[1] === now);
+  const choose = async hex => { await share('accent', hex); renderShared(app.S); };
+  const colour = el('input', {type: 'color', value: now.toLowerCase(), 'aria-label': 'Another colour'});
+  colour.addEventListener('change', () => choose(colour.value.toUpperCase()));
+  fill('shAccent', ...ACCENTS.map(([name, hex]) => el('button', {type: 'button', class: 'acc-dot' + (hex === now ? ' on' : ''), role: 'radio', 'aria-checked': String(hex === now), title: name, 'aria-label': name, style: '--dot:' + hex, onclick: () => choose(hex)})),
+    el('span', {class: 'acc-dot own' + (own ? ' on' : ''), title: 'Another colour', style: '--dot:' + now}, colour));
+}
+const versionOf = v => 'Version ' + v.replace('+', ' (') + (v.includes('+') ? ')' : '');
+
+// ── Filling in what songs lack: its switch, and what it does now ──
+let facts = null, factsAt = 0;
+async function renderFacts(body) {
+  if (!body && Date.now() - factsAt < 15000) return;
+  factsAt = Date.now();
+  const r = await post('/api/facts', body || {}).catch(() => null);
+  if (r && r._ok) facts = r;
+  if (!facts) return;
+  sw('factsOn', facts.on);
+  $('factsSay').textContent = factsNow(facts)[1] + '.';
 }
 
 // ── This Mac's blocks: filled in place on every state push ──
@@ -489,7 +554,7 @@ function renderMacBlocks(s) {
   sw('notify', s.notify); sw('login', s.login_item);
   renderCompanionUpdate(s);
   const addr = s.ips.length ? s.ips.map(i => i + ':' + s.port).join('  ·  ') : 'no network';
-  fill('pairCard', !s.services.phone ? el('div', {class: 'notice warn', style: 'margin-bottom:10px'}, 'Phone connection is off, so nothing can pair. Turn it on under This computer.') : null,
+  fill('pairCard', !s.services.phone ? el('div', {class: 'notice warn', style: 'margin-bottom:10px'}, 'Phone connection is off, so nothing can pair. Turn it on in This computer.') : null,
     el('div', {class: 'small mute'}, 'On the phone: ' + PAIR_BY_PIN + ', then this PIN:'),
     el('div', {class: 'pinbox'}, String(s.pin).split('').map(d => el('span', {}, d))),
     el('div', {class: 'small mute', style: 'margin:8px 0 12px'}, 'By hand: ', el('span', {class: 'mono'}, addr)),
@@ -688,43 +753,30 @@ async function setService(id, input) {
   input.blur();
 }
 
-// The page's theme: Auto (follow macOS), Light or Dark. Kept in this
-// browser, applied as soon as this module loads.
-const THEME_KEY = 'maian.theme';
-const themeNow = () => { try { const t = localStorage.getItem(THEME_KEY); return t === 'light' || t === 'dark' ? t : 'auto'; } catch (_) { return 'auto'; } };
-function applyTheme(t = themeNow()) {
-  if (t === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.dataset.theme = t;
-  const seg = document.getElementById('themeSeg');
-  if (seg) for (const b of seg.children) { b.classList.toggle('on', b.dataset.t === t); b.setAttribute('aria-pressed', String(b.dataset.t === t)); }
-}
-applyTheme();
-
 export function initSettings() {
   applyTheme();
   $('themeSeg').addEventListener('click', e => {
-    const t = e.target.closest('[data-t]'), v = t && t.dataset.t;
-    if (!v) return;
-    try { if (v === 'auto') localStorage.removeItem(THEME_KEY); else localStorage.setItem(THEME_KEY, v); } catch (_) {}
-    applyTheme(v);
+    const t = e.target.closest('[data-t]');
+    if (t) setTheme(t.dataset.t);
   });
-  // The rail and one section per group, built once.
-  for (const [g, title, desc] of GROUPS) {
+  blocks = [...document.querySelectorAll('[data-block]')];
+  // The rail and one section per page, built once.
+  for (const [g, over, ic, title, desc] of GROUPS) {
     const cards = el('div', {class: 'set-cards'});
     const sec = el('section', {class: 'sec set-group', id: 'sec-' + g, hidden: true},
       el('div', {class: 'sec-head'}, el('div', {}, el('h2', {}, title), el('p', {}, desc))), cards);
-    const link = el('a', {href: '#settings/' + g, onclick: e => {
-      e.preventDefault();
-      if (link.classList.contains('dim')) { window.scrollTo({top: 0, behavior: 'smooth'}); return; }
-      if (g === 'system') systemOpen = true;
-      lastSub = app.sub = g;
-      history.replaceState(null, '', '#settings/' + g);
-      draw();
-      sec.scrollIntoView({behavior: 'smooth', block: 'start'});
-    }}, el('span', {}, title), el('span', {class: 'count num'}));
+    const link = el('a', {href: '#settings/' + g, onclick: e => { e.preventDefault(); openPage(g); }},
+      icon(ic), el('span', {}, title), el('span', {class: 'count num'}));
     sections[g] = {sec, cards, link};
     $('setGroups').append(sec);
+    if (over) $('setRail').append(el('div', {class: 'rail-h'}, over));
     $('setRail').append(link);
   }
+  $('factsOn').addEventListener('change', e => renderFacts({on: e.target.checked}));
+  $('setOpenMeta').addEventListener('click', () => go('tools/metadata'));
+  $('setOpenDiag').addEventListener('click', () => go('tools/diagnostics'));
+  $('setOpenUpdates').addEventListener('click', () => go('tools/updates'));
+  $('aboutRepo').addEventListener('click', () => copyText(REPO, 'Link copied'));
   $('notify').addEventListener('change', e => post('/api/notify', {on: e.target.checked}));
   $('cuAuto').addEventListener('change', e => post('/api/companion-update/auto', {on: e.target.checked}));
   $('login').addEventListener('change', e => post('/api/login-item', {on: e.target.checked}));
@@ -736,13 +788,5 @@ export function initSettings() {
   initPageAccess();
   let t = 0;
   $('setQ').addEventListener('input', e => { clearTimeout(t); t = setTimeout(() => { query = e.target.value; draw(); }, 120); });
-  $('setDev').addEventListener('click', e => {
-    const d = e.target.dataset && e.target.dataset.d;
-    if (d == null) return;
-    // Click the lit one again to see every setting.
-    device = d === device ? '' : d; syncBar(); draw();
-  });
-  $('setRefresh').addEventListener('click', () => loadManifest());
-  window.addEventListener('scroll', spy, {passive: true});
 }
 ''';

@@ -1,1 +1,1 @@
-export 'src/host_vpn.dart' show HostVpnGuard, VpnVerdict;
+export 'src/host_vpn.dart' show HostVpnGuard, VpnVerdict, privateTempDir;

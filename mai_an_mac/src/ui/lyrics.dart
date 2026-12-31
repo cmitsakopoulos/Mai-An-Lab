@@ -24,7 +24,14 @@ export function mountLyrics(container, h) {
   box.addEventListener('wheel', pause, {passive: true});
   box.addEventListener('touchmove', pause, {passive: true});
   box.addEventListener('keydown', e => { if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(e.key)) pause(); });
+  // Out of sight the words lose their place, and another width wraps them
+  // anew: back to the line playing before they are painted.
+  new ResizeObserver(() => { if (box.clientHeight && lineEls.length) { tickLyrics(); follow(true); } }).observe(box);
 }
+
+/// Opened again on the same song: at the line playing now, wherever the
+/// words were left.
+function rejoin() { followAt = 0; paintFollow(); tickLyrics(); follow(true); }
 
 /// Shows the lyrics of the song playing, asking for them when it changed
 /// (or [force]: LRCLIB again).
@@ -32,7 +39,10 @@ export async function showLyrics(force = false) {
   if (!box) return;
   const ref = hooks.ref();
   if (!ref) { L = null; draw(); return; }
-  if (!force && L && L.ref === ref && !L.error) { if (!lineEls.length) draw(); return; }
+  if (!force && L && L.ref === ref && !L.error) {
+    if (!lineEls.length) draw(); else rejoin();
+    return;
+  }
   L = {ref, loading: true};
   draw();
   const who = hooks.who ? hooks.who() : {};
@@ -100,7 +110,7 @@ const SOURCE = {lrclib: 'LRCLIB', tags: 'the song’s tags', manual: 'you'};
 
 function draw() {
   if (!box) return;
-  lines = []; lineEls = []; cur = -2; mark = null;
+  lines = []; lineEls = []; cur = -2; mark = null; followAt = 0;
   if (!L) { fill(box, el('div', {class: 'empty'}, icon('lyrics'), el('b', {}, 'Nothing playing'))); return; }
   if (L.loading) { fill(box, el('div', {class: 'ly-wait'}, el('span', {class: 'spin'}), 'Looking up the lyrics…')); return; }
   const l = L.lyrics, id = L.song && L.song.id;

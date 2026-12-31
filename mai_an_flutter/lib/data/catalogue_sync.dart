@@ -11,7 +11,7 @@ import '../stream/stream_path.dart' show streamPath, streamedSong;
 import 'library_compat.dart';
 import 'library_sync_jobs.dart' show songUidAtJob;
 import 'library_schema.dart'
-    show createLookupTables, migrateLibrary, recountPlays;
+    show kGeometryVersion, createLookupTables, migrateLibrary, recountPlays;
 import 'metadata_queries.dart' show moveArtistFacts, rejectAliasPairJob;
 import 'scan_writes.dart';
 
@@ -122,6 +122,12 @@ LibraryOpened openLibraryJob(Database db, String dbPath) {
     }
   }
   catalogueOf(db); // schema 2 for a library that has none yet
+  // A library made at schema 2 never went through the Flet migration that
+  // marks which geometry its coordinates are from, and without the mark no
+  // station opens. Only this app writes there: they are the current one's.
+  if (db.select('PRAGMA user_version').first.values.first == 0) {
+    db.execute('PRAGMA user_version = $kGeometryVersion');
+  }
   compactCatalogue(db);
   createLookupTables(db);
   moveArtistFacts(db);

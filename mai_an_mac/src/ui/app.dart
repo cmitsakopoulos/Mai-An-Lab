@@ -20,12 +20,15 @@ import {renderLibraryFiles} from '/js/library_files.js';
 import {initListening} from '/js/pages/listening.js';
 import {addToPlaylist, newPlaylistPop, smartPop, op, initPlaylists} from '/js/pages/playlists.js';
 import {leaveAssistant, initAssistant} from '/js/pages/assistant.js';
-import {renderSearch, leaveSearch, searchOnline, searchSource, initSearch} from '/js/pages/search.js';
-import {renderDownloads} from '/js/pages/downloads.js';
+import {renderSearch, leaveSearch, searchOnline, initSearch} from '/js/pages/search.js';
+import {searchLibrary, leaveHomeSearch, drawHomeSearch, initHomeSearch} from '/js/pages/home_search.js';
+import {newState, followPhone, drawDownloadsButtons, slskSt} from '/js/soulseek.js';
+import {renderDownloads, initDownloads} from '/js/pages/downloads.js';
 import {renderAudio, leaveAudio, initAudio} from '/js/pages/audio.js';
-import {handleFiles, initTransfers} from '/js/pages/transfers.js';
+import {handleFiles, initSend} from '/js/send.js';
 import {chooseApk, initUpdates} from '/js/pages/updates.js';
 import {renderSettings, initSettings} from '/js/pages/settings.js';
+import {applyShared} from '/js/look.js';
 import {renderTogether} from '/js/pages/together.js';
 import {
   renderMini, renderQueue, drawNP, openQueue, closeQueue, queueWhy, queueItems,
@@ -33,15 +36,21 @@ import {
 } from '/js/player.js';
 
 const PAGE_TITLES = {
-  home: 'Home', library: 'Library', hub: 'Hub', downloads: 'Downloads', tools: 'Tools',
-  audio: 'Audio & DSP', settings: 'Settings',
+  home: 'Home', search: 'Search', library: 'Library', hub: 'Hub', downloads: 'Downloads', tools: 'Tools',
+  audio: 'Sound', settings: 'Settings',
 };
 
-// Sidebar order: Playlists lives in Library; Metadata, Review, Transfers,
-// Updates & Diagnostics live in Tools; the household network, Messages and
+// The menu: Playlists and Metadata (with To review) open from Library;
+// Updates, Diagnostics and Sound from Settings (PLACES); what moves between devices is in Downloads; the household network, Messages and
 // Jarvis (one of the chats, 5.3 fixes H4) on the Hub.
 const PAGES = {
-  home: s => { renderHome(s); renderSearch(s); },
+  home: s => {
+    newState();
+    followPhone(!!(slskSt()?.connected || ['connecting', 'draining'].includes(slskSt()?.phase)));
+    renderHome(s);
+    drawHomeSearch(s);
+  },
+  search: s => { newState(); followPhone(true); renderSearch(s); },
   library: renderLibrary,
   hub: renderTogether,
   downloads: renderDownloads,
@@ -49,6 +58,58 @@ const PAGES = {
   audio: renderAudio,
   settings: renderSettings,
 };
+
+// ── Places one step in, and the menu's pins (5.3) ──
+// The menu holds the four pages everybody uses. These open from where they
+// belong; whoever uses one a lot pins it to the menu, on this computer.
+const PLACES = {
+  metadata: {title: 'Metadata', ic: 'file', to: 'tools/metadata', from: ['Library', 'library'], nav: 'library'},
+  review: {title: 'To review', to: 'tools/review', from: ['Metadata', 'tools/metadata'], nav: 'library', pin: 'metadata'},
+  audio: {title: 'Sound', ic: 'sliders', to: 'audio', from: ['Settings', 'settings/playback'], nav: 'settings'},
+  updates: {title: 'Updates', ic: 'up', to: 'tools/updates', from: ['Settings', 'settings/updates'], nav: 'settings'},
+  diagnostics: {title: 'Diagnostics', ic: 'list', to: 'tools/diagnostics', from: ['Settings', 'settings/advanced'], nav: 'settings'},
+};
+const PINS_KEY = 'maian.pins';
+let pins = [];
+try { pins = (JSON.parse(localStorage.getItem(PINS_KEY)) || []).filter(k => PLACES[k] && PLACES[k].ic); } catch (_) {}
+
+/// The key in PLACES of what is open, or null on one of the menu's pages.
+function placeNow() {
+  const p = document.body.dataset.page;
+  return p === 'audio' ? 'audio' : p !== 'tools' ? null : toolsView === 'review' ? 'review' : SYS_TAB[toolsView] || 'metadata';
+}
+function togglePin(k) {
+  k = PLACES[k] && (PLACES[k].pin || k);
+  if (!k) return;
+  pins = pins.includes(k) ? pins.filter(x => x !== k) : [...pins, k];
+  try { localStorage.setItem(PINS_KEY, JSON.stringify(pins)); } catch (_) {}
+  drawPins();
+}
+function drawPins() {
+  $('navPins').replaceChildren(...pins.map(k => {
+    const P = PLACES[k];
+    return el('a', {href: '#' + P.to, 'data-pin': k, title: P.title + ' · right-click to unpin', 'aria-label': P.title,
+      oncontextmenu: e => { e.preventDefault(); openMenu(e.currentTarget, [{label: 'Unpin from the menu', icon: 'x', run: () => togglePin(k)}], {x: e.clientX, y: e.clientY}); }},
+      icon(P.ic), el('span', {class: 'l'}, P.title), el('span', {class: 'count'}));
+  }));
+  paintPlace();
+  if (app.S) paintToolsBadge(app.S);
+}
+/// The title, the way back, the pin, and what is lit in the menu.
+function paintPlace() {
+  const p = document.body.dataset.page, k = placeNow(), P = PLACES[k], pin = P && (P.pin || k), pinned = pins.includes(pin);
+  $('pageTitle').textContent = P ? P.title : PAGE_TITLES[p] || 'Mai An';
+  const c = $('crumb'), b = $('pinBtn');
+  c.hidden = !P;
+  if (P && c.dataset.k !== k) { c.dataset.k = k; c.href = '#' + P.from[1]; c.title = 'Back to ' + P.from[0]; c.replaceChildren(icon('left'), P.from[0]); }
+  b.hidden = !P || !!P.pin;
+  b.setAttribute('aria-pressed', String(!!pinned));
+  b.textContent = pinned ? 'Unpin' : 'Pin to menu';
+  b.title = pinned ? 'Take it out of the menu' : 'Keep ' + (P ? P.title : '') + ' in the menu at the top';
+  const lit = P ? P.nav : p;
+  for (const a of document.querySelectorAll('nav.menu a[data-page]')) a.classList.toggle('on', a.dataset.page === lit && !(P && pinned));
+  for (const a of document.querySelectorAll('nav.menu a[data-pin]')) a.classList.toggle('on', !!P && a.dataset.pin === pin);
+}
 
 let toolsView = 'metadata', toolsSub = '';
 function renderTools(s) {
@@ -58,12 +119,8 @@ function renderTools(s) {
     if (toolsSub === 'jarvis') { go('hub/jarvis'); return; }
     if (['metadata', 'review'].includes(toolsSub) || SYS_TAB[toolsSub]) toolsView = toolsSub;
   }
-  // `reports`, `received`… show their tab; the tabs light up by the tab.
-  // To review is part of Metadata since 5.3 fixes T4: its tab lights up.
-  const tab = toolsView === 'review' ? 'metadata' : SYS_TAB[toolsView] || toolsView;
   document.body.dataset.toolsView = toolsView;
-  const tabs = $('toolsTabs');
-  if (tabs) for (const b of tabs.children) b.classList.toggle('on', b.dataset.tv === tab);
+  paintPlace();
   $('libMeta').hidden = toolsView !== 'metadata';
   // Metadata's views sit in the tab row (5.3 fixes T2); the tabs need no
   // description line (T4).
@@ -120,42 +177,34 @@ function fitTools() {
   }
 }
 function initTools() {
-  const tabs = $('toolsTabs');
-  if (tabs) {
-    tabs.addEventListener('click', e => {
-      const b = e.target.closest('[data-tv]'), v = b && b.dataset.tv;
-      if (!v || v === toolsView) return;
-      toolsView = toolsSub = app.sub = v;
-      history.replaceState(null, '', '#tools/' + v);
-      if (app.S) renderTools(app.S);
-    });
-  }
-  const toolsGo = v => { toolsView = toolsSub = app.sub = v; history.replaceState(null, '', '#tools/' + v); if (app.S) renderTools(app.S); };
-  $('toReview')?.addEventListener('click', () => toolsGo('review'));
-  const back = $('reviewBack');
-  if (back) { back.append(icon('left')); back.addEventListener('click', () => toolsGo('metadata')); }
+  $('toReview')?.addEventListener('click', () => go('tools/review'));
+  $('libOpenMeta').addEventListener('click', () => go('tools/metadata'));
+  $('miniSound').addEventListener('click', () => go('audio'));
+  $('pinBtn').addEventListener('click', () => togglePin(placeNow()));
+  drawPins();
 }
 
 // Number keys and g-chords.
 const PAGE_KEYS = {
-  1: 'home', 2: 'library', 3: 'tools', 4: 'downloads', 5: 'hub/jarvis',
-  6: 'audio', 7: 'tools/metadata', 8: 'home/listening', 9: 'hub', 0: 'tools/transfers', ',': 'settings',
+  1: 'home', 2: 'library', 3: 'hub', 4: 'downloads', 5: 'hub/jarvis',
+  6: 'audio', 7: 'tools/metadata', 8: 'home/listening', 9: 'hub', 0: 'downloads', ',': 'settings',
 };
 const G_CHORDS = {
-  h: 'home', l: 'library', s: 'home', d: 'downloads', p: 'library/playlists', j: 'hub/jarvis',
-  a: 'audio', m: 'tools/metadata', r: 'tools/review', y: 'home/listening', n: 'hub', b: 'hub', f: 'hub/friends', c: 'hub/messages', u: 'tools/updates', t: 'tools/transfers', e: 'tools/diagnostics', ',': 'settings',
+  h: 'home', l: 'library', s: 'search', d: 'downloads', p: 'library/playlists', j: 'hub/jarvis',
+  a: 'audio', m: 'tools/metadata', r: 'tools/review', y: 'home/listening', n: 'hub', b: 'hub', f: 'hub/friends', c: 'hub/messages', u: 'tools/updates', t: 'downloads', e: 'tools/diagnostics', ',': 'settings',
 };
 
 // Old and friendly names: '#updates' still lands on its section, and the
 // folded pages' old links ('#transfers', '#metadata', '#playlists', '#jarvis') too.
+const MOVED = ['transfers', 'received'];
 const ALIAS = {
-  transfers: 'tools/transfers', music: 'tools/transfers', received: 'tools/received',
+  transfers: 'downloads', music: 'downloads', received: 'downloads',
   playlists: 'library/playlists',
   metadata: 'tools/metadata', tags: 'tools/metadata',
   review: 'tools/review', inbox: 'tools/review',
   jarvis: 'hub/jarvis', assistant: 'hub/jarvis', ai: 'hub/jarvis',
   listening: 'home/listening', stats: 'home/listening',
-  overview: 'home', search: 'home', sound: 'audio', dsp: 'audio', eq: 'audio', soulseek: 'home',
+  overview: 'home', sound: 'audio', dsp: 'audio', eq: 'audio', soulseek: 'search',
   phone: 'hub/health', health: 'hub/health', care: 'hub/care', offload: 'hub/offload',
   updates: 'tools/updates', app: 'tools/updates', diagnostics: 'tools/diagnostics',
   reports: 'tools/reports', activity: 'tools/activity', log: 'tools/log',
@@ -203,7 +252,7 @@ function renderWho(s) {
     : {kind: 'off', icon: 'phone', label: s.away ? s.away.title : 'Offline'};
 
   const whoEl = $('who');
-  setAttr(whoEl, 'className', 'who' + (live || peerOnly ? ' live' : '') + (moving || linked(s) ? ' moving' : ''));
+  setAttr(whoEl, 'className', 'who' + (live || peerOnly ? ' live' : '') + (moving ? ' moving' : ''));
   setAttr($('whoDot'), 'className', 'dot ' + (live || peerOnly ? 'on' : waking ? 'busy' : ''));
   const wt = $('whoTrans');
   // The catalogue moving with the live phone: a nozzle fills a database.
@@ -353,30 +402,48 @@ function renderSide(s) {
   set('cLibrary', plBadge, plBad ? 'bad' : 'acc');
   set('tabPlaylists', plBadge, plBad ? 'bad' : 'acc');
   if (document.body.dataset.page !== 'tools' && document.body.dataset.page !== 'settings') renderLibraryFiles(s);
-  // The same services the Mac card counts: preferences (keep
-  // awake) and builder chores being off is no problem worth a badge; surface
-  // Companion update availability here when no services are off.
-  const cu = s.companion_update, updOut = !!(cu && cu.available && !cu.why_not);
-  const off = CORE_SVCS.filter(id => !s.services[id]).length;
   const fr = s.friends || {}, tg = (fr.chat_unread || 0) + (fr.requests || 0);
   // The Hub holds the household now (5.3): a warning from a device marks it.
   const warn = healthWarnings(s).length;
   set('cTogether', tg || (warn ? '!' : ''), tg ? 'acc' : 'bad');
-  set('cSettings', off ? off + ' off' : updOut ? '↑' : '', updOut && !off ? 'acc' : '');
+  paintSettingsBadge(s);
   paintToolsBadge(s);
+  drawDownloadsButtons(s);
 }
 
-/// Tools' sidebar count (5.3: it took the Network page's tabs): unseen
-/// problem reports or a failed update first, then what waits for review
-/// (library_files.js keeps app.reviewN), then an update ready.
-function paintToolsBadge(s = app.S) {
-  const e = $('cTools');
+/// The Settings button's mark: the library needs somebody (health.js keeps
+/// app.libraryAlarm), then services that are off (the ones the Mac card
+/// counts: keep awake or builder chores being off is no problem), then an
+/// update. The phone's unseen errors and a failed update count too: they
+/// open from Settings.
+function paintSettingsBadge(s = app.S) {
+  const e = $('cSettings');
   if (!e || !s) return;
-  const up = updateState(s), unseen = s.reports.unseen, bad = unseen || (up && up.tone === 'bad'), n = app.reviewN || 0;
-  const [text, cls] = bad ? [unseen || '!', 'bad'] : n ? [compact(n), 'warn'] : up ? ['●', 'acc'] : ['', ''];
-  if (e.textContent !== String(text)) e.textContent = text;
+  const cu = s.companion_update, updOut = !!(cu && cu.available && !cu.why_not);
+  const off = CORE_SVCS.filter(id => !s.services[id]).length;
+  const up = updateState(s);
+  const [text, cls] = app.libraryAlarm || s.reports.unseen || (up && up.tone === 'bad') ? ['!', 'bad'] : off ? [off + ' off', ''] : updOut || up ? ['↑', 'acc'] : ['', ''];
+  if (e.textContent !== text) e.textContent = text;
   const want = 'count' + (cls ? ' ' + cls : '');
   if (e.className !== want) e.className = want;
+}
+
+/// What waits at the places one step in, on their pins: what is to review
+/// (library_files.js keeps app.reviewN), an update, the phone's errors.
+function paintToolsBadge(s = app.S) {
+  if (!s) return;
+  const up = updateState(s), unseen = s.reports.unseen, n = app.reviewN || 0;
+  const says = {
+    metadata: n ? [compact(n), 'warn'] : null,
+    updates: up ? up.tone === 'bad' ? ['!', 'bad'] : ['●', 'acc pip'] : null,
+    diagnostics: unseen ? [String(unseen), 'bad'] : null,
+  };
+  for (const a of document.querySelectorAll('nav.menu a[data-pin]')) {
+    const e = a.querySelector('.count'), [text, cls] = says[a.dataset.pin] || ['', ''];
+    if (e.textContent !== text) e.textContent = text;
+    const want = 'count' + (cls ? ' ' + cls : '');
+    if (e.className !== want) e.className = want;
+  }
   paintToReview();
 }
 
@@ -390,6 +457,7 @@ function render(s) {
   app.live = liveClient(s);
   try { friendWake(s.friends); } catch (_) {}
   try { partyWake(s.party); } catch (_) {}
+  applyShared(s);
   document.body.classList.remove('stopped');
   const p = document.body.dataset.page;
   // One part failing must not take the others (or the whole page) with it.
@@ -418,18 +486,20 @@ function showPage(p, sub = '') {
   if (!PAGES[p]) { p = 'home'; sub = ''; }
   const prev = document.body.dataset.page;
   if (prev === 'audio' && p !== 'audio') leaveAudio();
-  if (prev === 'home' && p !== 'home') { leaveSearch(); closeOmni(); }
+  if (prev === 'home' && p !== 'home') { leaveHomeSearch(); closeOmni(); }
+  if (prev === 'search' && p !== 'search') leaveSearch();
+  if (p !== 'home' && p !== 'search') followPhone(false);
   if (prev === 'hub' && p !== 'hub') leaveAssistant();
   for (const sec of document.querySelectorAll('section.page')) sec.hidden = sec.dataset.page !== p;
-  for (const a of document.querySelectorAll('nav.menu a[data-page]')) a.classList.toggle('on', a.dataset.page === p);
   document.body.dataset.page = p;
-  if ($('pageTitle')) $('pageTitle').textContent = PAGE_TITLES[p] || 'Mai An';
   app.sub = sub;
+  if (p !== 'tools') paintPlace();
   const want = '#' + p + (sub ? '/' + sub : '');
   if (location.hash !== want) history.replaceState(null, '', want);
   if (prev !== p || !sub) window.scrollTo(0, 0);
   if (app.S) render(app.S);
-  if (sub) setTimeout(() => {
+  // Settings opens the page and marks the row itself.
+  if (sub && p !== 'settings') setTimeout(() => {
     const t = document.getElementById('sec-' + sub);
     if (t && !t.hidden) { t.scrollIntoView({behavior: 'smooth', block: 'start'}); t.classList.add('flash'); setTimeout(() => t.classList.remove('flash'), 1600); }
   }, 60);
@@ -444,8 +514,11 @@ function route() {
   // household and its inspector to the Hub.
   if (first === 'devices' || first === 'network') {
     const r = rest.join('/');
+    if (MOVED.includes(rest[0])) return showPage('downloads');
     return showPage(SYS_TAB[rest[0]] ? 'tools/' + r : r ? 'hub/' + r : 'hub');
   }
+  // Tools had a Transfers tab until Downloads took it in (5.3).
+  if (first === 'tools' && MOVED.includes(rest[0])) return showPage('downloads');
   const target = ALIAS[first] || first;
   showPage(rest.length ? target + '/' + rest.join('/') : target);
 }
@@ -475,10 +548,10 @@ function stopped() {
 // Register cross-module hooks.
 Object.assign(app, {
   render, showPage, setFilter, libSearch, paintNowRow, libPlayFrom,
-  renderMetadata, searchOnline, searchSource,
+  renderMetadata, searchOnline, searchLibrary,
   addToPlaylist, newPlaylistPop, smartPop, op,
   queueWhy, queueItems, playFromItem, playPaths, enqueue, canDo, startRadio,
-  drawNP, openQueue, closeQueue, chooseApk, handleFiles, nowCmd, paintToolsBadge,
+  drawNP, openQueue, closeQueue, chooseApk, handleFiles, nowCmd, paintToolsBadge, paintSettingsBadge,
 });
 
 // Initialize pages and global controls.
@@ -487,13 +560,15 @@ initDevices();
 initPhone();
 initLibrary();
 initSearch();
+initHomeSearch();
 initMetadata();
 initTools();
 initListening();
 initPlaylists();
 initAssistant();
 initAudio();
-initTransfers();
+initSend();
+initDownloads();
 initUpdates();
 initSettings();
 initPlayer();
@@ -527,16 +602,13 @@ window.addEventListener('keydown', e => {
   if (k) showPage(k);
 });
 popper($('who'), openWhoPop);
-// Home's search field: omni dropdown when Library is picked, search results otherwise.
-mountOmni($('searchQ'), $('omniList'), {enabled: () => searchSource() === 'local'});
+mountOmni($('homeQ'), $('omniList'));
+if (!/mac/i.test(navigator.platform || '')) $('searchKbd').textContent = 'Ctrl F';
 function focusSearch() {
   const active = document.querySelector('section.page:not([hidden]) input[type=search]');
-  if (active && active.id !== 'searchQ') { active.focus(); active.select(); return; }
+  if (active && active.id !== 'homeQ') { active.focus(); active.select(); return; }
   if (document.body.dataset.page !== 'home') showPage('home');
-  setTimeout(() => {
-    if (searchSource() === 'local') openOmni();
-    else { $('searchQ')?.focus(); $('searchQ')?.select(); }
-  }, 0);
+  setTimeout(openOmni, 0);
 }
 async function quitCompanion() {
   await post('/api/quit');

@@ -480,7 +480,10 @@ void main() {
     expect(app.engineFirst, isTrue);
 
     final done = app.update();
-    await pumpEventQueue(times: 50);
+    // The download is checked on another thread: as long as that takes.
+    for (var i = 0; i < 200 && platform.installs.isEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
     expect(platform.installs.first.$2, soulseekEnginePackage);
     platform.emit('installed', soulseekEnginePackage);
     await done;

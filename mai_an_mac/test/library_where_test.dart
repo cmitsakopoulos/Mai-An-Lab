@@ -220,6 +220,59 @@ void main() {
     expect(page.describe('song:99999'), isNull);
   });
 
+  test(
+    'a song streamed by its uid is the same row, and devices have names',
+    () {
+      final where = LibraryWhere(home.catalogue);
+      String uidOf(String title) =>
+          home.catalogue.db.select('SELECT uid FROM songs WHERE title = ?', [
+                title,
+              ]).single['uid']
+              as String;
+      final here = where.macOnlyRows().single['p'] as String;
+      final joga = home.catalogue.song(where.songIdOfRow(here)!)!['uid'];
+      expect(where.rowPathOf('song:$joga'), here);
+      expect(where.rowFor('song:$joga'), where.rowFor(here));
+      expect(where.copiesOf('song:$joga'), where.copiesOf(here));
+      expect(
+        where.rowPathOf('song:${uidOf('Hyperballad')}'),
+        '/sdcard/Hyperballad.m4a',
+      );
+      expect(where.rowPathOf('/no/such.flac'), '/no/such.flac');
+
+      final db = home.catalogue.db;
+      final id = where.songIdOfRow(here)!;
+      db.execute(
+        "INSERT INTO devices (uid, name, kind, created) "
+        "VALUES ('abcdef0123456789', 'Pixel 8', 'phone', 1)",
+      );
+      for (final (at, who) in [
+        (10, 'abcdef0123456789'),
+        (20, 'feedfeedfeedfeed'),
+        (30, 'mac'),
+        (40, 'me00'),
+      ]) {
+        db.execute(
+          'INSERT INTO plays (song_id, at, event, seconds, device) '
+          "VALUES (?, ?, 'completed', 100, ?)",
+          [id, at, who],
+        );
+      }
+      home.catalogue.editSong(id, {'year': '1998'}, author: 'sync:abcdef01');
+      final page = SongPage(
+        home.catalogue,
+        MacPlayback(home),
+        me: 'me00',
+      ).describe('song:$joga')!;
+      expect((page['plays']! as Map)['byDevice'], {
+        'mac': 2,
+        'A device no longer linked': 1,
+        'Pixel 8': 1,
+      });
+      expect(((page['history']! as List).first as Map)['device'], 'Pixel 8');
+    },
+  );
+
   test('plays heard on this Mac count on Listening and in history', () {
     final pb = MacPlayback(home);
     final w = LibraryWhere(home.catalogue);

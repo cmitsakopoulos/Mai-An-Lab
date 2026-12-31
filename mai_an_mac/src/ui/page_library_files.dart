@@ -195,8 +195,19 @@ export async function addLocation() {
 // ── What waits for the listener ──
 
 /// How many decisions wait (this Mac's, plus the phone's as last read).
-export function inboxCount() {
-  return reviews.length + props.length + phoneItems.reviews.length + phoneItems.proposals.length;
+export function inboxCount() { const w = waiting(); return w.rs.length + w.ps.length; }
+
+// The phone's list is mostly this computer's: what waits travels with a sync.
+// Its own are those not here, nor settled here and still on their way to it.
+const propId = p => [p.song.title, p.song.artist, p.song.album, p.field, p.value].join('\n');
+const reviewId = r => [r.song.title, r.song.artist, r.candidate.title, r.candidate.artist, r.reason].join('\n');
+const settledHere = new Set();
+function waiting() {
+  const hereR = new Set(reviews.map(reviewId)), hereP = new Set(props.map(propId));
+  return {
+    rs: [...reviews, ...phoneItems.reviews.filter(r => !hereR.has(reviewId(r)) && !settledHere.has(reviewId(r)))],
+    ps: [...props, ...phoneItems.proposals.filter(p => !hereP.has(propId(p)) && !settledHere.has(propId(p)))],
+  };
 }
 
 // Rebuilt only when what it shows changed: draw() runs with every state.
@@ -208,13 +219,13 @@ function drawInbox() {
     fill('inboxList', err ? notice('bad', 'alert', err, btn('Try again', reload, 'ghost')) : el('div', {class: 'lf-note'}, 'Reading the library…'));
     return;
   }
-  const rs = [...reviews, ...phoneItems.reviews], ps = [...props, ...phoneItems.proposals];
+  const {rs, ps} = waiting();
   const n = rs.length + ps.length;
   const tab = $('tabReview');
   if (tab) { tab.textContent = n ? compact(n) : ''; tab.className = 'count' + (n ? ' warn' : ''); }
   app.reviewN = n;
   if (app.paintToolsBadge) app.paintToolsBadge();
-  const sig = JSON.stringify([rs, ps, [...busy]]);
+  const sig = JSON.stringify([rs, ps, [...busy], [...openKinds]]);
   if (sig === inboxSig) return;
   inboxSig = sig;
   fill('inboxRight', n ? badge(compact(n), 'warn') : null);
@@ -230,10 +241,49 @@ function drawInbox() {
   }
   if (ps.length) {
     kids.push(el('h3', {class: 'inbox-h'}, 'Tags that disagree'));
-    for (const p of ps.slice(0, 60)) kids.push(propRow(p));
-    if (ps.length > 60) kids.push(el('div', {class: 'lf-note'}, (ps.length - 60) + ' more after these.'));
+    const kinds = new Map();
+    for (const p of ps) kinds.set(p.field, [...(kinds.get(p.field) || []), p]);
+    for (const [field, list] of [...kinds].sort((a, b) => b[1].length - a[1].length)) kids.push(...kindRows(field, list));
   }
   fill('inboxList', ...kids);
+}
+
+// One kind of tag at a time (5.3): one answer for all of it, or its songs
+// one by one.
+const openKinds = new Set();
+const MANY = {title: 'titles', artist: 'artists', album_artist: 'album artists', album: 'albums', year: 'years', genre: 'genres',
+  track_no: 'track numbers', disc_no: 'disc numbers', composer: 'composers', isrc: 'ISRC codes', lyrics: 'lyrics'};
+// Lyrics are long: their first line stands in.
+const shortly = v => { if (v == null || v === '') return 'none'; const t = String(v), l = t.split('\n'); return l.length > 1 ? l[0] + ' …' : t; };
+
+function kindRows(field, list) {
+  const n = list.length, open = openKinds.has(field), name = MANY[field] || field;
+  if (n === 1) return [propRow(list[0])];
+  const b = list.some(p => busy.has((p.onPhone ? 'pp' : 'p') + p.id));
+  const eg = list.slice(0, 2).map(p => shortly(p.current) + ' → ' + shortly(p.value)).join(', ');
+  const toggle = () => { if (!openKinds.delete(field)) openKinds.add(field); draw(); };
+  const one = list.every(p => p.source === 'file-tags' || p.file);
+  const head = el('div', {class: 'item inbox kind'},
+    el('div', {class: 't'},
+      el('b', {}, n + ' ' + name),
+      el('small', {}, 'For example ' + eg),
+      el('button', {class: 'link-btn', type: 'button', 'aria-expanded': String(open), onclick: toggle}, open ? 'Hide the songs' : 'See each song')),
+    el('div', {class: 'end'},
+      btn(one ? 'Use the files\' ' + name : 'Use the new ' + name, () => settleKind(field, list, true), 'primary' + (b ? ' busy' : '')),
+      btn('Keep the library\'s', () => settleKind(field, list, false), 'ghost' + (b ? ' busy' : ''))));
+  if (!open) return [head];
+  return [head, el('div', {class: 'kind-list'}, ...list.slice(0, 100).map(propRow),
+    n > 100 ? el('div', {class: 'lf-note'}, (n - 100) + ' more after these.') : null)];
+}
+
+async function settleKind(field, list, accept) {
+  const n = list.length, name = MANY[field] || field;
+  const ok = await confirmPrompt({
+    title: accept ? 'Change ' + n + ' ' + name + '?' : 'Keep the library\'s ' + n + ' ' + name + '?',
+    message: accept ? 'The library takes them for ' + n + ' songs, on all your devices.' : 'Nothing changes in the library, and these ' + n + ' questions go away.',
+    confirm: accept ? 'Change them' : 'Keep them', cancel: 'Cancel',
+  });
+  if (ok) await settleAll(list, accept);
 }
 
 function songLine(s) {
@@ -249,7 +299,7 @@ function reviewRow(r) {
     busy.add(key); draw();
     try {
       if (r.onPhone) await rpcCall('catalogue.review', {id: r.id, same}, {timeoutMs: 20000});
-      else await post('/api/catalogue/review', {id: r.id, same});
+      else if ((await post('/api/catalogue/review', {id: r.id, same}))._ok) settledHere.add(reviewId(r));
     } catch (e) {
       notify(e.message || 'Couldn\'t settle it', {kind: 'problem'});
     }
@@ -273,32 +323,39 @@ function propRow(p) {
   const tool = !p.file && String(p.source || '').startsWith('mcp:') ? p.source.slice(4) : null;
   const looked = !p.file ? {musicbrainz: 'MusicBrainz', lrclib: 'LRCLIB', auto: 'MusicBrainz and Deezer'}[p.source] : null;
   const from = p.file ? where(p.file) + ' · ' + p.file.path : tool ? null : p.source;
-  // Lyrics are long: their first line stands in.
-  const short = v => { const t = String(v), l = t.split('\n'); return l.length > 1 ? l[0] + ' …' : t; };
   return el('div', {class: 'item inbox'},
     el('div', {class: 't'},
       el('b', {}, songLine(p.song), p.onPhone ? badge('On the phone', 'dev') : null),
       el('small', {}, (FIELD[p.field] || p.field) + ': ',
-        el('s', {}, p.current == null || p.current === '' ? 'none' : short(p.current)), ' → ',
-        el('b', {class: 'inline'}, short(p.value))),
+        el('s', {}, shortly(p.current)), ' → ',
+        el('b', {class: 'inline'}, shortly(p.value))),
       el('small', {class: 'x'}, (tool ? 'Suggested by ' + tool + ' (Other apps)' : looked ? 'Found on ' + looked : 'From ' + from))),
     el('div', {class: 'end'}, accept,
       btn('Keep the library\'s', () => settle(p, false), 'ghost')));
 }
 
-async function settle(p, accept) {
-  const key = (p.onPhone ? 'pp' : 'p') + p.id;
-  busy.add(key); draw();
+const settle = (p, accept) => settleAll([p], accept);
+
+/// Answers [list] the same way: those of this computer here, the phone's own
+/// there (which takes a hundred at a time).
+async function settleAll(list, accept) {
+  const keys = list.map(p => (p.onPhone ? 'pp' : 'p') + p.id);
+  for (const k of keys) busy.add(k);
+  draw();
+  const here = list.filter(p => !p.onPhone), there = list.filter(p => p.onPhone);
   try {
-    if (p.onPhone) {
-      await rpcCall('catalogue.settle', {ids: [p.id], accept}, {timeoutMs: 20000});
-    } else {
-      await post('/api/catalogue/proposal', {ids: [p.id], accept});
+    if (here.length) {
+      const r = await post('/api/catalogue/proposal', {ids: here.map(p => p.id), accept});
+      if (r._ok) for (const p of here) settledHere.add(propId(p));
+    }
+    for (let i = 0; i < there.length; i += 100) {
+      await rpcCall('catalogue.settle', {ids: there.slice(i, i + 100).map(p => p.id), accept}, {timeoutMs: 20000});
     }
   } catch (e) {
     notify(e.message || 'Couldn\'t change it', {kind: 'problem'});
   } finally {
-    busy.delete(key); reload();
+    for (const k of keys) busy.delete(k);
+    reload();
   }
 }
 

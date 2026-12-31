@@ -141,6 +141,8 @@ object ProgressNotifications {
     private fun family(job: String): String = when {
         job.startsWith("soulseek") -> "download"
         job.startsWith("household-") -> "download"
+        // Songs coming from the household's other devices.
+        job == "fill" -> "download"
         job == "update-engine" -> "update"
         else -> job
     }

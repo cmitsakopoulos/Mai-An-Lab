@@ -195,6 +195,30 @@ void main() {
     expect(prompts, 0);
   });
 
+  test('same version, offered since before this one was installed: not again, '
+      'unless sent again', () async {
+    platform.mine = AppBuild(
+      package: 'lab.maian.port',
+      versionCode: 4,
+      versionName: '0.3.0',
+      apkPath: '${tmp.path}/base.apk',
+      lastUpdateTime: 2000,
+    );
+    await u.init();
+    final old = {...offerFor(served, code: 4), 'published_at': 1000};
+    await u.handleOffer(client, old);
+    expect(u.state, AppUpdateState.none);
+    expect(prompts, 0);
+    await u.handleOffer(client, {...old, 'resent_at': 3000});
+    expect(u.state, AppUpdateState.available);
+    // A newer version is offered whenever it was put there.
+    await u.handleOffer(client, {
+      ...offerFor(served, code: 5),
+      'published_at': 1000,
+    });
+    expect(u.state, AppUpdateState.available);
+  });
+
   test('same version, different bytes: a rebuild is offered', () async {
     await u.handleOffer(client, offerFor(served, code: 4, name: '0.3.0'));
     expect(u.state, AppUpdateState.available);

@@ -508,28 +508,15 @@ void main() {
         'deviceScaleFactor': 1,
         'mobile': false,
       });
-      await browser.send('Page.navigate', {'url': '${ui.url}/#home'});
+      await browser.send('Page.navigate', {'url': '${ui.url}/#search'});
       await browser.waitFor(
         "document.querySelector('#whoName')?.textContent === 'Fixture phone'",
       );
-      expect(
-        await browser.eval(
-          "document.querySelector('#searchSrc').parentElement.id",
-        ),
-        'searchBox',
-      );
-      await browser.click('#searchSrc');
-      await browser.click('.src-pop .mi:last-child');
-      await browser.waitFor(
-        "document.querySelector('#searchBox')?.dataset.src === 'soulseek'",
-      );
       await browser.eval("document.documentElement.dataset.theme='dark'");
       await browser.waitFor(
-        "getComputedStyle(document.querySelector('#searchSrc')).color === 'rgb(61, 190, 122)'",
+        "getComputedStyle(document.querySelector('#searchBox .sbox-src')).color === 'rgb(61, 190, 122)'",
       );
-      await browser.waitFor(
-        "document.querySelector('#searchBody')?.textContent.includes('Soulseek is online')",
-      );
+      await browser.text('#slskStatusBtn', 'Online');
       await browser.eval(
         "{const q=document.querySelector('#searchQ'); q.value='frequency studies'; q.dispatchEvent(new Event('input',{bubbles:true}));}",
       );
@@ -550,7 +537,7 @@ void main() {
       await browser.text('.search-list', 'Incomplete');
       await browser.click('.search-toggle');
       await browser.text('.search-children .search-result', 'Overtones');
-      await browser.text('.search-get', 'Get · High · on Server');
+      await browser.text('.search-get', 'Get album · High · on Server');
       await browser.send('Emulation.setDeviceMetricsOverride', {
         'width': 340,
         'height': 850,
@@ -560,7 +547,7 @@ void main() {
       await browser.eval("document.documentElement.dataset.theme='light'");
       expect(
         await browser.eval(
-          "getComputedStyle(document.querySelector('#searchSrc')).color",
+          "getComputedStyle(document.querySelector('#searchBox .sbox-src')).color",
         ),
         isNot('rgb(61, 190, 122)'),
       );
@@ -587,11 +574,11 @@ void main() {
       });
       expect(phone.retries, isEmpty);
 
-      await browser.click('#homeDownloadsBtn');
+      await browser.click('#downloadsBtn');
       await browser.waitFor("document.body.dataset.page === 'downloads'");
       await browser.text('#dlBody', 'tone_archive declined the transfer.');
       await browser.eval("history.back()");
-      await browser.waitFor("document.body.dataset.page === 'home'");
+      await browser.waitFor("document.body.dataset.page === 'search'");
 
       await browser.click('.search-children [aria-label="More for Overtones"]');
       await browser.click('.sheet.open .search-menu button:last-child');
@@ -629,15 +616,15 @@ void main() {
           ],
         },
       });
-      await browser.text('#homeDownloadsBtn', '1 failed');
-      await browser.click('#homeDownloadsBtn');
+      await browser.text('#downloadsBtn', '1 failed');
+      await browser.click('#downloadsBtn');
       await browser.waitFor("document.body.dataset.page === 'downloads'");
       await browser.text(
         '#dlBody',
         'Server can’t download now: its VPN is off',
       );
       await browser.eval("history.back()");
-      await browser.waitFor("document.body.dataset.page === 'home'");
+      await browser.waitFor("document.body.dataset.page === 'search'");
 
       // Since 5.3 the Mac search page only offers Soulseek, which runs on
       // the device itself; a job addressed to the server is made on the
@@ -667,8 +654,8 @@ void main() {
         isTrue,
       );
       await syncHost();
-      await browser.text('#homeDownloadsBtn', '1');
-      await browser.click('#homeDownloadsBtn');
+      await browser.text('#downloadsBtn', '1');
+      await browser.click('#downloadsBtn');
       await browser.waitFor("document.body.dataset.page === 'downloads'");
       final selector = '#dlBody [data-download-job="${job.uid}"]';
       await browser.text(selector, 'Downloading on Server');

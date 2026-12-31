@@ -12,6 +12,7 @@ import '../src/host_engine_package.dart';
 import '../src/host_soulseek_engine.dart';
 import '../src/mac_soulseek.dart';
 import '../src/mac_soulseek_rpc.dart';
+import '../src/share_folder.dart';
 
 /// The host engine's side of the socket, in memory: answers calls the way
 /// LocalApi.cs does and lets a test push callbacks.
@@ -64,6 +65,33 @@ class FakeLink implements HostEngineLink {
           },
         });
         push({'cb': 'onSearchDone', 'id': args['id'], 'error': null});
+      }
+      if (frame['method'] == 'folder') {
+        if (args['folder'] == 'gone') {
+          push({
+            'cb': 'onEvent',
+            'type': 'browseDone',
+            'json': {'id': args['id'], 'error': 'No such folder'},
+          });
+          return;
+        }
+        push({
+          'cb': 'onEvent',
+          'type': 'browse',
+          'json': {
+            'id': args['id'],
+            'username': args['username'],
+            'files': [
+              for (final name in ['01 - C', '02 - D', '03 - E'])
+                {'filename': '${args['folder']}\\$name.flac', 'size': 1000},
+            ],
+          },
+        });
+        push({
+          'cb': 'onEvent',
+          'type': 'browseDone',
+          'json': {'id': args['id']},
+        });
       }
       if (frame['method'] == 'download') onDownload?.call(this, args);
     });
@@ -356,6 +384,65 @@ void main() {
     s.dispose();
   });
 
+  test('the chosen folder is shared, and nothing hidden in it', () async {
+    final music = Directory('${tmp.path}/Music')..createSync();
+    String? chosen;
+    final mac = MacSoulseek(
+      package: HostEnginePackage(Directory('${tmp.path}/none')),
+      minimumVersion: () => 1,
+      rememberVersion: (_) {},
+      musicRoot: () => music.path,
+      sharedFolder: () => chosen,
+      storePath: '${tmp.path}/store.json',
+    );
+    expect(mac.shareFolder, '${music.path}/Soulseek Share');
+    expect(await mac.shareFiles(), isEmpty);
+
+    // The music folder itself: a download under way there is not shared.
+    chosen = music.path;
+    for (final f in ['A/one.flac', '.maian-peer-x/half.flac', 'notes.txt']) {
+      File('${music.path}/$f')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('audio');
+    }
+    expect(
+      [for (final f in await mac.shareFiles()) f.path],
+      ['${music.path}/A/one.flac'],
+    );
+    expect(await mac.shareFolderChanged(), isTrue);
+    await mac.close();
+  });
+
+  test('what is shared is kept over a restart, and only changed songs are '
+      'read again', () async {
+    final music = Directory('${tmp.path}/Shared')..createSync();
+    final one = File('${music.path}/one.flac')..writeAsStringSync('audio');
+    final store = '${tmp.path}/share.json';
+    expect(await SharedFolder(store).read(music.path), hasLength(1));
+
+    final again = SharedFolder(store);
+    expect(again.last(music.path)!.files.single.path, one.path);
+    expect(again.last('${tmp.path}/Other'), isNull);
+
+    // A song that has not changed is taken as it was known.
+    final stat = one.statSync();
+    final known = [stat.size, stat.modified.millisecondsSinceEpoch];
+    final (files, _) = scanShare(music.path, {
+      one.path: [...known, 200, 900, 44100, 16],
+    });
+    expect(files.single.length, 200);
+    expect(files.single.bitDepth, 16);
+    final (changed, _) = scanShare(music.path, {
+      one.path: [stat.size + 1, known[1], 200, 900, 44100, 16],
+    });
+    expect(changed.single.length, isNot(200));
+
+    // Its drive unplugged: nothing shared, nothing forgotten.
+    music.renameSync('${tmp.path}/Away');
+    expect(await again.read(music.path), isEmpty);
+    expect(SharedFolder(store).last(music.path)!.files, hasLength(1));
+  });
+
   test('a job logs in, gets its file into a private folder, then logs out '
       'and the folder goes (5.2 F8, D21)', () async {
     final music = Directory('${tmp.path}/Music')..createSync();
@@ -517,6 +604,13 @@ void main() {
         emit: (_, _) {},
         requeue: (id) => id == 'old' ? 'old-r' : null,
       );
+      // With nothing shared no login is tried, and it says where to choose.
+      final none = await rpc.call('soulseek.resume_job', {'jobId': 'old'});
+      expect(none.error, contains('Settings → Soulseek'));
+      expect(links, hasLength(1));
+      File('${tmp.path}/Soulseek Share/mine.flac')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('audio');
       final r = await rpc.call('soulseek.resume_job', {'jobId': 'old'});
       expect(r.ok, isTrue, reason: '${r.error}');
       expect((r.data as Map)['jobId'], 'old-r');
@@ -631,12 +725,14 @@ void main() {
       },
     );
     String? why = 'Turn on the VPN check first.';
+    var vpn = false;
     Map<String, Object?>? login;
     final queued = <(List<SearchResult>, String)>[];
     final events = <(String, Object?)>[];
     final rpc = MacSoulseekRpc(
       soulseek: mac,
       blocked: () => why,
+      vpnUp: () async => vpn,
       login: () => login,
       addressSelf: (items, tier) {
         queued.add((items, tier));
@@ -644,12 +740,29 @@ void main() {
       },
       defaultTier: () => 'cd',
       emit: (sub, data) => events.add((sub, data)),
+      ownedTracks: () async => {('d', 'b')},
     );
 
+    File('${tmp.path}/Soulseek Share/mine.flac')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('audio');
     // Blocked: the state still answers, nothing else runs.
     var r = await rpc.call('soulseek.state', {});
     expect((r.data as Map)['available'], isFalse);
     expect((r.data as Map)['here'], isTrue);
+    // The page offers no button this computer has no answer to.
+    expect(
+      (r.data as Map)['can'],
+      allOf(
+        contains('soulseek.download'),
+        isNot(contains('soulseek.try_else')),
+      ),
+    );
+    // The page asks each device for its VPN, to search on the one that has it.
+    expect((await rpc.call('soulseek.vpn', {})).data, {'vpnUp': false});
+    vpn = true;
+    expect((await rpc.call('soulseek.vpn', {})).data, {'vpnUp': true});
+    expect(links, isEmpty);
     r = await rpc.call('soulseek.connect', {});
     expect(r.code, 'unavailable');
     expect(r.error, why);
@@ -659,10 +772,16 @@ void main() {
     why = null;
     r = await rpc.call('soulseek.connect', {});
     expect(r.code, 'unavailable');
-    expect(r.error, contains('Settings → Logins'));
+    expect(r.error, contains('Settings → Soulseek'));
     expect(links, isEmpty);
 
     login = {'username': 'me', 'password': 'pw', 'listen_port': 50000};
+    r = await rpc.call('soulseek.folder', {
+      'username': 'peer',
+      'folder': r'@@music\A\B',
+    });
+    expect(r.code, 'offline', reason: 'opening a folder never logs in');
+    expect(links, isEmpty);
     r = await rpc.call('soulseek.search', {'query': 'c'}, id: 's1');
     expect(r.ok, isTrue, reason: r.error);
     final found = r.data as Map;
@@ -677,6 +796,23 @@ void main() {
 
     r = await rpc.call('search.rows', {'searchId': 's1', 'view': 'files'});
     expect(r.ok, isTrue, reason: r.error);
+
+    // The search matched one song; its folder holds three.
+    r = await rpc.call('soulseek.folder', {
+      'username': 'peer',
+      'folder': r'@@music\A\B',
+    });
+    expect(r.ok, isTrue, reason: r.error);
+    final whole = (r.data as Map)['files'] as List;
+    expect(whole, hasLength(3));
+    expect([
+      for (final f in whole) ((f as Map)['file'] as Map)['filename'],
+    ], contains(r'@@music\A\B\03 - E.flac'));
+    r = await rpc.call('soulseek.folder', {
+      'username': 'peer',
+      'folder': 'gone',
+    });
+    expect(r.ok, isFalse);
 
     r = await rpc.call('soulseek.download', {
       'username': 'peer',

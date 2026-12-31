@@ -595,10 +595,9 @@ class _PlaylistPageState extends State<PlaylistPage> {
     if (!_editable || _tracks.length < 2) {
       actions.haptics?.trigger('long_press');
     }
-    final player = actions.player.value, sync = actions.sync, uid = t.songUid;
+    final player = actions.player.value, sync = actions.sync;
     final say = PlaylistActions.sayer(context);
-    final here = t.onPhone, why = here ? null : cannotGet(t);
-    final coming = !here && (sync?.keepHere.isKept(uid) ?? false);
+    final here = t.onPhone;
     void queue({required bool next}) => unawaited(
       queueSongs(sync, player!, [t], next: next, say: say).then((n) {
         if (n > 0) actions.haptics?.trigger('swipe_queue');
@@ -626,15 +625,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
         removeFromDevice: null,
         deleteFromLibrary: null,
       ),
-      note: why,
-      downloading: coming && !(sync?.coming.all ?? false),
-      download: here || sync == null || uid == null || sync.coming.all
-          ? null
-          : coming
-          ? () => sync.stopComing([uid])
-          : why == null
-          ? () => _download([t])
-          : null,
+      bring: bringHere(sync, t, download: () => _download([t])),
       playlistFrom: here && actions.canWrite
           ? () => actions.createSmart(context, kind: SmartKind.walk, seed: t)
           : null,

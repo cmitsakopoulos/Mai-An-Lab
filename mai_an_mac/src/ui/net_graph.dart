@@ -142,7 +142,7 @@ const pace = r => Math.max(0.35, Math.min(2.6, 2.6 - Math.log10(Math.max(1, (r |
 // (`look`) and what just happened (`cues`); this only draws them. ──
 
 /// The look, for a graph from a Companion before 5.3 (no `look`).
-const lookOf = (e, n) => e.look || ({cable: 'cable', lan: n && n.role === 'phone' ? 'wifi' : 'ethernet', direct: 'internet', relay: 'relay', asleep: 'asleep'}[e.path] || 'none');
+export const lookOf = (e, n) => e.look || ({cable: 'cable', lan: n && n.role === 'phone' ? 'wifi' : 'ethernet', direct: 'internet', relay: 'relay', asleep: 'asleep'}[e.path] || 'none');
 
 const nodeR = (n, maxSongs) => 20 + 13 * Math.sqrt(((n && n.songs) || 0) / maxSongs);
 const qAt = (a, c, b, t) => [(1 - t) * (1 - t) * a[0] + 2 * (1 - t) * t * c[0] + t * t * b[0], (1 - t) * (1 - t) * a[1] + 2 * (1 - t) * t * c[1] + t * t * b[1]];

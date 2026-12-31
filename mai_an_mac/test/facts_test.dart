@@ -133,11 +133,22 @@ void main() {
       beaconUdpPort: 0,
       beaconTargets: const [],
     )..notifier = (_, _) {};
-    expect(await server.coversFor(['song:1', 'song:99', '/no/such.flac']), {
-      'song:1': album['hash'],
-      'song:99': null,
-      '/no/such.flac': null,
-    });
+    final uid = home.catalogue.song(1)!['uid'];
+    expect(
+      await server.coversFor([
+        'song:1',
+        'song:$uid',
+        'song:99',
+        '/no/such.flac',
+      ]),
+      {
+        'song:1': album['hash'],
+        // As the phone names a song it streams.
+        'song:$uid': album['hash'],
+        'song:99': null,
+        '/no/such.flac': null,
+      },
+    );
     expect(server.nowArt(album['hash'] as String)!.readAsBytesSync(), _jpeg(2));
     expect(server.nowArt('0' * 32), isNull);
     expect(server.showsArtists, isTrue);

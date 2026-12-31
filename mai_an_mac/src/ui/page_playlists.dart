@@ -360,7 +360,7 @@ function drawPlaylist() {
       const livePaths = tracks.filter(x => !x.missing).map(x => x.p);
       const isPicked = plPicked.has(t.p);
       const tr = el('tr', {
-        class: (isPicked ? 'sel ' : '') + (t.waiting ? 'waiting ' : '') + (t.missing ? 'missing' : '') + (app.NP && app.NP.path === t.p ? ' playing' : ''),
+        class: (isPicked ? 'sel ' : '') + (t.waiting ? 'waiting ' : '') + (t.missing ? 'missing' : '') + (app.NP && (app.NP.row || app.NP.path) === t.p ? ' playing' : ''),
         draggable: fixed ? null : 'true',
         onclick: fixed ? null : e => {
           if (e.target.closest('button,input')) return;

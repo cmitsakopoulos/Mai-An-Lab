@@ -1,6 +1,7 @@
 /// The player on this Mac (`/js/macplayer.js`, Library 4.0 step 2.9).
 ///
-/// Songs play in the page through Web Audio: an `<audio>` element feeds
+/// Songs play in the page through Web Audio: an `<audio>` element (where
+/// that clicks, `PcmAudio` in its place) feeds
 /// Punch (`/js/punch-worklet.js`, the phone's processor), the phone's
 /// 10-band EQ (biquads) and a limiter. The sound settings
 /// are the phone's (`dsp.state`), kept here for when it's away. The
@@ -13,6 +14,7 @@ import {app} from '/js/state.js';
 import {get, post, notify, nTracks} from '/js/core.js';
 import {coverKey} from '/js/covers.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
+import {PcmAudio, needsPcm} from '/js/pcmaudio.js';
 import {EQ_FILTERS, EQ_Q, filterGains} from '/js/sound.js';
 
 const OUT_KEY = 'maian.output', SOUND_KEY = 'maian.mac_sound';
@@ -33,7 +35,7 @@ export const MAC_OPS = new Set(['play', 'pause', 'toggle', 'next', 'previous', '
   'play_paths', 'queue_next', 'queue_last', 'play_at', 'remove', 'move', 'clear_upcoming']);
 
 export function onMacChange(fn) { onChange = fn; }
-const changed = () => { MP.rev++; onChange(); tell(); keepAhead(); prefetchNext(); friendSoon(); partySoon(); watchStream(); };
+const changed = () => { MP.rev++; onChange(); tell(); keepAhead(); prefetchNext(); joinNext(); friendSoon(); partySoon(); watchStream(); };
 
 // ── How a streamed song does (5.3) ──
 // Asked of this computer while the song loads or isn't all here: what it
@@ -378,7 +380,8 @@ async function resolve(refs) {
 // ── The audio graph ──
 function graph() {
   if (audio) return;
-  audio = new Audio();
+  try { ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (_) { ctx = null; }
+  audio = ctx && app.S && app.S.ffmpeg && needsPcm(navigator.userAgent) ? new PcmAudio(ctx) : new Audio();
   audio.preload = 'auto';
   audio.addEventListener('ended', () => { if (silent()) return; record(true); advance(1, true); });
   audio.addEventListener('error', () => {
@@ -392,7 +395,7 @@ function graph() {
       it.retried = true;
       const at = MP.seekTo ?? (audio.currentTime || null);
       if (!it.was) { const on = !audio.paused; it.url = null; load(MP.i, on, at, true); return; }
-      MP.seekTo = at;
+      audio.startAt = MP.seekTo = at;
       audio.src = it.url;
       audio.play().catch(() => changed());
       return;
@@ -414,8 +417,7 @@ function graph() {
   for (const e of ['play', 'pause', 'seeked', 'waiting', 'playing']) audio.addEventListener(e, changed);
   audio.addEventListener('seeking', flushPunch);
   try {
-    ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const src = ctx.createMediaElementSource(audio);
+    const src = audio.output || ctx.createMediaElementSource(audio);
     const bands = EQ_FILTERS.map(({type, f}) => {
       const b = ctx.createBiquadFilter();
       b.type = type;
@@ -571,7 +573,16 @@ function prefetchNext() {
   const nx = MP.q[MP.i + 1];
   if (!nx || nx.url || !nx.stream || asking.has(nx.ref) || Date.now() - (nx.asked || 0) < 30000) return;
   nx.asked = Date.now();
-  openStream(nx).catch(() => {});
+  openStream(nx).then(joinNext).catch(() => {});
+}
+
+/// The song that follows by itself starts on the last one's heels, where the
+/// player can join them (`PcmAudio`).
+function joinNext() {
+  if (!audio || !audio.join || silent()) return;
+  const it = MP.q[MP.i];
+  const nx = !it || MP.loading || MP.turning ? null : MP.repeat === 'one' ? it : MP.q[MP.i + 1] || (MP.repeat === 'all' ? MP.q[0] : null);
+  audio.join(nx && nx.url || null);
 }
 
 /// Plays or pauses. While the song is still fetched, that is how it starts.
@@ -627,8 +638,9 @@ async function load(i, play = true, at = null, again = false) {
     MP.loading = false;
     if (!it.url) return cantStream(it, r);
   } else if (it.stream) opened.add(it.ref);
+  audio.startAt = MP.seekTo;
   audio.src = it.url;
-  flushPunch();
+  if (!audio.joined) flushPunch();
   refreshSound();
   if (MP.want) {
     if (ctx && ctx.state === 'suspended') ctx.resume();
@@ -990,6 +1002,7 @@ function playFrom(url) {
   MP.turn++; // One still being fetched isn't waited for.
   MP.loading = false;
   MP.seekTo = n.pos / 1000;
+  audio.startAt = MP.seekTo;
   audio.src = url;
   flushPunch();
   refreshSound();
@@ -1038,7 +1051,7 @@ export function macNow() {
   return {
     // [uid]: the song's own, for the phone; a reference may be this
     // computer's alone.
-    path: it.ref, uid: it.uid, title: it.title, artist: it.artist, album: it.album, art: MP.art,
+    path: it.ref, row: it.row, uid: it.uid, title: it.title, artist: it.artist, album: it.album, art: MP.art,
     pos: MP.seekTo != null ? MP.seekTo * 1000 : audio && !silent() ? audio.currentTime * 1000 : 0, age: 0, dur: d,
     // Loading too while it waits for more: its time stands still.
     playing: on, loading: MP.loading || (on && audio.readyState < 3), device: 'This computer',

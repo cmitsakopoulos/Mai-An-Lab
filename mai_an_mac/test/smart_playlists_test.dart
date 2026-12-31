@@ -87,7 +87,10 @@ void main() {
 
   test('any playlist the user edits can walk on from one of its songs', () {
     final plain = lib.enqueue({
-      'op': 'extend', 'playlist': 3, 'count': 5, 'from': '/m/b.flac',
+      'op': 'extend',
+      'playlist': 3,
+      'count': 5,
+      'from': '/m/b.flac',
     });
     expect(plain['from'], '/m/b.flac');
     expect(plain['count'], 5);
@@ -100,7 +103,8 @@ void main() {
       throwsA(isA<FormatException>()),
     );
     expect(
-      () => lib.enqueue({'op': 'extend', 'playlist': 2, 'from': '/m/nope.flac'}),
+      () =>
+          lib.enqueue({'op': 'extend', 'playlist': 2, 'from': '/m/nope.flac'}),
       throwsA(isA<FormatException>()),
     );
   });

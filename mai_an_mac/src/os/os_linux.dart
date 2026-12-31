@@ -258,6 +258,41 @@ class LinuxOs extends HostOs {
   @override
   Future<void> open(String target) => _xdgOpen(target);
 
+  /// The window is a gjs script over WebKitGTK (tool/linux/window). GNOME
+  /// desktops have both; where either is missing, `--check` fails and the
+  /// browser opens instead.
+  @override
+  Future<void> openPage(
+    String url, {
+    Directory? bundle,
+    required String dataDir,
+  }) async {
+    if (!_hasDesktop) return;
+    final script = File('${bundle?.path}/share/window/main.js');
+    if (bundle == null || !script.existsSync()) return _xdgOpen(url);
+    try {
+      final can = await Process.run('gjs', [
+        '-m',
+        script.path,
+        '--check',
+      ]).timeout(const Duration(seconds: 10));
+      if (can.exitCode != 0) return _xdgOpen(url);
+      final cmd = windowCommand(
+        script.path,
+        url,
+        dataDir,
+        fromService: Platform.environment.containsKey('INVOCATION_ID'),
+      );
+      await Process.start(
+        cmd.first,
+        cmd.sublist(1),
+        mode: ProcessStartMode.detached,
+      );
+    } catch (_) {
+      await _xdgOpen(url);
+    }
+  }
+
   /// File managers differ in how to select a file; open its folder.
   @override
   Future<void> reveal(String path) async {
@@ -356,6 +391,22 @@ class LinuxOs extends HostOs {
         (env['WAYLAND_DISPLAY'] ?? '').isNotEmpty;
   }
 }
+
+/// What opens the window. Opened by the service (a click on a notice), it
+/// gets a place of its own, or it would close when the service restarts.
+List<String> windowCommand(
+  String script,
+  String url,
+  String dataDir, {
+  required bool fromService,
+}) => [
+  if (fromService) ...['systemd-run', '--user', '--scope', '--quiet'],
+  'gjs',
+  '-m',
+  script,
+  url,
+  dataDir,
+];
 
 /// `$XDG_DATA_HOME/maian`, or `~/.local/share/maian`.
 String linuxDataFolder(Map<String, String> env) {

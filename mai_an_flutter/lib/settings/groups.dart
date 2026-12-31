@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter/services.dart';
+import 'package:mai_an_core/shared_settings.dart' show kAccentChoices;
 import 'package:maian_native/maian_native.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -35,6 +36,10 @@ import 'folder_browser.dart';
 import 'maintenance_jobs.dart';
 import 'settings_kit.dart';
 import 'settings_page.dart';
+
+export 'package:mai_an_core/shared_settings.dart' show kAccentChoices;
+
+const _everywhere = 'The same on all your devices.';
 
 // ---------------------------------------------------------------------------
 // Storage & Paths
@@ -234,32 +239,6 @@ class _StorageGroupState extends State<StorageGroup> {
 // ---------------------------------------------------------------------------
 // Appearance
 
-/// The accent presets, around the colour wheel, neutrals last. The twelve
-/// of settings.py `_build_color_selector` are all here, so stored values
-/// still match a swatch; anything else shows on the Custom swatch.
-const kAccentChoices = [
-  ('Red', '#FF453A'),
-  ('Coral', '#FF7A59'),
-  ('Orange', '#FF9F0A'),
-  ('Yellow', '#FFD60A'),
-  ('Lime', '#B4E33D'),
-  ('Green', '#30D158'),
-  ('Emerald', '#25E89B'),
-  ('Teal', '#2EC4B6'),
-  ('Mint', '#63E6E2'),
-  ('Cyan', '#64D2FF'),
-  ('Blue', '#0A84FF'),
-  ('Periwinkle', '#8E9BFF'),
-  ('Indigo', '#5E5CE6'),
-  ('Purple', '#BF5AF2'),
-  ('Lavender', '#D0BCFF'),
-  ('Orchid', '#E07BE0'),
-  ('Pink', '#FF375F'),
-  ('Rose', '#FF8FB1'),
-  ('Sand', '#E3CBA5'),
-  ('Silver', '#C7C7CC'),
-];
-
 /// settings.py `_build_appearance_group` and `_save_appearance_settings`.
 /// The Jarvis switch waits for its tab (phase 5); its stored value is
 /// written back unchanged.
@@ -275,8 +254,35 @@ class AppearanceGroup extends StatefulWidget {
 class _AppearanceGroupState extends State<AppearanceGroup> {
   late final Map<String, Object?> _state = _read();
   Future<void> _writeChain = Future<void>.value();
+  int _writing = 0;
 
   SettingsDeps get d => widget.deps;
+
+  @override
+  void initState() {
+    super.initState();
+    d.config.addListener(_fromElsewhere);
+  }
+
+  @override
+  void dispose() {
+    d.config.removeListener(_fromElsewhere);
+    super.dispose();
+  }
+
+  /// The accent and the sort may be chosen on another device while this
+  /// page is open: shown, and not written over by the next change here.
+  void _fromElsewhere() {
+    if (!mounted || _writing > 0) return;
+    final now = _read();
+    const shared = ['accent_color', 'default_sort'];
+    if (shared.every((k) => _state[k] == now[k])) return;
+    setState(() {
+      for (final k in shared) {
+        _state[k] = now[k];
+      }
+    });
+  }
 
   /// `refresh`'s reads.
   Map<String, Object?> _read() {
@@ -366,6 +372,13 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
           'default_sort': s['default_sort'],
           'library_sort': s['default_sort'],
         },
+      }),
+    );
+    _writing++;
+    unawaited(
+      _writeChain.whenComplete(() {
+        _writing--;
+        _fromElsewhere();
       }),
     );
   }
@@ -481,6 +494,7 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
               id: 'appearance.accent',
               child: SettingsCustomTile(
                 title: 'Accent color',
+                info: _everywhere,
                 child: Wrap(
                   spacing: 10,
                   runSpacing: 10,
@@ -546,6 +560,7 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
               id: 'appearance.sort',
               child: SettingsPickerTile<LibrarySort>(
                 title: 'Library sort',
+                info: _everywhere,
                 value: LibrarySort.fromConfig('${_state['default_sort']}'),
                 options: [
                   for (final s in LibrarySort.values)

@@ -131,6 +131,7 @@ void onEvent(String type, String json);         // ISoulseekEngineCallback (onew
 | `privileges` | none | `{"days": n}`. Also sent as an event after login. |
 | `userInfo` | `{"username"}` | `{"username", "presence": "online"/"away"/"offline", "privileged", "files", "folders", "averageSpeed", "description"?, "uploadSlots"?, "queueLength"?, "hasFreeUploadSlot"?, "infoError"?}`. Presence and share size come from the server's watch request (the official server never answers a plain status request for a name nobody has); an unknown name fails the call. `averageSpeed` is bytes per second. The info fields only when the user answered (`infoError` says why not). Description cut to 1,000 characters; no picture. |
 | `browse` | `{"id", "username"}` | `{}` at once; the files arrive as `browse` events, then one `browseDone`. A new `browse` with the same id replaces the old. |
+| `folder` | `{"id", "username", "folder"}` | As `browse`, for one folder of the user's share, whole (a search answers only with the files that matched). Gives up after 15 s. Host engine since 5.3; ask `methods` before using it on the phone. |
 | `cancelBrowse` | `{"id"}` | `{}`. No `browseDone` follows. |
 
 Messages (private and room) are one line of at most 2,048 UTF-8 bytes: servers drop one with a line break without a word (Soulfind does), so the engine refuses it with a reason, and Mai-An turns line breaks into spaces before sending. Every name argument is 1–64 characters with no control characters. A call that waits on the server gives up after 15 s.

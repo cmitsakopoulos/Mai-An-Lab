@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -35,6 +36,7 @@ void main() {
     WidgetTester tester, {
     bool still = false,
     ComputerRemote Function()? computer,
+    Future<void> Function(Future<void> Function() words)? opening,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 500);
@@ -65,8 +67,11 @@ void main() {
     backend
       ..playing = false
       ..emit();
-    p.lyricsOf = (path, {force = false}) async =>
-        SongLyrics.fromText(words, source: 'lrclib');
+    final found = Completer<void>();
+    p.lyricsOf = (path, {force = false}) async {
+      if (opening != null) await found.future;
+      return SongLyrics.fromText(words, source: 'lrclib');
+    };
     p.computer = computer?.call();
     addTearDown(() async {
       p.computer = null;
@@ -92,6 +97,10 @@ void main() {
         ),
       ),
     );
+    await opening?.call(() async {
+      found.complete();
+      await tester.idle();
+    });
     await tester.pumpAndSettle();
   }
 
@@ -167,6 +176,66 @@ void main() {
       await at(tester, ms);
       expect(lineAt(text), closeTo(middle, 1), reason: text);
     }
+  });
+
+  double lineAt(WidgetTester tester, String text) => tester
+      .getCenter(
+        find.ancestor(
+          of: find.text(text, findRichText: true),
+          matching: find.byType(LyricLineView),
+        ),
+      )
+      .dy;
+
+  testWidgets('open at the line playing, also when the player speaks before '
+      'the words are laid out', (tester) async {
+    await open(
+      tester,
+      opening: (words) async {
+        backend.position = const Duration(seconds: 24);
+        await words();
+        // Between the words' arrival and the frame that shows them.
+        backend.emit();
+        await tester.idle();
+      },
+    );
+    expect(
+      lineAt(tester, 'Last line'),
+      closeTo(tester.getCenter(find.byType(LyricMarker)).dy, 1),
+    );
+  });
+
+  testWidgets('another width keeps the line playing in the middle', (
+    tester,
+  ) async {
+    await open(tester);
+    await at(tester, 24000);
+    tester.view.physicalSize = const Size(150, 500);
+    await tester.pumpAndSettle();
+    expect(
+      lineAt(tester, 'Last line'),
+      closeTo(tester.getCenter(find.byType(LyricMarker)).dy, 1),
+    );
+  });
+
+  testWidgets('kept words come without a word about looking them up', (
+    tester,
+  ) async {
+    final fade = find.ancestor(
+      of: find.text('Looking up the lyrics…'),
+      matching: find.byType(Opacity),
+    );
+    await open(
+      tester,
+      opening: (words) async {
+        await tester.pump(const Duration(milliseconds: 150));
+        expect(tester.widget<Opacity>(fade.first).opacity, 0);
+        await tester.pump(const Duration(seconds: 1));
+        expect(tester.widget<Opacity>(fade.first).opacity, 1);
+        await words();
+      },
+    );
+    expect(find.text('Looking up the lyrics…'), findsNothing);
   });
 
   testWidgets('the marker stands clear of the words', (tester) async {

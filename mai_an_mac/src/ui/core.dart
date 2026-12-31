@@ -680,18 +680,26 @@ export function progressItem(cls, ic, title, sub, pct, indet, ...end) {
     tail.length ? el('div', {class: 'end'}, tail) : null);
 }
 
+/// Songs on their way between this computer and the phone, right now.
+/// [prepStop] is a button for the row of songs being prepared.
+export function movingSongs(s, prepStop) {
+  const out = [];
+  if (s.prep) out.push(progressItem('out', 'note', 'Preparing songs for the phone', s.prep.done + ' of ' + s.prep.total + (s.prep.title ? ' · ' + s.prep.title : ''), pctOf(s.prep.done, s.prep.total), false, prepStop));
+  if (s.incoming) { const i = s.incoming; out.push(progressItem('in', 'down', 'Receiving ' + i.name, 'From ' + i.from + ' · ' + size(i.bytes) + (i.total ? ' of ' + size(i.total) : ''), i.total ? pctOf(i.bytes, i.total) : 0, !i.total)); }
+  for (const t of s.pending) {
+    const p = s.streaming[t.id];
+    if (p && !p.done) out.push(progressItem('out', 'up', t.title, 'The phone is downloading · ' + size(p.sent) + ' of ' + size(p.total), pctOf(p.sent, p.total)));
+  }
+  return out;
+}
+
 export function movingItems(s) {
   const out = [];
   const b = s.build;
   if (b.phase === 'running' || b.phase === 'publishing') out.push(progressItem('warn', 'wrench', 'Building Mai An', b.phase === 'publishing' ? 'Offering to the phone…' : 'Building ' + clock(Date.now() - b.started_at), b.last_ms ? Math.min(95, (Date.now() - b.started_at) / b.last_ms * 100) : 0, !b.last_ms || b.phase === 'publishing'));
   const o = s.offload;
   if (o.active) out.push(progressItem('warn', 'wave', 'Analysing for the phone', o.done + ' of ' + o.total + ' songs' + (o.rate ? ' · ' + o.rate.toFixed(1) + '/s' : ''), pctOf(o.done, o.total)));
-  if (s.prep) out.push(progressItem('out', 'note', 'Preparing songs for the phone', s.prep.done + ' of ' + s.prep.total + (s.prep.title ? ' · ' + s.prep.title : ''), pctOf(s.prep.done, s.prep.total)));
-  if (s.incoming) { const i = s.incoming; out.push(progressItem('in', 'down', 'Receiving ' + i.name, 'From ' + i.from + ' · ' + size(i.bytes) + (i.total ? ' of ' + size(i.total) : ''), i.total ? pctOf(i.bytes, i.total) : 0, !i.total)); }
-  for (const t of s.pending) {
-    const p = s.streaming[t.id];
-    if (p && !p.done) out.push(progressItem('out', 'up', t.title, 'The phone is downloading · ' + size(p.sent) + ' of ' + size(p.total), pctOf(p.sent, p.total)));
-  }
+  out.push(...movingSongs(s));
   for (const [served, name] of [[s.update.served, 'Mai An'], [s.engine_update.served, 'the Soulseek engine']]) {
     if (served && !served.done && !served.error) out.push(progressItem('ok', 'down', 'The phone is downloading ' + name, size(served.got ?? served.sent) + ' of ' + size(served.total), pctOf(served.got ?? served.sent, served.total)));
   }

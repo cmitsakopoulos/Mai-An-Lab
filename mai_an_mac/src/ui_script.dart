@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:mai_an_core/shared_settings.dart' show kAccentChoices;
+
 import 'ui/app.dart';
 import 'ui/components.dart';
 import 'ui/core.dart';
@@ -8,6 +12,7 @@ import 'ui/morph.dart';
 import 'ui/net_graph.dart';
 import 'ui/omni.dart';
 import 'ui/suggest.dart';
+import 'ui/look.dart';
 import 'ui/lyrics.dart';
 import 'ui/road.dart';
 import 'ui/covers.dart';
@@ -31,10 +36,13 @@ import 'ui/page_metadata.dart';
 import 'ui/page_phone.dart';
 import 'ui/page_playlists.dart';
 import 'ui/page_search.dart';
+import 'ui/soulseek_session.dart';
+import 'ui/home_search.dart';
 import 'ui/page_settings.dart';
 import 'ui/page_together.dart';
-import 'ui/page_transfers.dart';
+import 'ui/send_songs.dart';
 import 'ui/page_updates.dart';
+import 'ui/pcm_audio.dart';
 import 'ui/player.dart';
 import 'ui/punch_worklet.dart';
 import 'ui/sound_graph.dart';
@@ -42,11 +50,20 @@ import 'ui/rpc.dart';
 import 'ui/song_sheet.dart';
 import 'ui/state.dart';
 
+/// The accent colours, as the phone offers them.
+final _accentsJs =
+    '/// [name, colour] of each accent offered.\n'
+    'export const ACCENTS = ${jsonEncode([
+      for (final (name, hex) in kAccentChoices) [name, hex],
+    ])};\n';
+
 /// Native ES modules for the Mac Companion control page (no JS build step).
 /// Served by `UiServer` under `/js/...` with `text/javascript; charset=utf-8`.
 final Map<String, String> uiModules = Map.unmodifiable({
   '/js/app.js': uiAppJs,
+  '/js/accents.js': _accentsJs,
   '/js/state.js': uiStateJs,
+  '/js/look.js': uiLookJs,
   '/js/rpc.js': uiRpcJs,
   '/js/core.js': uiCoreJs,
   '/js/download_jobs.js': uiDownloadJobsJs,
@@ -69,6 +86,7 @@ final Map<String, String> uiModules = Map.unmodifiable({
   '/js/lyrics.js': uiLyricsJs,
   '/js/road.js': uiRoadJs,
   '/js/macplayer.js': uiMacPlayerJs,
+  '/js/pcmaudio.js': uiPcmAudioJs,
   '/js/song.js': uiSongSheetJs,
   '/js/punch-worklet.js': uiPunchWorkletJs,
   '/js/sound.js': uiSoundGraphJs,
@@ -82,9 +100,11 @@ final Map<String, String> uiModules = Map.unmodifiable({
   '/js/pages/playlists.js': uiPagePlaylistsJs,
   '/js/pages/assistant.js': uiPageAssistantJs,
   '/js/pages/search.js': uiPageSearchJs,
+  '/js/pages/home_search.js': uiHomeSearchJs,
+  '/js/soulseek.js': uiSoulseekJs,
   '/js/pages/downloads.js': uiPageDownloadsJs,
   '/js/pages/audio.js': uiPageAudioJs,
-  '/js/pages/transfers.js': uiPageTransfersJs,
+  '/js/send.js': uiSendSongsJs,
   '/js/pages/updates.js': uiPageUpdatesJs,
   '/js/pages/settings.js': uiPageSettingsJs,
   '/js/pages/together.js': uiPageTogetherJs,

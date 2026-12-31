@@ -217,6 +217,9 @@ class Settings {
 
   String? get token => _data['token'] as String?;
   String? get receiveDir => _data['receive_dir'] as String?;
+
+  /// The folder Soulseek shares; null: `Soulseek Share` under the music.
+  String? get soulseekShareDir => _data['soulseek_share_dir'] as String?;
   String get lastClient => (_data['last_client'] as String?) ?? '';
   String get quality => (_data['quality'] as String?) ?? 'aac_vbr_max';
   bool get notify => _data['notify'] != false;

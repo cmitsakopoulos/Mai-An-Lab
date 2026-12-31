@@ -1,631 +1,365 @@
-/// Search page module (`/js/pages/search.js`): Local mirror and Soulseek
-/// (Phase B6; Qobuz, Deezer and their previews were removed in 5.3), plus
-/// Pack 3: recent searches, result sort / filter / hide-owned, multi-select
-/// batch download, and Soulseek power controls (stay online, folder view,
-/// format / bitrate filters, wishlist, share rescan).
+/// Search page module (`/js/pages/search.js`): Soulseek, laid out as the
+/// phone's Search (5.3): the box, Folders or Tracks, one Filters button and
+/// one status button (`soulseek_session.dart`). The device that searched
+/// ranks and filters the results; this page draws the rows it is given, in
+/// that order, and keeps them when you go elsewhere and come back.
 const uiPageSearchJs = r'''
 import {app} from '/js/state.js';
-import {
-  $, get, el, icon, size, mmss, nTracks, fill, badge, btn, empty, notice,
-  item, notify, go, showPop, closeMenu, getMenuOpen,
-  phoneAway, more,
-} from '/js/core.js';
+import {$, get, secHead, el, icon, size, mmss, fill, btn, empty, notice, item, notify, go, phoneAway} from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
-import {closeOmni} from '/js/omni.js';
-import {openEdit} from '/js/edit.js';
+import {
+  SK, onSoulseek, slskVia, slskSt, slskCan, slskCall, takeState, unavailableHere, checkVpn, followPhone,
+  goOnline, openSoulseek, drawStatusButton, drawDownloadsButtons, transferMessage, fileSpecs, soulseekDownloadFiles, saveToWishlist,
+} from '/js/soulseek.js';
 import {recentSearches, rememberSearch, completionFor, matchingRecent, ghostText, recentRow} from '/js/suggest.js';
-import {confirmAction, confirmPrompt, openSheet} from '/js/components.js';
-import {addressedActive, addressedJobs, withTakeOver} from '/js/download_jobs.js';
-
-// ── Where Soulseek runs (5.2 F9, D20/D23) ──
-// This Mac searches and downloads with its own Soulseek; the page goes
-// through the phone only when the phone is already online on it (one
-// login per account) or this Mac can't (role, VPN check, engine).
-const slskHere = () => SR.slskHereLatest || app.S?.soulseek_here || {};
-function slskVia() {
-  const here = slskHere();
-  if (!here.available) return 'phone';
-  if (here.connected || here.phase === 'connecting') return 'mac';
-  if (SR.slskPhone?.connected && rpcCan(app.S, 'soulseek.state')) return 'phone';
-  return 'mac';
-}
-const slskSt = () => slskVia() === 'mac' ? slskHere() : SR.slskPhone;
-function slskCan(s, method) {
-  const ours = method.startsWith('soulseek.') || SR.source === 'soulseek';
-  return (ours && slskVia() === 'mac') || rpcCan(s, method);
-}
-const slskCall = (method, params = {}, opts = {}) =>
-  rpcCall(method, params, slskVia() === 'mac' ? {...opts, device: 'this'} : opts);
-const slskWhere = () => slskVia() === 'mac' ? 'on this Mac' : 'through your phone';
-
-// Where a query goes. Library is the default; Soulseek is picked on the
-// glass each time (never restored on its own). It runs on this Mac when it
-// can, else on the phone, and only through a VPN.
-const SOURCES = {
-  local: {name: 'Library', color: null, sub: 'Instant, in this computer\'s copy of the phone\'s library'},
-  soulseek: {name: 'Soulseek', color: 'var(--search-soulseek)'},
-};
-const external = src => src !== 'local';
-const paletteSources = ['soulseek'];
-let paletteDevice = null;
-let paletteAt = 0;
-let paletteRequest = null;
-
-async function refreshPalette(s) {
-  const device = rpcCan(s, 'search.palette') ? JSON.stringify([s.live.since, s.live.devices]) : null;
-  const page = $('searchBox').closest('.page');
-  if (device !== paletteDevice) {
-    paletteDevice = device;
-    paletteAt = 0;
-    paletteRequest = null;
-    for (const source of paletteSources) page.style.removeProperty('--search-' + source + '-shared');
-  }
-  if (!device || paletteRequest || Date.now() - paletteAt < 30000) return;
-  paletteAt = Date.now();
-  const request = paletteRequest = rpcCall('search.palette', {}, {timeoutMs: 5000});
-  try {
-    const palette = await request;
-    if (paletteRequest !== request) return;
-    for (const source of paletteSources) {
-      const color = palette?.sources?.[source];
-      const prop = '--search-' + source + '-shared';
-      if (/^#[\da-f]{6}$/i.test(color)) page.style.setProperty(prop, color);
-      else page.style.removeProperty(prop);
-    }
-    const menu = getMenuOpen();
-    if (menu?.anchor === $('searchSrc')) paintMenuPalette(menu.pop, menu.anchor);
-  } catch (_) {
-    // The page's theme supplies source colours while the RPC is unavailable.
-  } finally {
-    if (paletteRequest === request) paletteRequest = null;
-  }
-}
-
-function paintMenuPalette(pop, anchor) {
-  const palette = getComputedStyle(anchor);
-  for (const src of paletteSources) {
-    const key = '--search-' + src;
-    pop.style.setProperty(key, palette.getPropertyValue(key));
-  }
-}
+import {confirmPrompt, openSheet} from '/js/components.js';
+import {artistArt, coverArt} from '/js/covers.js';
+import {tile, releaseTiles} from '/js/pages/home.js';
 
 const SR = {
-  source: 'local', // 'local' | 'soulseek'
-  // The phone's VPN as last asked: 'on' | 'off' | 'old' (phone can't say) | null
-  vpn: null,
-  vpnAt: 0,
-  q: '',
-  localSubmitted: false,
-  quality: 'cd',
-  localRows: [],
-  showN: {},         // rows shown per list before "Show more" (P5)
-  rows: null,        // the phone's ranked rows for the last search (search.rows)
-  rowsFor: null,     // that search's id
+  q: '',             // what is in the box
+  asked: '',         // the words the results on the page answer
+  searchId: null,    // the search running now
+  searchUnsub: null,
+  rowsFor: null,     // the search the rows belong to
+  rows: null,        // its ranked rows (search.rows)
   rowsKey: '',
-  stable: [],        // visible Soulseek IDs, in their current order
+  stable: [],        // the rows on the page, in their current order
   better: 0,
   scrolled: false,
-  finished: false,
+  stopped: false,
+  error: null,       // why the search failed
+  rowsError: null,   // why its rows could not be read
+  showN: {},         // rows shown per list
   filtersOpen: false,
+  filterText: '',
   expanded: new Set(),
-  children: new Map(),
+  folders: new Map(), // whole folders read from people: 'user|folder' → {state, files, why}
   sourceChoices: new Map(),
-  onlineError: null,
-  onlineStage: '',
-  // Active streamed search call
-  searchId: null,
-  searchUnsub: null,
-  // Soulseek state + streaming results
-  slskPhone: null, // the phone's Soulseek, from its downloads feed
-  slskHereLatest: null, // this Mac's, from its last answer until the next state
-  slskSubId: null,
-  slskSubUnsub: null,
-  subPending: false,
-  downloads: null,
-  sessionSheet: null,
+  selecting: false,
+  picked: new Map(),
+  quality: 'cd',
   targets: null,
   targetsPending: null,
   selectedTarget: null,
   selectedTier: null,
   recovery: new Set(),
-  dismissals: new Set(),
   lastLive: false,
-  // Pack 3: one-off text filter, multi-select, landing cards
-  filterText: '',
-  selecting: false,
-  picked: new Map(),
+  reading: '',       // folders being read for a download
   landing: null,
   landingAt: 0,
   landingLoading: false,
-  sortFor: null,
-  capPrevActive: 0,
-  capSeenFailures: 0,
-  capJustDone: false,
-  capDoneTimer: null,
+  scrollY: 0,
 };
 
-// ── Refine preferences (kept per source, like the phone's SearchRefine) ──
+const onPage = () => document.body.dataset.page === 'search';
+const draw = () => { if (app.S && onPage()) drawPage(); };
+
+// The person's Soulseek colour, as the phone has it.
+let paletteDevice = null, paletteAt = 0;
+async function refreshPalette(s) {
+  const device = rpcCan(s, 'search.palette') ? JSON.stringify([s.live.since, s.live.devices]) : null;
+  const page = $('searchBox').closest('.page'), prop = '--search-soulseek-shared';
+  if (device !== paletteDevice) { paletteDevice = device; paletteAt = 0; page.style.removeProperty(prop); }
+  if (!device || Date.now() - paletteAt < 30000) return;
+  paletteAt = Date.now();
+  try {
+    const palette = await rpcCall('search.palette', {}, {timeoutMs: 5000});
+    const color = palette?.sources?.soulseek;
+    if (paletteDevice === device && /^#[\da-f]{6}$/i.test(color)) page.style.setProperty(prop, color);
+  } catch (_) {
+    // The page's theme supplies the colour while the phone can't.
+  }
+}
+
+// ── Filters (kept, like the phone's SearchRefine) ──
 
 const RF_KEY = 'maian.searchRefine.v1';
 const RF_DEFAULT = {sort: 'relevance', hideOwned: false, lossless: false, freeSlot: false, format: '', minBr: 0, view: 'files'};
 const RF = (() => {
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(RF_KEY) || '{}') || {}; } catch (_) {}
-  const out = {};
-  for (const src of ['soulseek']) out[src] = {...RF_DEFAULT, ...(saved[src] || {})};
-  return out;
+  return {...RF_DEFAULT, ...(saved.soulseek || {})};
 })();
-const rf = () => RF[SR.source] || RF_DEFAULT;
-function saveRf() { try { localStorage.setItem(RF_KEY, JSON.stringify(RF)); } catch (_) {} }
+function saveRf() { try { localStorage.setItem(RF_KEY, JSON.stringify({soulseek: RF})); } catch (_) {} }
 
-const SORTS = {
-  soulseek: [['relevance', 'Best match'], ['quality', 'Quality'], ['size', 'Largest'], ['speed', 'Fastest peer'], ['queue', 'Shortest queue'], ['title', 'Title A–Z'], ['peer', 'User A–Z']],
-};
+const SORTS = [['relevance', 'Best match'], ['quality', 'Quality'], ['size', 'Largest'], ['speed', 'Fastest peer'], ['queue', 'Shortest queue'], ['title', 'Title A–Z'], ['peer', 'User A–Z']];
 
-const yearOf = m => { const y = /\d{4}/.exec(String(m.year || m.release_date || '')); return y ? +y[0] : 0; };
+const refineWire = () => ({sort: RF.sort, text: SR.filterText.trim(), hide_owned: !!RF.hideOwned, lossless_only: !!RF.lossless,
+  free_slot_only: !!RF.freeSlot, formats: RF.format ? [RF.format] : [], min_bitrate: RF.minBr || 0});
+const wantedView = () => RF.view === 'folders' ? 'folders' : 'files';
+const rowsKey = () => JSON.stringify([wantedView(), refineWire()]);
+const filterCount = () => [RF.sort !== 'relevance', SR.filterText.trim(), RF.hideOwned, RF.lossless, RF.freeSlot, RF.format, RF.minBr].filter(Boolean).length;
 
-// The phone ranks and filters every result list with the rules the phone
-// app uses (5.2 R3): the page sends what the user picked and draws the rows
-// it gets back, in that order. Nothing is sorted or filtered here.
-function refineWire(src = SR.source) {
-  const r = RF[src] || RF_DEFAULT;
-  const w = {sort: r.sort, text: SR.filterText.trim()};
-  if (src === 'soulseek') {
-    Object.assign(w, {hide_owned: !!r.hideOwned, lossless_only: !!r.lossless, free_slot_only: !!r.freeSlot, formats: r.format ? [r.format] : [], min_bitrate: r.minBr || 0});
-  } else {
-    w.hide_owned = !!r.hideOwned;
-  }
-  return w;
-}
+// ── Rows ──
 
-const rowsView = () => RF.soulseek.view === 'folders' ? 'folders' : 'files';
-const rowsKey = () => JSON.stringify([rowsView(), refineWire()]);
 const rowKey = it => it.group_id || String(it.id ?? it.filename ?? it.folder);
-const currentRows = () => SR.q.trim() && SR.rows?.source === SR.source && SR.rows.view === rowsView() ? SR.rows : null;
 
+/// Takes [data] as the rows for the choices [key]. While answers still come
+/// in, or once you have scrolled, the rows on the page keep their place and
+/// better ones wait behind "N better matches" (the phone's StableOrder).
 function acceptRows(data, key) {
-  if (data.source === 'soulseek') {
-    const ids = (data.rows || []).map(rowKey);
-    if (key !== SR.rowsKey || (!SR.searchId && !SR.scrolled)) {
-      SR.stable = ids;
-      SR.better = 0;
-    } else {
-      const incoming = new Set(ids);
-      const kept = SR.stable.filter(id => incoming.has(id));
-      const known = new Set(kept);
-      const last = ids.findLastIndex(id => known.has(id));
-      SR.better = ids.slice(0, last + 1).filter(id => !known.has(id)).length;
-      SR.stable = [...kept, ...ids.slice(last + 1)];
-    }
+  const ids = (data.rows || []).map(rowKey);
+  const hold = key === SR.rowsKey && SR.stable.length && (SR.searchId || SR.scrolled);
+  if (!hold) {
+    SR.stable = ids;
+    SR.better = 0;
+  } else {
+    const incoming = new Set(ids);
+    const kept = SR.stable.filter(id => incoming.has(id));
+    const known = new Set(kept);
+    const last = ids.findLastIndex(id => known.has(id));
+    SR.better = ids.slice(0, last + 1).filter(id => !known.has(id)).length;
+    SR.stable = [...kept, ...ids.slice(last + 1)];
   }
   SR.rows = data;
   SR.rowsKey = key;
+  SR.rowsError = null;
 }
 
-function visibleRows(data) {
-  const rows = data?.rows || [];
-  if (SR.source !== 'soulseek') return rows;
-  const byId = new Map(rows.map(row => [rowKey(row), row]));
+function visibleRows() {
+  const byId = new Map((SR.rows?.rows || []).map(row => [rowKey(row), row]));
   return SR.stable.map(id => byId.get(id)).filter(Boolean);
 }
 
 function showBetter() {
-  SR.stable = (currentRows()?.rows || []).map(rowKey);
+  SR.stable = (SR.rows?.rows || []).map(rowKey);
   SR.better = 0;
-  SR.scrolled = true;
-  drawSearch(app.S);
+  draw();
 }
 
-let rowsSeq = 0;
-async function refreshRows() {
+/// Reads the rows of the search on the page, for the view and filters picked
+/// now. The rows on the page stay until these arrive.
+let rowsAsked = 0, rowsTaken = 0;
+async function loadRows() {
   const id = SR.rowsFor;
-  if (!id || !slskCan(app.S, 'search.rows')) { if (app.S) drawSearch(app.S); return; }
-  const seq = ++rowsSeq;
-  const key = rowsKey();
+  if (!id || !slskCan('search.rows')) { draw(); return; }
+  const seq = ++rowsAsked, key = rowsKey();
+  const late = () => SR.rowsFor !== id || seq < rowsTaken || key !== rowsKey();
   try {
-    const res = await rpcCall('search.rows', {searchId: id, source: SR.source, view: rowsView(), refine: refineWire()}, {timeoutMs: 15000});
-    if (seq !== rowsSeq || SR.rowsFor !== id || key !== rowsKey()) return;
+    const res = await rpcCall('search.rows', {searchId: id, source: 'soulseek', view: wantedView(), refine: refineWire()}, {timeoutMs: 15000});
+    if (late()) return;
+    rowsTaken = seq;
     acceptRows(res, key);
   } catch (e) {
-    if (seq !== rowsSeq || SR.rowsFor !== id || key !== rowsKey()) return;
-    if (e.code === 'not_found') { SR.rows = null; SR.rowsFor = null; }
-    SR.onlineError = e.message || 'Could not load the results';
+    if (late()) return;
+    // A search that failed before it began has no rows to say sorry for.
+    if (!(e.code === 'not_found' && SR.error)) SR.rowsError = e.message || 'Could not load the results';
   }
-  if (app.S) drawSearch(app.S);
-}
-
-// Reveal-on-scroll (F10): no "Show more" button and no remaining count.
-const SHOW_STEP = 200;
-const revealObserver = typeof IntersectionObserver !== 'undefined'
-  ? new IntersectionObserver(entries => {
-      for (const entry of entries) {
-        if (!entry.isIntersecting) continue;
-        const key = entry.target.dataset.revealKey;
-        if (!key) continue;
-        revealObserver.unobserve(entry.target);
-        SR.showN[key] = (SR.showN[key] || SHOW_STEP) + SHOW_STEP;
-        if (app.S) drawSearch(app.S);
-      }
-    }, {rootMargin: '240px'})
-  : null;
-
-function capped(list, key, render) {
-  const n = SR.showN[key] || SHOW_STEP;
-  const out = list.slice(0, n).map(render);
-  if (list.length > n) {
-    const sentinel = el('div', {class: 'search-sentinel', 'data-reveal-key': key, 'aria-hidden': 'true'});
-    if (revealObserver) revealObserver.observe(sentinel);
-    out.push(sentinel);
-  }
-  return out;
-}
-
-function filterCount() {
-  const r = rf();
-  return [r.sort && r.sort !== 'relevance', SR.filterText.trim(), r.hideOwned, r.lossless, r.freeSlot, r.format, r.minBr].filter(Boolean).length;
-}
-
-function uid(prefix) {
-  return prefix + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
-}
-
-function clearSugDrop() {
-  const drop = $('searchSug');
-  if (drop) { drop.hidden = true; drop.replaceChildren(); }
-}
-
-export const searchSource = () => SR.source;
-
-// ── Page lifecycle ──
-
-// ── Source picker (the glass) and the phone's VPN ──
-
-/// Asks the phone whether its VPN is up (at most every 8 s unless [force]).
-async function checkVpn(force) {
-  if (!rpcCan(app.S, 'search.vpn')) { SR.vpn = app.S && app.S.live && app.S.live.up ? 'old' : null; return SR.vpn; }
-  if (!force && Date.now() - SR.vpnAt < 8000) return SR.vpn;
-  SR.vpnAt = Date.now();
-  try {
-    const r = await rpcCall('search.vpn', {}, {timeoutMs: 6000});
-    SR.vpn = r && r.vpnUp ? 'on' : 'off';
-  } catch (_) {
-    SR.vpn = 'off';
-  }
-  return SR.vpn;
-}
-
-function vpnLine(src) {
-  const live = app.S && app.S.live && app.S.live.up;
-  if (src === 'local') return [SOURCES.local.sub, ''];
-  if (src === 'soulseek' && slskVia() === 'mac') {
-    const here = slskHere();
-    return [here.connected ? 'On this Mac · online through its VPN' : 'On this Mac, only through its VPN', here.connected ? 'ok' : ''];
-  }
-  if (!live) return [slskHere().unavailable || 'The phone is not connected', 'bad'];
-  return ['Through the phone, only through its VPN', SR.vpn === 'on' ? 'ok' : ''];
-}
-
-function paintSrc() {
-  const src = SR.source, b = $('searchSrc');
-  $('searchBox').dataset.src = src;
-  const ico = icon('chev'); ico.classList.add('caret');
-  b.replaceChildren(...[icon('search'), external(src) ? el('span', {}, SOURCES[src].name) : null, ico].filter(Boolean));
-  b.setAttribute('aria-label', 'Searching ' + SOURCES[src].name + '. Change where to search');
-  b.title = 'Searching ' + SOURCES[src].name + ': click to change';
-}
-
-function openSrcMenu(anchor) {
-  closeMenu();
-  const pop = el('div', {class: 'menu-pop src-pop', role: 'menu'});
-  paintMenuPalette(pop, anchor);
-  const draw = () => {
-    const rows = [];
-    for (const [k, v] of Object.entries(SOURCES)) {
-      if (k === 'soulseek') rows.push(el('div', {class: 'sep'}), el('div', {class: 'note'}, 'Online: only when you pick it'));
-      const [line, tone] = vpnLine(k);
-      rows.push(el('button', {class: 'mi' + (k === SR.source ? ' on' : ''), role: 'menuitemradio', 'aria-checked': String(k === SR.source),
-        onclick: () => { closeMenu(true); setSource(k); }},
-        v.color ? el('i', {class: 'src-dot', style: '--c:' + v.color}) : el('span', {class: 'src-glass'}, icon('search')),
-        el('span', {class: 'grow'}, el('b', {}, v.name), el('small', {class: tone}, line))));
-    }
-    // Upcoming releases from your artists: a placeholder until it is built.
-    rows.push(el('button', {class: 'mi soon', role: 'menuitemradio', 'aria-checked': 'false', disabled: true, 'aria-disabled': 'true',
-      title: 'Upcoming is in development'},
-      el('i', {class: 'src-dot', style: '--c:var(--faint)'}),
-      el('span', {class: 'grow'}, el('b', {}, 'Upcoming'), el('small', {}, 'In development'))));
-    pop.replaceChildren(...rows);
-  };
   draw();
-  showPop(pop, anchor);
-  // Open under the glass, not right-aligned to it.
-  const r = anchor.getBoundingClientRect();
-  pop.style.left = Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8)) + 'px';
-  pop.style.transformOrigin = 'top left';
-  const first = pop.querySelector('.mi.on') || pop.querySelector('.mi'); if (first) first.focus();
-  checkVpn(true).then(() => { if (getMenuOpen() && getMenuOpen().pop === pop) { draw(); const on = pop.querySelector('.mi.on'); if (on) on.focus(); } });
 }
 
-function setSource(src) {
-  if (src === SR.source) return;
-  stopActiveSearch();
-  SR.source = src;
-  SR.localSubmitted = false;
-  SR.rows = null;
-  SR.rowsFor = null;
-  SR.onlineError = null;
-  SR.onlineStage = '';
-  SR.selectedTarget = null;
-  resetResultView();
-  if (src === 'local') {
-    clearSugDrop();
-    SR.localRows = [];
-  } else {
-    closeOmni();
-    checkVpn(true).then(() => app.S && document.body.dataset.page === 'home' && drawSearch(app.S));
-  }
-  if (app.S) renderSearch(app.S);
-  $('searchQ').focus();
-}
+// ── Searching ──
 
-export function renderSearch(s) {
-  SR.slskHereLatest = null;
-  refreshPalette(s);
-  const canOnline = rpcCan(s, 'search.rows');
-  if (canOnline && !SR.lastLive) {
-    SR.slskPhone = null;
-    SR.targets = null;
-  }
-  SR.lastLive = canOnline;
-
-  paintSrc();
-  if (external(SR.source) && Date.now() - SR.vpnAt > 8000) checkVpn(false).then(() => document.body.dataset.page === 'home' && drawSearch(app.S));
-
-  const slskLive = !!(slskSt()?.connected || slskSt()?.phase === 'connecting' || slskSt()?.phase === 'draining');
-  const needSub = (external(SR.source) || slskLive) && rpcCan(s, 'downloads.subscribe');
-  if (needSub && !SR.slskSubId) {
-    startSoulseekSub();
-  } else if (!needSub && SR.slskSubId) {
-    stopSoulseekSub();
-  }
-  if (external(SR.source) && SR.q.trim()) loadTargets();
-  if (external(SR.source) && !SR.q.trim()) wantLanding();
-
-  drawSearch(s);
-}
-
-export function searchOnline(query, source = 'soulseek') {
-  stopActiveSearch();
-  closeOmni();
-  clearSugDrop();
-  if (source !== SR.source) SR.selectedTarget = null;
-  SR.source = source;
-  SR.q = query || '';
-  SR.localSubmitted = source === 'local' && !!SR.q.trim();
-  SR.onlineError = null;
-  if ($('searchQ')) $('searchQ').value = SR.q;
-  if (document.body.dataset.page !== 'home') go('home');
-  else if (app.S) renderSearch(app.S);
-  if (SR.q.trim()) submitSearch();
-}
-
-export function leaveSearch() {
-  stopActiveSearch();
-  stopSoulseekSub();
-  closeOmni();
-  clearSugDrop();
-  SR.localSubmitted = false;
-  // External search is picked each time: leaving Home resets to Library.
-  if (external(SR.source)) {
-    SR.source = 'local';
-    SR.rows = null;
-    SR.rowsFor = null;
-    SR.onlineError = null;
-    SR.selecting = false;
-    SR.picked.clear();
-  }
-}
-
-async function startSoulseekSub() {
-  if (SR.slskSubId || SR.subPending || !app.events) return;
-  SR.subPending = true;
-  try {
-    const res = await rpcCall('downloads.subscribe', {}, {timeoutMs: 8000});
-    if (!res || !res.sub) return;
-    if (document.body.dataset.page !== 'home') {
-      rpcCancel(res.sub).catch(() => {});
-      return;
-    }
-    receiveDownloads(res.state);
-    if (res.state?.defaultQuality) SR.quality = res.state.defaultQuality;
-    SR.slskSubId = res.sub;
-    SR.slskSubUnsub = app.events.onRpcEvent(SR.slskSubId, data => {
-      receiveDownloads(data);
-      if (document.body.dataset.page === 'home') drawSearch(app.S);
-    });
-    drawSearch(app.S);
-  } catch (_) {} finally { SR.subPending = false; }
-}
-
-function receiveDownloads(data) {
-  if (!data) return;
-  SR.downloads = data;
-  if (data.soulseek) {
-    SR.slskPhone = data.soulseek;
-    const failed = new Set((data.soulseek.transfers || []).filter(transfer => transferMessage(transfer).tone === 'problem').map(transfer => transfer.id));
-    for (const id of SR.dismissals) if (!failed.has(id)) SR.dismissals.delete(id);
-    SR.sessionSheet?.setBody(sessionControls(app.S));
-  }
-}
-
-function stopSoulseekSub() {
-  const id = SR.slskSubId;
-  SR.slskSubId = null;
-  if (SR.slskSubUnsub) { SR.slskSubUnsub(); SR.slskSubUnsub = null; }
-  if (id) rpcCancel(id).catch(() => {});
-}
-
-function stopActiveSearch() {
-  const id = SR.searchId;
-  SR.searchId = null;
+function forgetSearch() {
   if (SR.searchUnsub) { SR.searchUnsub(); SR.searchUnsub = null; }
-  if (id) rpcCancel(id).catch(() => {});
-}
-
-function resetResultView() {
-  SR.showN = {};
-  SR.filterText = '';
-  if ($('searchFilter')) $('searchFilter').value = '';
+  if (SR.searchId) rpcCancel(SR.searchId).catch(() => {});
+  Object.assign(SR, {searchId: null, rowsFor: null, rows: null, rowsKey: '', stable: [], better: 0, scrolled: false, stopped: false,
+    error: null, rowsError: null, asked: '', showN: {}, selecting: false, filterText: ''});
+  $('searchFilter').value = '';
   SR.picked.clear();
-  SR.selecting = false;
-  SR.stable = [];
-  SR.better = 0;
-  SR.scrolled = false;
-  SR.finished = false;
-  SR.filtersOpen = false;
   SR.expanded.clear();
-  SR.children = new Map();
+  SR.folders.clear();
   SR.sourceChoices.clear();
+  SK.ranOn = null;
 }
 
 function stopSearch() {
   if (!SR.searchId) return;
-  stopActiveSearch();
-  SR.onlineStage = '';
-  SR.finished = false;
-  drawSearch(app.S);
+  rpcCancel(SR.searchId).catch(() => {});
+  endSearch();
+  SR.stopped = true;
+  loadRows();
 }
 
-// ── Landing recent searches (when external source is picked with no query) ──
+function endSearch() {
+  SR.searchId = null;
+  if (SR.searchUnsub) { SR.searchUnsub(); SR.searchUnsub = null; }
+}
 
-async function loadLanding(refresh) {
-  if (!rpcCan(app.S, 'search.landing') || SR.landingLoading) return;
+let runs = 0;
+async function runSearch() {
+  const q = SR.q.trim();
+  if (!q) return;
+  rememberSearch(q);
+  const run = ++runs;
+  if (!slskSt()?.connected) {
+    // The results on the page stay until a new search really starts.
+    SR.error = null;
+    const ranOn = SK.ranOn;
+    SK.ranOn = null;
+    const r = await goOnline();
+    if (run !== runs) return;
+    if (!r.ok) {
+      SK.ranOn = ranOn;
+      SR.error = r.why || null; draw(); return; }
+  }
+  forgetSearch();
+  SK.ranOn = slskVia();
+  const id = 'slsk_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+  SR.asked = q;
+  SR.searchId = SR.rowsFor = id;
+  loadTargets();
+  const key = SR.rowsKey = rowsKey();
+  SR.searchUnsub = app.events.onRpcEvent(id, ev => {
+    if (SR.searchId !== id || !ev) return;
+    if (ev.kind === 'error') { SR.error = ev.message || 'Soulseek search error'; draw(); }
+    if (ev.kind !== 'rows') return;
+    // Ranked with the choices the search started with; after a change, ask
+    // for them with the new ones.
+    if (rowsKey() === key) { acceptRows(ev, key); draw(); } else loadRows();
+  });
+  window.scrollTo(0, 0);
+  draw();
+  try {
+    const res = await slskCall('soulseek.search', {query: q, rows: true, view: wantedView(), refine: refineWire()}, {timeoutMs: 55000, id});
+    takeState(res?.soulseek);
+  } catch (e) {
+    if (SR.searchId === id && e.code !== 'cancelled') SR.error = e.message || 'The Soulseek search failed';
+  }
+  if (SR.searchId !== id) return;
+  endSearch();
+  // The answer and the last rows travel separately and the answer often wins:
+  // read the whole list before saying what was found.
+  await loadRows();
+}
+
+// ── Recent searches, before a search ──
+
+/// The phone's new releases, and what was played most here in the last month.
+async function loadLanding() {
+  if (SR.landingLoading) return;
   SR.landingLoading = true;
   SR.landingAt = Date.now();
-  try {
-    SR.landing = await rpcCall('search.landing', {refresh: !!refresh}, {timeoutMs: 25000});
-  } catch (e) {
-    if (refresh) notify(e.message || 'Could not load recent searches', {kind: 'problem'});
-  } finally {
-    SR.landingLoading = false;
-    if (document.body.dataset.page === 'home' && app.S) drawSearch(app.S);
-  }
-}
-
-function wantLanding() {
-  if (Date.now() - SR.landingAt > 60000) loadLanding(false);
+  const phone = rpcCan(app.S, 'search.landing')
+    ? rpcCall('search.landing', {refresh: false}, {timeoutMs: 25000}).then(l => { SR.landing = l; draw(); }).catch(() => {}) : null;
+  const top = get('/api/library/stats?days=30').then(t => { SR.top = t; draw(); }).catch(() => {});
+  await Promise.all([phone, top]);
+  SR.landingLoading = false;
 }
 
 function runQuery(q) {
   SR.q = q;
   $('searchQ').value = q;
-  submitSearch();
+  runSearch();
 }
 
-function recentSearchCard() {
-  const recents = recentSearches((SR.landing && SR.landing.recent) || []);
-  if (!recents.length) return null;
-  return el('div', {class: 'card', style: 'margin-top:12px'},
-    el('div', {class: 'head'}, el('h2', {}, 'Recent searches')),
-    el('div', {class: 'recent-chips'},
-      recents.slice(0, 10).map(q => el('button', {class: 'chip', type: 'button', onclick: () => runQuery(q)}, icon('clock'), q))),
-  );
+const recents = () => recentSearches((SR.landing && SR.landing.recent) || []);
+
+/// The page before a search, as the phone's: what you searched last, what is
+/// new, and what you play most. Built once for what it shows.
+let landingSig = '', landingBox = null;
+function landing() {
+  const list = recents().slice(0, 10), L = SR.landing || {}, secs = L.sections || {}, top = SR.top || {};
+  const news = secs.newReleases === false ? [] : L.newReleases || [];
+  const artists = secs.topArtists === false ? [] : (top.topArtists || []).slice(0, 12);
+  const songs = secs.mostListened === false ? [] : (top.topTracks || []).filter(t => t.p).slice(0, 12);
+  const canImg = rpcCan(app.S, 'search.image') || !!(app.S.online_here && app.S.online_here.available), play = app.canDo('play_paths');
+  const sig = JSON.stringify([list, news.map(r => [r.artist, r.title, r.cover]), artists.map(a => a.name), songs.map(t => t.p), canImg, play, !!app.S.artist_art]);
+  if (landingBox && sig === landingSig) return landingBox;
+  landingSig = sig;
+  const shelf = (title, desc, tiles) => tiles.length ? el('section', {class: 'sec'}, secHead(title, desc), el('div', {class: 'shelf'}, tiles)) : null;
+  const plays = n => n + (n === 1 ? ' play' : ' plays');
+  landingBox = el('div', {class: 'search-landing'},
+    list.length ? el('div', {class: 'recent-chips'}, list.map(q => el('button', {class: 'chip', type: 'button', onclick: () => runQuery(q)}, icon('clock'), q)))
+      : !news.length && !artists.length && !songs.length ? el('div', {class: 'card'}, empty('search', 'Search the Soulseek network', 'Type an artist, album or track and press Enter.')) : null,
+    shelf('New from your artists', 'Click one to find it.', releaseTiles(news, canImg)),
+    shelf('Your top artists', 'The last 30 days. Click one to find more of them.', artists.map(a => tile(artistArt(a.name), a.name, plays(a.n), {key: 'a:' + a.name, open: () => runQuery(a.name), hint: 'Search for ' + a.name}))),
+    shelf('Your top songs', 'The last 30 days.', songs.map((t, i) => tile(coverArt(t.p, {seed: t.t}), t.t, (t.by || [t.a]).join(', '),
+      {key: 't:' + t.p, note: plays(t.n), open: play ? () => app.playPaths(songs.map(x => x.p), i, 'Your top songs') : null, play: play ? () => app.playPaths(songs.map(x => x.p), i, 'Your top songs') : null}))));
+  return landingBox;
 }
 
-// ── Searches ──
-
-async function runLocalSearch(q) {
-  const trimmed = q.trim();
-  if (!trimmed) {
-    SR.localRows = [];
-    wantLanding();
-    drawSearch(app.S);
-    return;
-  }
-  const r = await get('/api/library/search?q=' + encodeURIComponent(trimmed)).catch(() => null);
-  if (SR.q.trim() !== trimmed) return;
-  SR.localRows = (r && r.tracks) || [];
-  drawSearch(app.S);
-}
-
-async function runSoulseekSearch() {
-  const q = SR.q.trim();
-  if (!q) return;
-
-  // Parity rule: going online requires confirmation when offline.
-  if (!slskSt() || !slskSt().connected) {
-    const ok = await confirmSlskOnline();
-    if (!ok || SR.source !== 'soulseek' || SR.q.trim() !== q) return;
-  }
-
-  stopActiveSearch();
-  resetResultView();
-  const id = uid('slsk');
-  SR.searchId = id;
-  SR.rows = null;
-  SR.rowsFor = id;
-  SR.onlineError = null;
-  SR.onlineStage = 'Listening for Soulseek peers…';
-  loadTargets();
-
-  const startKey = SR.rowsKey = rowsKey();
-  if (app.events) {
-    SR.searchUnsub = app.events.onRpcEvent(id, ev => {
-      if (SR.searchId !== id || !ev) return;
-      if (ev.kind === 'rows') {
-        // Rows ranked with the choices the search started with; after a
-        // change ask the phone for rows with the new ones.
-        if (ev.view === rowsView() && rowsKey() === startKey) { acceptRows(ev, startKey); drawSearch(app.S); }
-        else refreshRows();
-      } else if (ev.kind === 'error') {
-        SR.onlineError = ev.message || 'Soulseek search error';
-        drawSearch(app.S);
-      }
-    });
-  }
-  drawSearch(app.S);
-
-  try {
-    const res = await slskCall('soulseek.search', {query: q, rows: true, view: rowsView(), refine: refineWire('soulseek')}, {timeoutMs: 55000, id});
-    if (SR.searchId === id) {
-      if (res?.soulseek) setSoulseekDownloads(res.soulseek);
-      SR.onlineStage = '';
-      SR.finished = true;
-    }
-  } catch (e) {
-    if (SR.searchId !== id) return;
-    if (e.code === 'cancelled') {
-      SR.onlineStage = '';
-      notify('Soulseek search stopped');
-    } else {
-      SR.onlineError = e.message || 'Soulseek search blocked or failed';
-      SR.onlineStage = '';
-      notify(SR.onlineError, {kind: 'problem'});
-    }
-  } finally {
-    if (SR.searchId === id) {
-      SR.searchId = null;
-      if (SR.finished && !SR.scrolled && currentRows()) acceptRows(SR.rows, SR.rowsKey);
-      if (SR.searchUnsub) { SR.searchUnsub(); SR.searchUnsub = null; }
-      drawSearch(app.S);
-    }
-  }
-}
+// ── A result ──
 
 const resultKind = it => it.media_type || (it.files ? 'album' : 'track');
+const folderName = f => String(f || '').split(/[\\/]/).filter(Boolean).pop() || f || 'Folder';
 const resultTitle = it => it.ui_title || it.title || it.name || it.file?.basename || folderName(it.folder);
-const resultSource = it => it.source || SR.source;
-const resultKey = it => `${resultSource(it)}:${resultKind(it)}:${rowKey(it)}`;
+const resultKey = it => `${resultKind(it)}:${rowKey(it)}`;
 const sourceEntries = it => it.sources?.length ? it.sources : [it];
 const sourceChoice = it => sourceEntries(it).find(peer => peer.username === SR.sourceChoices.get(resultKey(it)))
   || sourceEntries(it)[it.best_source ?? 0] || it;
+const songs = n => n.toLocaleString() + (n === 1 ? ' song' : ' songs');
+
+// The files of a folder that matched the words, from [peer].
+function matchedRows(it, peer) {
+  // The filters are applied already. The top list is the default person's.
+  return (peer.username === it.username ? it.files : peer.files) || [];
+}
+
+const folderPath = (it, peer) => matchedRows(it, peer)[0]?.file?.folder || peer.folder || it.folder || '';
+const wholeFolder = (it, peer = sourceChoice(it)) => SR.folders.get(peer.username + '|' + folderPath(it, peer));
+
+/// Reads every song of the folder [it] from the person chosen: a search only
+/// finds the songs whose names match its words.
+function loadFolder(it) {
+  const peer = sourceChoice(it), folder = folderPath(it, peer), key = peer.username + '|' + folder;
+  const had = SR.folders.get(key);
+  if (had && had.state !== 'failed') return had.done;
+  if (!folder || !slskCan('soulseek.folder')) return Promise.resolve();
+  const F = {state: 'loading', files: null, why: ''};
+  SR.folders.set(key, F);
+  F.done = slskCall('soulseek.folder', {username: peer.username, folder}, {timeoutMs: 30000}).then(res => {
+    if (!res?.files?.length) throw new Error(peer.username + ' sent an empty folder.');
+    // An empty file can't be downloaded, and would stop the others.
+    F.files = res.files.filter(f => f.file?.size > 0).map(f => ({...f, free_slot: peer.free_slot, queue_length: peer.queue_length, upload_speed: peer.upload_speed}));
+    F.state = 'ready';
+  }).catch(e => { F.state = 'failed'; F.why = e.message || 'The folder could not be read.'; }).then(draw);
+  draw();
+  return F.done;
+}
+
+const childRows = it => wholeFolder(it)?.files || matchedRows(it, sourceChoice(it));
 
 function filesFor(it, peer = sourceChoice(it)) {
   if (resultKind(it) === 'track') return peer.file ? [peer.file] : [];
-  // The RPC has already applied file filters. Use its top-level list for the
-  // default peer, and the supplied per-peer files for an explicit choice.
-  const files = peer.username === it.username ? it.files : peer.files;
-  return (files || []).map(row => row.file).filter(Boolean);
+  return (wholeFolder(it, peer)?.files || matchedRows(it, peer)).map(row => row.file).filter(Boolean);
 }
+
+function toggleBranch(it) {
+  const key = resultKey(it);
+  if (!SR.expanded.delete(key)) { SR.expanded.add(key); loadFolder(it); }
+  draw();
+}
+
+function transferFor(it, parent) {
+  const group = parent?.group_id || it.group_id;
+  const peers = sourceEntries(it);
+  const transfers = slskSt()?.transfers || [];
+  const matches = transfers.filter(transfer => !SK.dismissals.has(transfer.id) &&
+    peers.some(peer => peer.username === transfer.username && filesFor(it, peer).some(file => file.filename === transfer.filename)));
+  const related = matches.filter(transfer => transfer.groupId === group && transfer.searchId === SR.rowsFor);
+  const candidates = related.length ? related : matches;
+  return candidates.findLast(transfer => transferMessage(transfer).tone === 'working' || transferMessage(transfer).tone === 'waiting') || candidates.at(-1);
+}
+
+async function tryElse(transfer) {
+  if (SR.recovery.has(transfer.id)) return;
+  SR.recovery.add(transfer.id);
+  try {
+    const message = transferMessage(transfer);
+    const confirmed = await confirmPrompt({title: message.actionLabel || 'Try someone else',
+      message: `${message.line} Ask another source for ${transfer.basename || 'this file'}?`, confirm: 'Get from another source'});
+    if (!confirmed) return;
+    const res = await slskCall('soulseek.try_else', {transferId: transfer.id}, {timeoutMs: 25000});
+    takeState(res?.soulseek);
+    notify('Queued from ' + res.from);
+    draw();
+  } catch (e) {
+    notify(e.message || 'Could not find another source', {kind: 'problem'});
+  } finally {
+    SR.recovery.delete(transfer.id);
+  }
+}
+
+function recoveryButton(transfer) {
+  const message = transferMessage(transfer);
+  return transfer && message.actionLabel && slskCan('soulseek.try_else') &&
+    message.action === 'trySomeoneElse'
+    ? btn(message.actionLabel, () => tryElse(transfer), 'ghost small', 'refresh') : null;
+}
+
+// ── Get ──
 
 const fallbackTiers = [
   {key: 'mp3', label: 'High', subtitle: 'MP3 / AAC 320 kbps'},
@@ -644,7 +378,7 @@ function loadTargets(force = false) {
   SR.targetsPending = rpcCall('downloads.targets', {}, {timeoutMs: 8000})
     .then(data => {
       SR.targets = data;
-      if (app.S && document.body.dataset.page === 'home') drawSearch(app.S);
+      draw();
       return data;
     })
     .catch(() => null)
@@ -652,39 +386,50 @@ function loadTargets(force = false) {
   return SR.targetsPending;
 }
 
-// Soulseek files found on this Mac download on this Mac: the rows and the
+// Soulseek files found on this computer download on it: the rows and the
 // peers live here, so the label names it and offers nothing else (5.2 F3).
-const thisMac = () => ({uid: 'this', name: app.S?.name || 'this Mac', kind: 'mac'});
+const thisMac = () => ({uid: 'this', name: app.S?.name || 'this computer', kind: 'mac'});
 
-function downloadOptions(source) {
-  const targets = (SR.targets?.targets || []).filter(device => device.can?.includes(source) && device.reachable);
+function downloadOptions() {
+  const targets = (SR.targets?.targets || []).filter(device => device.can?.includes('soulseek') && device.reachable);
   const devices = slskVia() === 'mac' ? [thisMac()]
     : SR.targets ? targets : [phoneTarget];
   const tiers = SR.targets?.tiers?.length ? SR.targets.tiers : fallbackTiers;
-  const device = devices.find(it => it.uid === (SR.selectedTarget ?? SR.targets?.defaults?.[source])) || devices[0];
-  const tier = tiers.find(it => it.key === (SR.selectedTier || SR.targets?.defaultTier || SR.quality)) || tiers[0];
+  const device = devices.find(it => it.uid === (SR.selectedTarget ?? SR.targets?.defaults?.soulseek)) || devices[0];
+  const tier = tiers.find(it => it.key === (SR.selectedTier || app.S?.shared?.default_quality || SR.targets?.defaultTier || SK.downloads?.defaultQuality || SR.quality)) || tiers[0];
   return {devices, tiers, device, tier};
 }
 
 // Every device by its name, never "Server" or "this phone" (5.2 F3): the
 // phone's own entry is the linked phone.
 const deviceName = it => it.kind === 'phone' && !it.uid ? (app.S?.live?.devices?.[0] || 'your phone') : it.name;
-const getLabel = (tier, device) => device ? `Get · ${tier.label} · on ${deviceName(device)}` : 'Get';
+const getLabel = (tier, device, what = 'Get') => device ? `${what} · ${tier.label} · on ${deviceName(device)}` : what;
 
 async function openGet(rows, onQueued = () => {}) {
-  const source = resultSource(rows[0]);
   const searchId = SR.rowsFor;
   const canLoadTargets = rpcCan(app.S, 'downloads.targets');
   if (!await loadTargets(true) && canLoadTargets) {
     notify('Could not check which devices can download. Try Get again.', {kind: 'problem'});
     return;
   }
-  const options = downloadOptions(source);
+  // A few people at a time, however many folders are picked.
+  const folders = rows.filter(it => resultKind(it) !== 'track' && !wholeFolder(it)?.files);
+  if (folders.length && slskCan('soulseek.folder')) {
+    SR.reading = folders.length === 1 ? 'Reading the whole folder…' : 'Reading ' + folders.length + ' folders…';
+    draw();
+  }
+  const next = async () => { while (folders.length) await loadFolder(folders.shift()); };
+  await Promise.all([next(), next(), next(), next()]);
+  SR.reading = '';
+  draw();
+  const part = rows.map(it => wholeFolder(it)).find(F => F?.state === 'failed');
+  const count = rows.reduce((n, it) => n + filesFor(it).length, 0);
+  const options = downloadOptions();
   let {device, tier} = options;
   const title = rows.length === 1 ? resultTitle(rows[0]) : rows.length + ' selected';
   if (!device) {
     openSheet({title: 'Get music', subtitle: title, body: empty('down', 'No download device is reachable',
-      'Connect a device that can download from ' + SOURCES[source].name + ' and try again.')});
+      'Connect a device that can download from Soulseek and try again.')});
     return;
   }
   let busy = false;
@@ -728,7 +473,7 @@ async function openGet(rows, onQueued = () => {}) {
       if (!retryHere) {
         onQueued(queued);
         sheet.close();
-        if (app.S) drawSearch(app.S);
+        draw();
       }
     }
   }
@@ -736,7 +481,7 @@ async function openGet(rows, onQueued = () => {}) {
   const conversion = el('p', {class: 'small mute'});
   function update() {
     submit.textContent = getLabel(tier, device);
-    conversion.textContent = source === 'soulseek' && tier.key === 'mp3' && rows.every(it => it.lossless ?? it.file?.isLossless)
+    conversion.textContent = tier.key === 'mp3' && rows.every(it => it.lossless ?? it.file?.isLossless)
       ? 'These lossless files will be converted to AAC 320.' : '';
   }
   function choices(label, name, list, selected, pick, text) {
@@ -745,259 +490,46 @@ async function openGet(rows, onQueued = () => {}) {
   }
   const sheet = openSheet({title: 'Get music', subtitle: title,
     body: el('div', {class: 'search-get-options'},
-      source === 'soulseek' && rows.length === 1 ? el('p', {class: 'small mute'}, 'From ' + sourceChoice(rows[0]).username) : null,
+      el('p', {class: 'small mute'}, songs(count) + (rows.length === 1 ? ' from ' + sourceChoice(rows[0]).username : '')),
+      part ? notice('warn', 'alert', part.why + ' Only the songs that matched your search can be downloaded.') : null,
       choices('Quality', 'search-tier', options.tiers, tier, value => { tier = value; },
-        value => el('span', {}, el('b', {}, value.label), ' · ' + (source === 'soulseek' && value.key === 'mp3' ? 'MP3 / AAC 320 kbps (converted if needed)' : value.subtitle || ''))),
+        value => el('span', {}, el('b', {}, value.label), ' · ' + (value.key === 'mp3' ? 'MP3 / AAC 320 kbps (converted if needed)' : value.subtitle || ''))),
       choices('On', 'search-device', options.devices, device, value => { device = value; },
         value => deviceName(value)), conversion), actions: [submit]});
   update();
 }
 
-// Soulseek folders carry their files: opening one just shows them.
-function toggleBranch(it) {
-  const key = resultKey(it);
-  if (!SR.expanded.delete(key)) SR.expanded.add(key);
-  drawSearch(app.S);
-}
-
-// ── Soulseek controls ──
-
-function confirmSlskOnline() {
-  if (slskVia() === 'mac') return confirmPrompt({
-    title: 'Go online on Soulseek?',
-    message: 'Connects this Mac to the Soulseek network, only through its VPN. It logs out by itself a few minutes after you stop searching, and when its downloads finish.',
-    confirm: 'Go online',
-    cancel: 'Cancel',
-  });
-  return confirmAction('soulseek.connect', {
-    fallback: {
-      title: 'Go online on Soulseek?',
-      message: 'Connects your phone to the Soulseek network. The phone enforces the VPN check and keeps its foreground notification visible.',
-      confirm: 'Go online',
-      cancel: 'Cancel',
-    },
-  });
-}
-
-async function soulseekToggle(goOnline) {
-  if (goOnline) {
-    const ok = await confirmSlskOnline();
-    if (!ok) return;
-    try {
-      const where = slskWhere();
-      const st = await withTakeOver(extra => slskCall('soulseek.connect', extra, {timeoutMs: extra.takeOver ? 70000 : 25000}));
-      if (!st) { drawSearch(app.S); return; }
-      setSoulseekDownloads(st);
-      notify('Soulseek is online ' + where);
-    } catch (e) {
-      notify(e.message || 'Soulseek refused connection', {kind: 'problem'});
-    }
-  } else {
-    try {
-      setSoulseekDownloads(await slskCall('soulseek.disconnect', {}, {timeoutMs: 12000}));
-      notify('Soulseek disconnected');
-    } catch (e) {
-      notify(e.message || 'Could not disconnect Soulseek', {kind: 'problem'});
-    }
-  }
-  drawSearch(app.S);
-}
-
-async function setStayOnline(on) {
-  try {
-    setSoulseekDownloads(await slskCall('soulseek.stay_online', {on}, {timeoutMs: 10000}));
-    notify(on ? 'Soulseek stays online when you leave Mai-An on the phone' : 'Soulseek disconnects again when you leave Mai-An');
-  } catch (e) {
-    notify(e.message || 'Could not change Stay online', {kind: 'problem'});
-  }
-  drawSearch(app.S);
-}
-
-async function rescanShare() {
-  try {
-    const res = await slskCall('soulseek.share_rescan', {}, {timeoutMs: 120000});
-    if (res?.soulseek) setSoulseekDownloads(res.soulseek);
-    const n = (res && res.files) || 0;
-    notify(n ? 'Sharing ' + n.toLocaleString() + ' file' + (n === 1 ? '' : 's') : 'Nothing to share yet: add music to the share folder on the phone');
-  } catch (e) {
-    notify(e.message || 'Could not rescan the share folder', {kind: 'problem'});
-  }
-  drawSearch(app.S);
-}
-
-async function soulseekDownloadFiles(username, files, extra = {}) {
-  const res = await slskCall('soulseek.download', {username, files, ...extra}, {timeoutMs: 25000});
-  if (res?.soulseek) setSoulseekDownloads(res.soulseek);
-  if (!(res?.queued > 0) && !res?.jobId) throw new Error('Soulseek queued no files from ' + username + '.');
-  return res;
-}
-
-function fileSpecs(file) {
-  return [
-    file.extension ? String(file.extension).toUpperCase() : null,
-    file.bitDepth && file.sampleRate ? file.bitDepth + 'bit/' + Math.round(file.sampleRate / 1000) + 'kHz' : (file.bitRate ? file.bitRate + ' kbps' : null),
-    file.lengthSeconds ? mmss(file.lengthSeconds) : null,
-    size(file.size),
-  ].filter(Boolean);
-}
-
-const folderName = f => String(f || '').split(/[\\/]/).filter(Boolean).pop() || f || 'Folder';
-
-function fileRows(peer, files) {
-  return files.map(f => item(f.isLossless ? 'ok' : '', 'note', f.basename || f.filename,
-    [...fileSpecs(f), peer.username, peer.hasFreeUploadSlot ? 'free slot' : 'queue ' + (peer.queueLength || 0)].join(' · '),
-    btn('Download', async () => {
-      try {
-        await soulseekDownloadFiles(peer.username, [f]);
-        notify('Queued “' + (f.basename || 'file') + '” from ' + peer.username);
-        drawSearch(app.S);
-      } catch (e) { notify(e.message || 'Soulseek download refused', {kind: 'problem'}); }
-    }, 'ghost', 'down')));
-}
-
-function setSoulseekDownloads(soulseek) {
-  if (soulseek?.here) {
-    SR.slskHereLatest = soulseek;
-    SR.sessionSheet?.setBody(sessionControls(app.S));
-    return;
-  }
-  receiveDownloads({...SR.downloads, soulseek});
-}
-
-function transferMessage(transfer) {
-  // Older live phones used a plain diagnostic string.
-  return transfer?.say || {line: transfer?.message || transfer?.status || '', tone: transfer?.state === 'failed' ? 'problem' : 'quiet'};
-}
-
-function transferFor(it, parent) {
-  const group = parent?.group_id || it.group_id;
-  const peers = sourceEntries(it);
-  const transfers = slskSt()?.transfers || [];
-  const matches = transfers.filter(transfer => !SR.dismissals.has(transfer.id) &&
-    peers.some(peer => peer.username === transfer.username && filesFor(it, peer).some(file => file.filename === transfer.filename)));
-  const related = matches.filter(transfer => transfer.groupId === group && transfer.searchId === SR.rowsFor);
-  const candidates = related.length ? related : matches;
-  return candidates.findLast(transfer => transferMessage(transfer).tone === 'working' || transferMessage(transfer).tone === 'waiting') || candidates.at(-1);
-}
-
-async function tryElse(transfer) {
-  if (SR.recovery.has(transfer.id)) return;
-  SR.recovery.add(transfer.id);
-  try {
-    const message = transferMessage(transfer);
-    const confirmed = await confirmPrompt({title: message.actionLabel || 'Try someone else',
-      message: `${message.line} Ask another source for ${transfer.basename || 'this file'}?`, confirm: 'Get from another source'});
-    if (!confirmed) return;
-    const res = await slskCall('soulseek.try_else', {transferId: transfer.id}, {timeoutMs: 25000});
-    if (res?.soulseek) setSoulseekDownloads(res.soulseek);
-    notify('Queued from ' + res.from);
-    drawSearch(app.S);
-  } catch (e) {
-    notify(e.message || 'Could not find another source', {kind: 'problem'});
-  } finally {
-    SR.recovery.delete(transfer.id);
-  }
-}
-
-function recoveryButton(transfer) {
-  const message = transferMessage(transfer);
-  return transfer && message.actionLabel && slskCan(app.S, 'soulseek.try_else') &&
-    message.action === 'trySomeoneElse'
-    ? btn(message.actionLabel, () => tryElse(transfer), 'ghost small', 'refresh') : null;
-}
-
-function openDownloads() {
-  go('downloads');
-}
-
-async function openWishlist() {
-  const input = el('input', {type: 'search', placeholder: 'An artist, album or track to watch for', 'aria-label': 'Wishlist search', style: 'flex:1'});
-  const sheet = openSheet({
-    title: 'Soulseek wishlist',
-    subtitle: 'Saved searches the phone repeats while Soulseek is online. Matches show here and on the phone.',
-    width: 'min(600px, 95vw)',
-    body: el('div', {class: 'empty'}, icon('list'), el('b', {}, 'Loading the wishlist…')),
-    actions: [btn('Close', () => sheet.close(), 'ghost')],
-  });
-  let W = null;
-  const draw = () => {
-    const terms = (W && W.terms) || [];
-    sheet.setBody(el('div', {},
-      el('div', {class: 'row', style: 'gap:8px;margin-bottom:12px'}, input, btn('Add', add, 'primary', 'plus')),
-      terms.length
-        ? el('div', {class: 'list'}, terms.map(t => item(t.newHits ? 'ok' : '', 'search', t.term,
-            t.hits ? t.hits + ' match' + (t.hits === 1 ? '' : 'es') + (t.newHits ? ' · ' + t.newHits + ' new' : '') : 'No matches yet',
-            t.hits ? btn('Matches', () => openHits(t.term), 'ghost', 'arrow') : null,
-            btn('Remove', () => remove(t.term), 'ghost danger', 'x'))))
-        : empty('search', 'Nothing on your wishlist', 'Add a search and the phone keeps looking for it while online.'),
-      W ? el('div', {class: 'tiny mute', style: 'margin-top:10px'}, terms.length + ' of ' + W.max + ' searches') : null,
-    ));
-  };
-  async function load() {
-    try { W = await slskCall('soulseek.wishlist', {}, {timeoutMs: 10000}); draw(); }
-    catch (e) { sheet.setBody(notice('bad', 'alert', e.message || 'Could not load the wishlist')); }
-  }
-  async function add() {
-    const term = input.value.trim();
-    if (!term) return;
-    try {
-      W = await slskCall('soulseek.wishlist_add', {term}, {timeoutMs: 10000});
-      input.value = '';
-      draw();
-      notify('Added “' + term + '” to your wishlist');
-    } catch (e) { notify(e.message || 'Could not add it', {kind: 'problem'}); }
-  }
-  async function remove(term) {
-    try { W = await slskCall('soulseek.wishlist_remove', {term}, {timeoutMs: 10000}); draw(); }
-    catch (e) { notify(e.message || 'Could not remove it', {kind: 'problem'}); }
-  }
-  async function openHits(term) {
-    sheet.setTitle('Matches for “' + term + '”');
-    sheet.setActions([btn('Back', () => { sheet.setTitle('Soulseek wishlist'); sheet.setActions([btn('Close', () => sheet.close(), 'ghost')]); load(); }, 'ghost', 'undo')]);
-    sheet.setBody(el('div', {class: 'empty'}, icon('search'), el('b', {}, 'Loading matches…')));
-    try {
-      const res = await slskCall('soulseek.wishlist_hits', {term}, {timeoutMs: 10000});
-      const rows = [];
-      for (const r of (res && res.responses) || []) rows.push(...fileRows(r, r.files || []));
-      sheet.setBody(rows.length ? el('div', {class: 'list'}, rows) : empty('search', 'No matches right now', ''));
-    } catch (e) {
-      sheet.setBody(notice('bad', 'alert', e.message || 'Could not load matches'));
-    }
-  }
-  input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
-  load();
-}
-
-async function addCurrentToWishlist() {
-  return saveToWishlist(SR.q);
-}
-
-async function saveToWishlist(query) {
-  const term = query.trim();
-  if (!term) return;
-  try {
-    await slskCall('soulseek.wishlist_add', {term}, {timeoutMs: 10000});
-    notify('Added “' + term + '” to your wishlist');
-  } catch (e) {
-    notify(e.message || 'Could not add it', {kind: 'problem'});
-  }
-}
-
-// ── Results, inline branches and selection ──
+// ── Selecting ──
 
 function selectionToggle(it, checked) {
   SR.selecting = true;
-  SR.scrolled = true;
   if (checked) SR.picked.set(resultKey(it), it);
   else SR.picked.delete(resultKey(it));
-  drawSearch(app.S);
+  draw();
 }
 
 function endSelection() {
   SR.selecting = false;
   SR.picked.clear();
-  drawSearch(app.S);
+  draw();
 }
+
+function drawSelection(rows) {
+  const bar = $('searchSelection');
+  bar.hidden = !SR.selecting;
+  bar.classList.toggle('show', SR.selecting);
+  if (!SR.selecting) return;
+  const get = btn('Get selected', () => openGet([...SR.picked.values()], queued => {
+    for (const it of queued) SR.picked.delete(resultKey(it));
+    if (!SR.picked.size) endSelection();
+  }), 'primary small', 'down');
+  get.disabled = !SR.picked.size;
+  fill(bar, el('button', {class: 'ghost icon', title: 'Cancel selection', 'aria-label': 'Cancel selection', onclick: endSelection}, icon('x')),
+    el('b', {role: 'status'}, SR.picked.size + ' selected'),
+    btn('Select all', () => { for (const it of rows) SR.picked.set(resultKey(it), it); draw(); }, 'ghost small'), get);
+}
+
+// ── Drawing a result ──
 
 function availability(peer) {
   if (peer.offline || peer.online === false) return ['offline', 'Offline'];
@@ -1024,108 +556,95 @@ function choosePeer(it, reopen) {
         btn(peer === sourceChoice(it) ? 'Selected' : 'Use this source', () => {
           SR.sourceChoices.set(resultKey(it), peer.username);
           sheet.close();
-          drawSearch(app.S);
+          if (SR.expanded.has(resultKey(it))) loadFolder(it);
+          draw();
           reopen();
         }, 'ghost'));
     }))});
 }
 
 function resultDetails(it, parent) {
-  const soulseek = resultSource(it) === 'soulseek';
   const peer = sourceChoice(it);
   const files = filesFor(it, peer);
   const duration = files.reduce((total, file) => total + (file.lengthSeconds || 0), 0) || it.duration;
-  const transfer = soulseek ? transferFor(it, parent) : null;
-  const {tier, device} = downloadOptions(resultSource(it));
+  const transfer = transferFor(it, parent);
+  const {tier, device} = downloadOptions();
   const branch = resultKind(it) !== 'track';
   const action = (label, symbol, run) => btn(label, run, 'ghost search-menu-row', symbol);
   const sheet = openSheet({title: branch ? 'Folder details' : 'Track details', subtitle: resultTitle(it),
     body: el('div', {class: 'stack'},
       el('div', {class: 'card'}, el('b', {}, resultTitle(it)),
         el('p', {class: 'small mute'}, [it.ui_subtitle || it.artist, it.size ? size(it.size) : null, duration ? mmss(duration) : null].filter(Boolean).join(' · ')),
-        el('div', {class: 'row'}, formatBadge(it), soulseek ? el('span', {class: 'small mute'}, `${sourceEntries(it).length} source${sourceEntries(it).length === 1 ? '' : 's'} · ${peer.username}`) : null)),
+        el('div', {class: 'row'}, formatBadge(it), el('span', {class: 'small mute'}, `${sourceEntries(it).length} source${sourceEntries(it).length === 1 ? '' : 's'} · ${peer.username}`))),
       el('div', {class: 'stack search-menu'},
-        action(getLabel(tier, device), 'down', () => { sheet.close(); openGet([it]); }),
-        soulseek && sourceEntries(it).length > 1 ? action('Choose source…', 'user', () => { sheet.close(); choosePeer(it, () => resultDetails(it, parent)); }) : null,
+        action(getLabel(tier, device, branch ? 'Get album' : 'Get'), 'down', () => { sheet.close(); openGet([it]); }),
+        sourceEntries(it).length > 1 ? action('Choose source…', 'user', () => { sheet.close(); choosePeer(it, () => resultDetails(it, parent)); }) : null,
         recoveryButton(transfer),
-        soulseek && slskCan(app.S, 'soulseek.wishlist_add') ? action('Save to wishlist', 'list', () => saveToWishlist(resultTitle(it))) : null,
+        slskCan('soulseek.wishlist_add') ? action('Save to wishlist', 'list', () => saveToWishlist(resultTitle(it))) : null,
         action('Select', 'check', () => { sheet.close(); selectionToggle(it, true); })))});
 }
 
-function renderResult(it, parent = null) {
-  const key = resultKey(it);
-  const title = resultTitle(it);
-  const soulseek = resultSource(it) === 'soulseek';
-  const kind = resultKind(it);
-  const branch = kind !== 'track';
-  const open = branch && SR.expanded.has(key);
-  const selected = SR.selecting && SR.picked.has(key);
-  const peer = sourceChoice(it);
-  const transfer = soulseek ? transferFor(it, parent) : null;
-  const message = transferMessage(transfer);
-  const progress = transfer?.state === 'transferring' ? Math.round(100 * (transfer.bytes || 0) / (transfer.size || 1)) : null;
-  const [presence, presenceLabel] = availability(peer);
-  const sourceCount = it.source_count || sourceEntries(it).length;
-  const sourcesFact = soulseek ? `${sourceCount} ${sourceCount === 1 ? 'source' : 'sources'}` : null;
-  const facts = soulseek && branch
-    ? [it.ui_subtitle || it.artist, (it.num_tracks ?? it.files?.length ?? 0) + ' files', sourcesFact, it.incomplete ? 'Incomplete' : null]
-    : [it.ui_subtitle || it.artist, !soulseek && it.album !== it.ui_subtitle ? it.album : null, branch ? yearOf(it) || null : null, !parent ? sourcesFact : null];
-  if (soulseek && parent && it.file) facts.push(...fileSpecs(it.file).slice(-2));
-  const label = el('span', {class: 'grow', style: 'min-width:0'}, el('b', {class: 'search-line search-title ell', title}, title),
-    el('span', {class: 'search-line search-sub ell ' + (message.tone === 'problem' ? 'problem' : 'mute')}, message.line || facts.filter(Boolean).join(' · ')));
-  const details = () => resultDetails(it, parent);
-  const row = el('div', {class: ['search-result', open && 'open', selected && 'selected', message.tone === 'problem' && 'problem'].filter(Boolean).join(' '),
-    'data-result': key, oncontextmenu: kind !== 'artist' ? e => { e.preventDefault(); details(); } : null},
-    SR.selecting && kind !== 'artist' ? el('input', {type: 'checkbox', checked: selected, 'aria-label': 'Select ' + title, onchange: e => selectionToggle(it, e.target.checked)}) : null,
-    branch ? el('button', {class: 'ghost search-toggle', 'aria-expanded': String(open), onclick: () => toggleBranch(it)},
-      icon(kind === 'artist' ? 'user' : 'disc'), label, el('span', {class: 'chevron'}, icon('chev')))
-      : [!SR.selecting ? formatBadge(it) || icon('note') : null, label],
-    !SR.selecting ? el('div', {class: 'row search-end'},
-      it.is_in_library || it.owned_badge ? el('span', {class: 'search-owned', title: it.owned_badge || 'In your library', 'aria-label': it.owned_badge || 'In your library'}, icon('check')) : null,
-      soulseek ? el('span', {class: 'dot ' + presence, title: presenceLabel, role: 'img', 'aria-label': presenceLabel}) : null,
-      recoveryButton(transfer),
-      !branch && progress !== null ? el('button', {class: 'search-progress-ring', style: '--progress:' + Math.max(0, Math.min(progress, 100)) + '%',
-        'aria-label': `Download progress, ${progress}%`, title: progress + '%', onclick: openDownloads}, icon('down')) : null,
-      !branch && progress === null && message.tone !== 'problem' ? el('button', {class: 'ghost icon', title: 'Get ' + title, 'aria-label': 'Get ' + title, onclick: () => openGet([it])}, icon('down')) : null,
-      kind !== 'artist' ? el('button', {class: 'ghost icon', title: 'More for ' + title, 'aria-label': 'More for ' + title, onclick: details}, icon('more')) : null) : null);
-  if (!branch) return row;
-  const children = open ? (soulseek ? {rows: it.files || []} : SR.children.get(key)) : null;
-  const {tier, device} = downloadOptions(resultSource(it));
-  return el('div', {class: 'search-branch' + (open ? ' open' : ''), 'data-branch': key}, row,
-    el('div', {class: 'search-children-wrap'},
-      el('div', {class: 'search-children'},
-        open ? [
-          children?.loading ? empty('disc', 'Loading ' + (kind === 'album' ? 'tracks' : 'albums') + '…', '') : null,
-          children?.rows?.length ? children.rows.map(child => renderResult(child, it))
-            : !children?.loading ? empty('disc', children ? 'No results returned' : 'Could not load this list', '') : null,
-          kind === 'album' && !SR.selecting ? el('div', {class: 'search-get'}, btn(getLabel(tier, device), () => openGet([it]), 'primary small', 'down')) : null,
-        ] : null)));
+function facts(it, parent) {
+  const branch = resultKind(it) !== 'track';
+  const sources = it.source_count || sourceEntries(it).length;
+  const from = parent ? null : sources + (sources === 1 ? ' source' : ' sources');
+  if (!branch) return [parent ? null : it.ui_subtitle || it.artist, ...(it.file ? fileSpecs(it.file).slice(1) : []), from];
+  const F = wholeFolder(it), n = matchedRows(it, sourceChoice(it)).length;
+  return [it.ui_subtitle || it.artist, F?.files ? songs(F.files.length) : songs(n).replace(' ', ' matching '), from,
+    // With one or two matches the numbers missing say nothing about the album.
+    !F?.files && it.incomplete && n > 2 ? 'Incomplete' : null];
 }
 
-// Keyed list reconciliation (F8): unchanged rows keep their DOM node across
-// state ticks so hover, focus and text selection never flicker.
-function resultSignature(it) {
-  const key = resultKey(it);
-  const soulseek = resultSource(it) === 'soulseek';
-  const kind = resultKind(it);
-  const open = kind !== 'track' && SR.expanded.has(key);
-  const peer = sourceChoice(it);
-  const transfer = soulseek ? transferFor(it, null) : null;
-  const progress = transfer?.state === 'transferring' ? Math.round(100 * (transfer.bytes || 0) / (transfer.size || 1)) : '';
-  const ch = open ? (soulseek ? (it.files || []) : SR.children.get(key)) : null;
-  const childSig = open
-    ? (ch?.loading ? 'L' : String(ch?.rows?.length ?? (Array.isArray(ch) ? ch.length : 0)))
-      + (soulseek && it.files ? ':' + it.files.map(f => {
-          const ft = transferFor(f, it);
-          return ft ? ft.state + ':' + (ft.bytes || 0) : '';
-        }).join(',') : '')
-    : '';
-  return [
-    key, resultTitle(it), it.source_count || 0, it.is_in_library ? 1 : 0,
-    open ? 1 : 0, SR.selecting ? (SR.picked.has(key) ? 2 : 1) : 0,
-    peer?.username || '', peer?.free_slot ? 1 : 0, peer?.queue_length || 0,
-    transfer?.state || '', progress, childSig,
-  ].join('|');
+function renderResult(it, parent = null) {
+  const key = resultKey(it), title = resultTitle(it);
+  const branch = resultKind(it) !== 'track';
+  const open = branch && SR.expanded.has(key);
+  const selected = SR.selecting && SR.picked.has(key);
+  const transfer = transferFor(it, parent);
+  const message = transferMessage(transfer);
+  const problem = message.tone === 'problem';
+  const progress = transfer?.state === 'transferring' ? Math.max(0, Math.min(100, Math.round(100 * (transfer.bytes || 0) / (transfer.size || 1)))) : null;
+  const [presence, presenceLabel] = availability(sourceChoice(it));
+  const label = el('span', {class: 'grow', style: 'min-width:0'}, el('b', {class: 'search-line search-title ell', title}, title),
+    el('span', {class: 'search-line search-sub ell ' + (problem ? 'problem' : 'mute')}, message.line || facts(it, parent).filter(Boolean).join(' · ')));
+  const details = () => resultDetails(it, parent);
+  const badge = formatBadge(it) || icon(branch ? 'disc' : 'note');
+  const row = el('div', {class: ['search-result', open && 'open', selected && 'selected', problem && 'problem'].filter(Boolean).join(' '),
+    'data-result': key, oncontextmenu: e => { e.preventDefault(); details(); }},
+    SR.selecting ? el('input', {type: 'checkbox', checked: selected, 'aria-label': 'Select ' + title, onchange: e => selectionToggle(it, e.target.checked)}) : null,
+    branch ? el('button', {class: 'ghost search-toggle', 'aria-expanded': String(open), onclick: () => toggleBranch(it)}, badge, label, el('span', {class: 'chevron'}, icon('chev')))
+      : [badge, label],
+    !SR.selecting ? el('div', {class: 'row search-end'},
+      it.is_in_library || it.owned_badge ? el('span', {class: 'search-owned', title: it.owned_badge || 'In your library', 'aria-label': it.owned_badge || 'In your library'}, icon('check')) : null,
+      parent ? null : el('span', {class: 'dot ' + presence, title: presenceLabel, role: 'img', 'aria-label': presenceLabel}),
+      recoveryButton(transfer),
+      !branch && progress !== null ? el('button', {class: 'search-progress-ring', style: '--progress:' + progress + '%',
+        'aria-label': `Download progress, ${progress}%`, title: progress + '%', onclick: () => go('downloads')}, icon('down')) : null,
+      !branch && progress === null && !problem ? el('button', {class: 'ghost icon', title: 'Get ' + title, 'aria-label': 'Get ' + title, onclick: () => openGet([it])}, icon('down')) : null,
+      el('button', {class: 'ghost icon', title: 'More for ' + title, 'aria-label': 'More for ' + title, onclick: details}, icon('more'))) : null);
+  if (!branch) return row;
+  const F = wholeFolder(it);
+  const {tier, device} = downloadOptions();
+  return el('div', {class: 'search-branch' + (open ? ' open' : ''), 'data-branch': key}, row,
+    el('div', {class: 'search-children-wrap'},
+      el('div', {class: 'search-children'}, open ? [
+        F?.state === 'loading' ? el('div', {class: 'search-folder-note small mute', role: 'status'}, 'Reading the whole folder from ' + sourceChoice(it).username + '…') : null,
+        F?.state === 'failed' ? el('div', {class: 'search-folder-note small mute'}, F.why + ' These are the songs that matched. ', btn('Try again', () => loadFolder(it), 'ghost small')) : null,
+        ...childRows(it).map(child => renderResult(child, it)),
+        !SR.selecting ? el('div', {class: 'search-get'}, btn(getLabel(tier, device, 'Get album'), () => openGet([it]), 'primary small', 'down')) : null,
+      ] : null)));
+}
+
+// Rows that look the same keep their place in the page, so hover, focus and
+// scrolling never jump. Everything renderResult shows is in here.
+function resultSignature(it, parent = null) {
+  const key = resultKey(it), open = SR.expanded.has(key);
+  const transfer = transferFor(it, parent), message = transferMessage(transfer), F = resultKind(it) !== 'track' ? wholeFolder(it) : null;
+  const {tier, device} = downloadOptions();
+  return JSON.stringify([key, resultTitle(it), facts(it, parent), formatBadge(it)?.textContent, it.is_in_library, it.owned_badge,
+    SR.selecting ? (SR.picked.has(key) ? 2 : 1) : 0, sourceChoice(it).username, availability(sourceChoice(it)), it.source_count,
+    transfer && [transfer.id, transfer.state, transfer.bytes, message.line, message.actionLabel],
+    open && [F?.state, tier.key, device && deviceName(device), childRows(it).map(child => resultSignature(child, it))]]);
 }
 
 function syncChildren(parent, kids) {
@@ -1183,54 +702,41 @@ function reconcileResultCard(existingCard, list, capKey) {
   return card;
 }
 
-function drawSelection(rows) {
-  const bar = $('searchSelection');
-  bar.hidden = !SR.selecting;
-  bar.classList.toggle('show', SR.selecting);
-  if (!SR.selecting) return;
-  const all = rows.filter(it => resultKind(it) !== 'artist');
-  const get = btn('Get selected', () => openGet([...SR.picked.values()], queued => {
-    for (const it of queued) SR.picked.delete(resultKey(it));
-    if (!SR.picked.size) endSelection();
-  }), 'primary small', 'down');
-  get.disabled = !SR.picked.size;
-  fill(bar, el('button', {class: 'ghost icon', title: 'Cancel selection', 'aria-label': 'Cancel selection', onclick: endSelection}, icon('x')),
-    el('b', {role: 'status'}, SR.picked.size + ' selected'),
-    btn('Select all', () => { for (const it of all) SR.picked.set(resultKey(it), it); drawSearch(app.S); }, 'ghost small'), get);
-}
+// Reveal-on-scroll (F10): no "Show more" button and no remaining count.
+const SHOW_STEP = 200;
+const revealObserver = typeof IntersectionObserver !== 'undefined'
+  ? new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const key = entry.target.dataset.revealKey;
+        if (!key) continue;
+        revealObserver.unobserve(entry.target);
+        SR.showN[key] = (SR.showN[key] || SHOW_STEP) + SHOW_STEP;
+        draw();
+      }
+    }, {rootMargin: '240px'})
+  : null;
 
-// ── Refine bar (static controls, so typing in the filter never loses focus) ──
+// ── Drawing the page ──
 
-function syncRefineBar() {
-  const src = SR.source;
-  const slsk = src === 'soulseek';
-  const show = external(src) && !!SR.q.trim() && !!(SR.rowsFor || SR.searchId);
-  $('searchActions').hidden = !show;
+// The controls stay in the page, so typing in a filter never loses focus.
+function syncControls() {
+  const show = !!SR.rowsFor;
   $('searchViewBar').hidden = !show;
   $('searchRefine').hidden = !show || !SR.filtersOpen;
   if (!show) return;
-  const r = rf();
-  if (SR.sortFor !== src) {
-    SR.sortFor = src;
-    $('searchSort').replaceChildren(...SORTS.soulseek.map(([v, l]) => el('option', {value: v}, l)));
-  }
-  $('searchSort').value = r.sort;
-  $('searchOwnedWrap').hidden = false;
-  $('searchHideOwned').checked = !!r.hideOwned;
-  for (const id of ['slskView', 'slskFormat', 'slskMinBr', 'slskLosslessWrap', 'slskFreeWrap']) $(id).hidden = !slsk;
-  const viewBar = $('slskView');
-  for (const control of viewBar.children) {
-    const active = control.dataset.v === rowsView();
+  $('searchSort').value = RF.sort;
+  $('searchHideOwned').checked = !!RF.hideOwned;
+  for (const control of $('slskView').children) {
+    const active = control.dataset.v === wantedView();
     control.classList.toggle('on', active);
     control.setAttribute('aria-pressed', String(active));
   }
-  if (slsk) {
-    $('slskFormat').value = r.format || '';
-    $('slskMinBr').value = String(r.minBr || 0);
-    $('slskLossless').checked = !!r.lossless;
-    $('slskFree').checked = !!r.freeSlot;
-  }
-  $('searchSelect').hidden = !currentRows()?.shown;
+  $('slskFormat').value = RF.format || '';
+  $('slskMinBr').value = String(RF.minBr || 0);
+  $('slskLossless').checked = !!RF.lossless;
+  $('slskFree').checked = !!RF.freeSlot;
+  $('searchSelect').hidden = !SR.rows?.shown;
   $('searchSelect').textContent = SR.selecting ? 'Done selecting' : 'Select';
   $('searchFilters').setAttribute('aria-expanded', String(SR.filtersOpen));
   $('searchFilterCount').textContent = filterCount() || '';
@@ -1238,229 +744,26 @@ function syncRefineBar() {
 }
 
 function clearRefine() {
-  const r = rf();
   SR.filterText = '';
   $('searchFilter').value = '';
-  Object.assign(r, {sort: 'relevance', hideOwned: false, lossless: false, freeSlot: false, format: '', minBr: 0});
+  Object.assign(RF, {...RF_DEFAULT, view: RF.view});
   saveRf();
-  refreshRows();
-}
-
-function progressBanner(text, onStop, fraction) {
-  return el('div', {class: 'search-banner'},
-    onStop ? el('div', {class: 'bar ' + (fraction == null ? 'indet' : ''), 'aria-hidden': 'true'},
-      el('i', {style: fraction == null ? null : 'width:' + Math.round(fraction * 100) + '%'})) : null,
-    el('div', {class: 'row between'}, el('span', {class: 'small mute', role: 'status'}, text),
-      onStop ? btn('Stop', onStop, 'ghost small') : null));
+  draw();
+  loadRows();
 }
 
 function drawProgress() {
-  const progress = $('searchProgress');
-  const children = [];
-  const rows = currentRows();
-  const responses = rows?.responses || 0;
-  const files = rows?.files || 0;
-  const people = `${responses} ${responses === 1 ? 'person' : 'people'}`;
-  if (SR.searchId) {
-    const text = SR.source === 'soulseek'
-      ? `Asking Soulseek… ${people}, ${files} ${files === 1 ? 'file' : 'files'}` : SR.onlineStage;
-    children.push(progressBanner(text, stopSearch));
-  } else if (SR.source === 'soulseek' && SR.finished && rows) {
-    children.push(progressBanner(`Done — ${people} answered`));
-  }
-  progress.hidden = !children.length || !SR.q.trim();
-  fill(progress, children);
-}
-
-function capsuleProgress(activeJobs) {
-  const cur = (SR.downloads?.jobs || []).find(j => j.state === 'downloading' && typeof j.percent === 'number' && j.percent >= 0);
-  if (cur) return Math.max(0, Math.min(100, Math.round(cur.percent)));
-  const tr = (slskSt()?.transfers || []).filter(t => t.state === 'transferring' && t.size > 0);
-  if (tr.length) {
-    const avg = tr.reduce((a, t) => a + Math.min(1, (t.bytes || 0) / t.size), 0) / tr.length;
-    return Math.round(avg * 100);
-  }
-  const rem = activeJobs.filter(j => j.phase === 'transferring' && j.items?.length);
-  if (rem.length) {
-    let done = 0, total = 0;
-    for (const j of rem) {
-      total += j.items.length;
-      done += (j.progress?.items || []).filter(i => i.state === 'done').length;
-    }
-    if (total > 0) return Math.round((done / total) * 100);
-  }
-  return null;
-}
-
-function drawSearchBarStatus(s) {
-  const slskBtn = $('slskStatusBtn');
-  const dlBtn = $('homeDownloadsBtn');
-  if (!slskBtn || !dlBtn) return;
-  const src = SR.source;
-  const slsk = slskSt();
-  const slskUp = !!(slsk && (slsk.connected || slsk.phase === 'connecting' || slsk.phase === 'draining'));
-
-  const jobs = addressedJobs();
-  const localIds = new Set(jobs.map(job => job.jobId));
-  const activeJobs = jobs.filter(addressedActive);
-  const stateJobs = (s?.download_jobs || []).filter(job => !localIds.has(job.jobId));
-  const stateActive = stateJobs.filter(job => job.phase && !['done', 'failed', 'cancelled'].includes(job.phase)).length;
-  const subJobs = (SR.downloads?.jobs || []).filter(job => !localIds.has(job.jobId));
-  const subIds = new Set(subJobs.map(job => job.jobId));
-  const failures = [
-    ...jobs,
-    ...(slsk?.transfers || []),
-    ...subJobs,
-    ...stateJobs.filter(job => !subIds.has(job.jobId)),
-  ].filter(it => !SR.dismissals.has(it.id) && transferMessage(it).tone === 'problem').length;
-  const active = Math.max(
-    activeJobs.length + (SR.downloads?.activeCount || 0) + (slsk?.activeCount || 0) + (slsk?.waitingCount || 0),
-    stateActive,
-  );
-
-  if (SR.capPrevActive > 0 && active === 0 && failures <= SR.capSeenFailures) {
-    if (SR.capDoneTimer) clearTimeout(SR.capDoneTimer);
-    SR.capJustDone = true;
-    SR.capDoneTimer = setTimeout(() => {
-      SR.capJustDone = false;
-      SR.capDoneTimer = null;
-      if (app.S) drawSearchBarStatus(app.S);
-    }, 3000);
-  } else if (active > 0 && SR.capJustDone) {
-    if (SR.capDoneTimer) { clearTimeout(SR.capDoneTimer); SR.capDoneTimer = null; }
-    SR.capJustDone = false;
-  }
-  SR.capPrevActive = active;
-
-  const unseenFailed = Math.max(0, failures - SR.capSeenFailures);
-  const rightMode = active > 0 ? 'active' : unseenFailed > 0 ? 'failed' : SR.capJustDone ? 'done' : 'hidden';
-
-  // Soulseek status pill: shown when Soulseek is selected or currently up.
-  slskBtn.hidden = !(src === 'soulseek' || slskUp);
-  if (!slskBtn.hidden) {
-    const dot = $('slskStatusDot');
-    const txt = $('slskStatusText');
-    dot.className = 'dot' + (slsk?.connected ? ' on' : slskUp ? ' warn' : '');
-    txt.textContent = slsk?.connected
-      ? 'Soulseek · Online'
-      : slsk?.phase === 'draining'
-      ? 'Soulseek · Finishing'
-      : slsk?.phase === 'connecting'
-      ? 'Soulseek · Connecting'
-      : 'Soulseek · Offline';
-    slskBtn.onclick = () => openSession(app.S || s);
-  }
-
-  // Downloads button: shown when an external source is active, Soulseek is on,
-  // or any download is active, recently finished, or failed.
-  dlBtn.hidden = !(external(src) || slskUp || rightMode !== 'hidden');
-  if (!dlBtn.hidden) {
-    const pct = rightMode === 'active' ? capsuleProgress(activeJobs) : null;
-    const badgeText = rightMode === 'active'
-      ? (pct !== null ? `${active} · ${pct}%` : String(active))
-      : rightMode === 'done'
-      ? 'Done'
-      : rightMode === 'failed'
-      ? `${unseenFailed} failed`
-      : '';
-    dlBtn.className = 'ghost dl-row-btn' + (rightMode === 'active' ? ' active' : rightMode === 'done' ? ' ok' : rightMode === 'failed' ? ' bad' : '');
-    $('homeDlLabel').textContent = 'Downloads';
-    const b = $('homeDlBadge');
-    b.textContent = badgeText;
-    b.className = 'count' + (rightMode === 'active' ? ' acc' : rightMode === 'failed' ? ' bad' : '');
-    dlBtn.onclick = () => {
-      SR.capSeenFailures = failures;
-      if (SR.capDoneTimer) { clearTimeout(SR.capDoneTimer); SR.capDoneTimer = null; }
-      SR.capJustDone = false;
-      go('downloads');
-    };
-  }
-}
-
-// ── Drawing ──
-
-function exitLocalSearch() {
-  SR.q = '';
-  SR.localSubmitted = false;
-  SR.localRows = [];
-  if ($('searchQ')) $('searchQ').value = '';
-  if (app.S) drawSearch(app.S);
-}
-
-function drawSearch(s) {
-  const src = SR.source;
-  const searching = !!SR.searchId;
-
-  // Update controls bar visibility
-  $('searchGo').hidden = src === 'local' || searching;
-  $('searchQ').placeholder = src === 'local'
-    ? 'Search your library, or jump to a page or setting…'
-    : 'Search ' + SOURCES[src].name + (slskVia() === 'mac' ? '…' : ' through the phone…');
-  syncRefineBar();
-  const data = currentRows();
-  const rows = visibleRows(data);
-  const engaged = external(src) && !!SR.q.trim() && !!(SR.rowsFor || SR.searchId || SR.onlineError);
-  const hiddenByFilters = engaged && data && rows.length > 0 ? Math.max(0, (data.total || 0) - (data.shown ?? rows.length)) : 0;
-  const hiddenBar = $('searchHidden');
-  hiddenBar.hidden = !hiddenByFilters;
-  if (hiddenByFilters) {
-    fill(hiddenBar,
-      el('button', {class: 'ghost small', type: 'button', onclick: () => { SR.filtersOpen = true; syncRefineBar(); }},
-        'Filters hide ' + hiddenByFilters.toLocaleString()),
-      el('span', {class: 'mute'}, '·'),
-      el('button', {class: 'ghost small', type: 'button', onclick: clearRefine}, 'Clear'));
-  }
-  drawProgress();
-  drawSelection(engaged ? rows : []);
-  drawSearchBarStatus(s);
-
-  const searchOpen = external(src) || SR.localSubmitted;
-  if ($('homeShelves')) $('homeShelves').hidden = searchOpen;
-  $('searchBody').hidden = !searchOpen;
-
-  // Local mirror search (when explicitly submitted from omni / searchOnline)
-  if (src === 'local') {
-    if (!SR.localSubmitted || !SR.q.trim()) {
-      fill('searchBody');
-      return;
-    }
-    if (!s || !s.library || !s.library.known) {
-      fill('searchBody', el('div', {class: 'card'},
-        empty('search', 'Library mirror is empty', 'Connect the phone once so this computer copies its catalogue.'),
-        el('div', {class: 'row', style: 'justify-content:center;padding-bottom:12px'}, btn('Back to Home', exitLocalSearch, 'ghost'))));
-      return;
-    }
-    if (!SR.localRows.length) {
-      fill('searchBody', el('div', {class: 'card'},
-        empty('search', 'Nothing in your library matches', 'To look on Soulseek, pick it on the glass at the left of the search box.'),
-        el('div', {class: 'row', style: 'justify-content:center;padding-bottom:12px'}, btn('Back to Home', exitLocalSearch, 'ghost'))));
-      return;
-    }
-    const paths = SR.localRows.map(t => t.p);
-    fill('searchBody', el('div', {class: 'card'},
-      el('div', {class: 'head'},
-        el('h2', {}, nTracks(SR.localRows.length) + ' in library'),
-        el('div', {class: 'right'},
-          btn('Back to Home', exitLocalSearch, 'ghost'),
-          btn('Show in Library', () => app.libSearch(SR.q.trim()), 'ghost', 'list'),
-          btn('Play all', () => app.playPaths(paths, 0, 'search results'), 'primary', 'play'),
-        ),
-      ),
-      el('div', {class: 'list search-local-list'}, capped(SR.localRows, 'local', (t, i) =>
-        item('', 'note', t.t || t.p.split('/').pop(),
-          [t.a, t.al, t.f ? t.f.toUpperCase() : null, t.d ? mmss(t.d) : null].filter(Boolean).join(' · '),
-          btn('Play', () => app.playPaths(paths, i, '“' + (t.t || 'Track') + '”'), 'ghost', 'play'),
-          more(b => [
-            ...app.queueItems([t.p], '“' + (t.t || 'It') + '”'),
-            {label: 'Add to playlist…', icon: 'addpl', run: () => app.addToPlaylist(b, [t.p], '“' + (t.t || 'It') + '”')},
-            {label: 'Edit…', icon: 'file', run: () => openEdit('song', {ref: t.p})},
-          ], 'More for ' + (t.t || 'track'))),
-      )),
-    ));
-    return;
-  }
-
-  drawSoulseek(s, searching);
+  const box = $('searchProgress');
+  const n = SR.rows?.responses || 0, files = SR.rows?.files || 0;
+  const people = n.toLocaleString() + (n === 1 ? ' person' : ' people'), found = files.toLocaleString() + (files === 1 ? ' file' : ' files');
+  const text = SK.stage || SR.reading || (SR.searchId ? (n ? `Asking Soulseek… ${people}, ${found}` : 'Asking Soulseek…')
+    : SR.rows ? `${SR.stopped ? 'Stopped' : 'Done'} — ${people} answered` : '');
+  const busy = !!(SK.stage || SR.reading || SR.searchId);
+  box.hidden = !text;
+  fill(box, text ? el('div', {class: 'search-banner' + (busy ? ' busy' : '')},
+    busy ? el('div', {class: 'bar indet', 'aria-hidden': 'true'}, el('i', {})) : null,
+    el('div', {class: 'row between'}, el('span', {class: 'small mute', role: 'status'}, text),
+      SR.searchId ? btn('Stop', stopSearch, 'ghost small') : null)) : null);
 }
 
 function resultEmpty(symbol, title, text, action) {
@@ -1468,111 +771,97 @@ function resultEmpty(symbol, title, text, action) {
     action ? el('div', {class: 'row', style: 'justify-content:center'}, action) : null);
 }
 
-function filteredEmpty() {
-  return resultEmpty('sliders', 'No results match these filters.', 'Clear the filters to see the original matches.',
-    btn('Clear filters', clearRefine, 'primary small'));
+function drawPage() {
+  drawStatusButton($('slskStatusBtn'));
+  drawDownloadsButtons(app.S);
+  syncControls();
+  drawProgress();
+  const rows = visibleRows();
+  const hidden = SR.rows && rows.length ? Math.max(0, (SR.rows.total || 0) - (SR.rows.shown ?? rows.length)) : 0;
+  $('searchHidden').hidden = !hidden;
+  if (hidden) fill('searchHidden',
+    el('button', {class: 'ghost small', type: 'button', onclick: () => { SR.filtersOpen = true; draw(); }}, 'Filters hide ' + hidden.toLocaleString()),
+    el('span', {class: 'mute'}, '·'),
+    el('button', {class: 'ghost small', type: 'button', onclick: clearRefine}, 'Clear'));
+  drawSelection(rows);
+  syncChildren($('searchBody'), bodyParts(rows));
 }
 
-function sessionControls(s) {
-  const st = slskSt() || {phase: 'offline', connected: false, enabled: false};
-  const phaseTone = st.phase === 'online' ? 'acc' : st.phase === 'draining' || st.phase === 'connecting' ? 'warn' : '';
-  const mac = slskVia() === 'mac';
-  const phaseLabel = {
-    online: 'Soulseek is online ' + (mac ? 'on this Mac, through its VPN' : 'through your phone VPN'),
-    connecting: 'Connecting to Soulseek ' + (mac ? 'on this Mac…' : 'through your phone VPN…'),
-    draining: 'Soulseek is draining active downloads before going offline',
-    offline: mac ? 'Soulseek is offline on this Mac' : st.enabled ? 'Soulseek is offline' : 'Soulseek is turned off in Phone Settings',
-  }[st.phase] || 'Soulseek: ' + st.phase;
-  const wishLabel = 'Wishlist' + (st.wishlistNewHits ? ' (' + st.wishlistNewHits + ' new)' : st.wishlistCount ? ' (' + st.wishlistCount + ')' : '');
-  const shareLine = st.shareScanning ? 'Scanning the share folder…'
-    : st.shareFiles != null ? 'Sharing ' + st.shareFiles.toLocaleString() + ' file' + (st.shareFiles === 1 ? '' : 's') + '.' : '';
-  return [notice(phaseTone, st.connected ? 'wave' : 'lock',
-    el('div', {}, el('b', {}, phaseLabel),
-      el('div', {class: 'tiny mute'}, st.note || (mac
-        ? (st.enabled === false ? 'Add the Soulseek login in Settings → Logins. ' : '') + 'Online only while you search or a download runs; it logs out by itself.'
-        : 'The phone enforces the VPN check and keeps its foreground notification visible while online. Peer chat stays on the phone.')),
-      shareLine ? el('div', {class: 'tiny mute'}, shareLine) : null),
-    slskCan(s, 'soulseek.wishlist') ? btn(wishLabel, openWishlist, 'ghost', 'list') : null,
-    slskCan(s, 'soulseek.share_rescan') ? btn(st.shareScanning ? 'Scanning…' : 'Rescan share', rescanShare, 'ghost', 'refresh') : null,
-    st.connected ? btn('Go offline', () => soulseekToggle(false), 'danger') : btn('Go online', () => soulseekToggle(true), 'primary')),
-  st.connected && slskCan(s, 'soulseek.stay_online') ? el('div', {class: 'card', style: 'margin-top:12px'},
-    el('label', {class: 'row between', style: 'gap:12px;cursor:pointer'},
-      el('div', {}, el('b', {class: 'small'}, 'Stay online when I leave'),
-        el('div', {class: 'tiny mute'}, st.stayOnline && st.stayOnlineUntilMs
-          ? 'On until ' + new Date(st.stayOnlineUntilMs).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) + '. The phone reminds you every 15 minutes.'
-          : 'Off: half a minute after you leave Mai-An on the phone it disconnects, or once the files that are moving finish.')),
-      el('span', {class: 'switch'}, el('input', {type: 'checkbox', checked: !!st.stayOnline, onchange: e => setStayOnline(e.target.checked)}), el('span', {})))) : null];
-}
-
-function openSession(s) {
-  SR.sessionSheet = openSheet({title: 'Soulseek', body: sessionControls(s), onClose: () => { SR.sessionSheet = null; }});
-}
-
-function drawSoulseek(s, searching) {
-  if (!slskCan(s, 'soulseek.state')) {
-    const why = slskHere().unavailable;
-    fill('searchBody', el('div', {class: 'card'}, phoneAway(s, 'Phone is offline', (why ? why + ' ' : '') + 'Connect the phone to control Soulseek and search peers.', 'search')));
-    return;
-  }
-  if (!SR.q.trim()) {
-    fill('searchBody', ...sessionControls(s), recentSearchCard(), el('div', {class: 'card', style: 'margin-top:12px'},
-      empty('search', 'Search the Soulseek network', 'Type an artist, album, or track and press Enter. Results stream live from peers.')));
-    return;
-  }
-  const data = currentRows();
-  const rows = visibleRows(data);
+function bodyParts(rows) {
   const kids = [];
-  if (SR.onlineError) kids.push(notice('bad', 'alert', SR.onlineError));
-  if (SR.rowsFor && !slskCan(s, 'search.rows')) kids.push(updatePhoneNotice());
-  if (SR.better && data) {
-    kids.push(el('div', {class: 'card row between search-better'}, el('strong', {class: 'row'}, icon('spark'),
-      `${SR.better} better ${SR.better === 1 ? 'match' : 'matches'}`), btn('Show', showBetter, 'ghost small')));
+  if (SR.error) kids.push(notice('bad', 'alert', SR.error));
+  if (SR.rowsError) kids.push(notice('bad', 'alert', SR.rowsError, btn('Try again', loadRows, 'ghost small')));
+  if (!SR.rowsFor) {
+    if (!slskCan('soulseek.state')) {
+      const why = unavailableHere();
+      return [el('div', {class: 'card'}, phoneAway(app.S, 'Soulseek can’t run here now', (why ? why + ' ' : '') + 'Connect the phone to search through it.', 'search'))];
+    }
+    return [...kids, landing()];
   }
+  if (!slskCan('search.rows')) return [...kids, notice('warn', 'alert', 'Update Mai-An on the phone to see its results here.')];
+  if (SR.better) kids.push(el('div', {class: 'card row between search-better'}, el('strong', {class: 'row'}, icon('spark'),
+    `${SR.better} better ${SR.better === 1 ? 'match' : 'matches'}`), btn('Show', showBetter, 'ghost small')));
   if (rows.length) {
-    const capKey = rowsView();
-    const existing = $('searchBody').querySelector(`[data-keyed-list="${capKey}"]`);
-    kids.push(reconcileResultCard(existing, rows, capKey));
+    const view = SR.rows.view;
+    kids.push(reconcileResultCard($('searchBody').querySelector(`[data-keyed-list="${view}"]`), rows, view));
+  } else if (SR.rows?.total) {
+    kids.push(resultEmpty('sliders', 'No results match these filters.', '', btn('Clear filters', clearRefine, 'primary small')));
+  } else if (SR.rows && !SR.searchId && !SR.error) {
+    // Only the whole list, read after the search ended, can say this.
+    kids.push(resultEmpty('search', SR.stopped ? 'Nothing found before you stopped.' : `Nobody shared anything matching “${SR.asked}”.`,
+      'Try fewer words, or leave out the year or format.',
+      slskCan('soulseek.wishlist_add') ? btn('Save to wishlist', () => saveToWishlist(SR.asked), 'primary small', 'list') : null));
   }
-  else if (data?.total) kids.push(filteredEmpty());
-  else if (!searching && !SR.onlineError && slskCan(s, 'search.rows')) {
-    if (SR.finished || data) kids.push(resultEmpty('search', `Nobody shared anything matching “${SR.q.trim()}”.`,
-      'Try fewer words, or leave out the year or format.', slskCan(s, 'soulseek.wishlist_add') ? btn('Save to wishlist', addCurrentToWishlist, 'primary small', 'list') : null));
-    else if (!slskSt()?.connected) kids.push(resultEmpty('lock', 'Soulseek is offline', slskVia() === 'mac' ? 'Go online to search from this Mac, through its VPN.' : 'Connect through the phone’s VPN to search.',
-      btn('Go online', () => soulseekToggle(true), 'primary small')));
-  }
-  syncChildren($('searchBody'), kids);
+  return kids;
 }
 
-// An older phone app has no search.rows: say what to update rather than
-// draw results this page would have to rank itself.
-function updatePhoneNotice() {
-  return el('div', {style: 'margin-bottom:12px'}, notice('warn', 'alert', 'Update Mai-An on the phone to see these results here. This page now shows results in the order the phone ranks them.'));
+// ── The page's life ──
+
+let shown = false;
+export function renderSearch(s) {
+  refreshPalette(s);
+  const live = rpcCan(s, 'search.rows');
+  if (live && !SR.lastLive) { SK.phone = null; SR.targets = null; }
+  SR.lastLive = live;
+  checkVpn(false);
+  loadTargets();
+  if (!SR.rowsFor && Date.now() - SR.landingAt > 60000) loadLanding();
+  drawPage();
+  if (shown) return;
+  shown = true;
+  // Back where you were.
+  const y = SR.scrollY;
+  if (y) requestAnimationFrame(() => window.scrollTo(0, y));
+  else if (!SR.q) $('searchQ').focus();
 }
 
-function submitSearch() {
-  rememberSearch(SR.q);
-  if (SR.source === 'local') runLocalSearch(SR.q);
-  else runSoulseekSearch();
+/// The page is left: its search goes on, and its results stay for the return.
+export function leaveSearch() {
+  shown = false;
+  SR.scrollY = window.scrollY;
 }
 
-// The search field's drop-down: recent searches (this browser's and the
-// phone's), the arrows to move, Tab to take one or the faint completion
-// into the field, Enter to search.
+/// Opens the page and searches Soulseek for [query].
+export function searchOnline(query) {
+  SR.scrollY = 0;
+  if (!onPage()) go('search');
+  if (String(query || '').trim()) runQuery(String(query).trim());
+}
+
 function initRecent() {
   const sq = $('searchQ'), drop = $('searchSug'), gh = ghostText(sq);
   let list = [], sel = -1;
-  const recents = () => recentSearches((SR.landing && SR.landing.recent) || []);
-  const activeSrc = () => external(SR.source);
   const close = () => { sel = -1; list = []; drop.hidden = true; drop.replaceChildren(); gh.set(''); sq.setAttribute('aria-expanded', 'false'); };
-  const run = q => { sq.value = q; SR.q = q; close(); submitSearch(); };
+  const run = q => { sq.value = q; SR.q = q; close(); runSearch(); };
   const fillIn = q => {
     sq.value = q; sel = -1;
     sq.dispatchEvent(new Event('input', {bubbles: true}));
     const end = q.length; sq.setSelectionRange(end, end);
   };
-  function draw() {
-    if (!activeSrc()) { close(); return; }
-    list = document.activeElement === sq ? matchingRecent(sq.value, recents(), 6) : [];
+  function suggest() {
+    // Before a search the page lists them itself.
+    const listed = !sq.value.trim() && $('searchBody').querySelector('.recent-chips');
+    list = document.activeElement === sq && !listed ? matchingRecent(sq.value, recents(), 6) : [];
     if (sel >= list.length) sel = -1;
     drop.hidden = !list.length;
     sq.setAttribute('aria-expanded', String(!!list.length));
@@ -1584,93 +873,69 @@ function initRecent() {
   sq.setAttribute('role', 'combobox');
   sq.setAttribute('aria-autocomplete', 'both');
   sq.setAttribute('autocomplete', 'off');
-  sq.addEventListener('focus', () => { if (activeSrc()) draw(); });
-  sq.addEventListener('input', () => { if (!activeSrc()) { close(); return; } sel = -1; draw(); });
+  sq.addEventListener('focus', () => { suggest(); });
+  sq.addEventListener('input', () => { sel = -1; suggest(); });
   sq.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== sq) close(); }, 120));
   sq.addEventListener('keydown', e => {
-    if (!activeSrc()) return;
     const open = !drop.hidden && list.length;
-    if (e.key === 'ArrowDown' && open) { e.preventDefault(); sel = (sel + 1) % list.length; draw(); }
-    else if (e.key === 'ArrowUp' && open) { e.preventDefault(); sel = sel <= 0 ? list.length - 1 : sel - 1; draw(); }
+    if (e.key === 'ArrowDown' && open) { e.preventDefault(); sel = (sel + 1) % list.length; suggest(); }
+    else if (e.key === 'ArrowUp' && open) { e.preventDefault(); sel = sel <= 0 ? list.length - 1 : sel - 1; suggest(); }
     else if (e.key === 'Tab' && !e.shiftKey && (gh.rest || (open && sel >= 0))) {
       e.preventDefault();
       if (!gh.accept()) fillIn(list[sel]);
     }
     else if (e.key === 'ArrowRight' && gh.rest && sq.selectionStart === sq.value.length) { e.preventDefault(); gh.accept(); }
-    else if (e.key === 'Enter') { e.preventDefault(); if (open && sel >= 0) run(list[sel]); else { close(); submitSearch(); } }
+    else if (e.key === 'Enter') { e.preventDefault(); if (open && sel >= 0) run(list[sel]); else { close(); runSearch(); } }
     else if (e.key === 'Escape' && open) { e.preventDefault(); e.stopPropagation(); close(); }
   });
 }
 
-let localTimer = null;
-let filterTimer = null;
-
 export function initSearch() {
-  $('searchSrc').addEventListener('click', e => {
-    e.stopPropagation();
-    const m = getMenuOpen();
-    if (m && m.anchor === e.currentTarget) closeMenu(); else openSrcMenu(e.currentTarget);
-  });
+  onSoulseek(draw);
+  $('searchSort').replaceChildren(...SORTS.map(([v, l]) => el('option', {value: v}, l)));
+  $('slskStatusBtn').addEventListener('click', openSoulseek);
   $('searchQ').addEventListener('input', e => {
     SR.q = e.target.value;
-    if (SR.source === 'local') {
-      if (!SR.q.trim()) {
-        clearTimeout(localTimer);
-        SR.localSubmitted = false;
-        SR.localRows = [];
-        if (app.S) drawSearch(app.S);
-      } else if (SR.localSubmitted) {
-        clearTimeout(localTimer);
-        localTimer = setTimeout(() => runLocalSearch(SR.q), 140);
-      }
-    } else if (!SR.q.trim() && app.S) {
-      stopActiveSearch();
-      SR.rows = null;
-      SR.rowsFor = null;
-      SR.onlineError = null;
-      SR.onlineStage = '';
-      resetResultView();
-      wantLanding();
-      drawSearch(app.S);
-    }
+    if (SR.q.trim() || !SR.rowsFor && !SR.error) return;
+    // Cleared: back to the recent searches.
+    runs++;
+    forgetSearch();
+    draw();
   });
   initRecent();
-  $('searchGo').addEventListener('click', submitSearch);
-
-  // Refine bar
-  const redraw = () => { saveRf(); refreshRows(); };
-  $('searchFilters').addEventListener('click', () => {
-    SR.filtersOpen = !SR.filtersOpen;
-    syncRefineBar();
-    if (SR.filtersOpen) $('searchFilter').focus();
-  });
-  $('searchSettings').addEventListener('click', () => go('settings/downloads'));
-  $('searchSort').addEventListener('change', e => { rf().sort = e.target.value; redraw(); });
-  $('searchFilter').addEventListener('input', e => {
-    SR.filterText = e.target.value;
-    clearTimeout(filterTimer);
-    filterTimer = setTimeout(refreshRows, 200);
-  });
-  $('searchHideOwned').addEventListener('change', e => { rf().hideOwned = e.target.checked; redraw(); });
+  $('searchGo').addEventListener('click', runSearch);
+  const pick = (id, event, set) => $(id).addEventListener(event, e => { set(e.target); saveRf(); draw(); loadRows(); });
+  pick('searchSort', 'change', t => { RF.sort = t.value; });
+  pick('searchHideOwned', 'change', t => { RF.hideOwned = t.checked; });
+  pick('slskFormat', 'change', t => { RF.format = t.value; });
+  pick('slskMinBr', 'change', t => { RF.minBr = +t.value || 0; });
+  pick('slskLossless', 'change', t => { RF.lossless = t.checked; });
+  pick('slskFree', 'change', t => { RF.freeSlot = t.checked; });
   $('slskView').addEventListener('click', e => {
     const v = e.target.closest('[data-v]')?.dataset.v;
-    if (!v || v === RF.soulseek.view) return;
-    RF.soulseek.view = v;
-    redraw();
+    if (!v || v === RF.view) return;
+    RF.view = v;
+    saveRf();
+    draw();
+    loadRows();
   });
-  $('slskFormat').addEventListener('change', e => { RF.soulseek.format = e.target.value; redraw(); });
-  $('slskMinBr').addEventListener('change', e => { RF.soulseek.minBr = +e.target.value || 0; redraw(); });
-  $('slskLossless').addEventListener('change', e => { RF.soulseek.lossless = e.target.checked; redraw(); });
-  $('slskFree').addEventListener('change', e => { RF.soulseek.freeSlot = e.target.checked; redraw(); });
+  let timer = null;
+  $('searchFilter').addEventListener('input', e => {
+    SR.filterText = e.target.value;
+    clearTimeout(timer);
+    timer = setTimeout(loadRows, 200);
+  });
+  $('searchFilters').addEventListener('click', () => {
+    SR.filtersOpen = !SR.filtersOpen;
+    draw();
+    if (SR.filtersOpen) $('searchFilter').focus();
+  });
+  $('searchRefineClear').addEventListener('click', clearRefine);
   $('searchSelect').addEventListener('click', () => {
     if (SR.selecting) { endSelection(); return; }
     SR.selecting = true;
-    SR.scrolled = true;
-    if (app.S) drawSearch(app.S);
+    draw();
   });
-  $('searchRefineClear').addEventListener('click', clearRefine);
-  window.addEventListener('scroll', () => {
-    if (document.body.dataset.page === 'home' && SR.source === 'soulseek' && SR.searchId) SR.scrolled = true;
-  }, {passive: true});
+  window.addEventListener('scroll', () => { if (onPage()) SR.scrolled = window.scrollY > 8; }, {passive: true});
 }
 ''';

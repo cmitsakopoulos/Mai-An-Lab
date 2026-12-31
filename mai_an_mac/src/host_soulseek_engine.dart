@@ -41,7 +41,7 @@ class ProcessEngineLink implements HostEngineLink {
     Directory downloads,
     int version,
   ) async {
-    final directory = await Directory('/tmp').createTemp('maian-');
+    final directory = await privateTempDir('maian-');
     final path = '${directory.path}/engine.sock';
     Process? process;
     try {
@@ -53,12 +53,24 @@ class ProcessEngineLink implements HostEngineLink {
         '--downloads',
         downloads.absolute.path,
       ]);
-      unawaited(process.stderr.drain<void>());
+      // Read to the end, so the engine never blocks; the first line says why
+      // when it does not start.
+      String? why;
+      final said = process.stderr
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .transform(const LineSplitter())
+          .forEach((line) => why ??= line);
       final line = await process.stdout
           .transform(utf8.decoder)
           .transform(const LineSplitter())
-          .first
+          .firstWhere((_) => true, orElse: () => '')
           .timeout(const Duration(seconds: 12));
+      if (line.isEmpty) {
+        await said.timeout(const Duration(seconds: 2), onTimeout: () {});
+        throw SoulseekEngineException(
+          'The Soulseek engine did not start${why == null ? '.' : ': $why'}',
+        );
+      }
       final ready = jsonDecode(line)['ready'];
       if (ready['engineVersion'] != version ||
           ready['apiVersion'] != 2 ||

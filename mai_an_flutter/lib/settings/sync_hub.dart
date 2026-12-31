@@ -759,6 +759,10 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         extra: [?_syncText(), ?_awayText()],
         pinned: k != null && k.token == m.pinnedToken,
         control: _switch(),
+        moving: MovingLine(
+          coming: m.coming,
+          onTap: m.openDownloads == null ? null : () => m.openDownloads?.call(),
+        ),
         notes: [?_setupTile(), ?_relayTile(), ?_waitingTile()],
         options: _options(k, d, live: m.isConnected),
       ),

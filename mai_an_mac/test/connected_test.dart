@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:mai_an_core/download_history.dart';
 import 'package:test/test.dart';
 
 import '../src/health.dart';
@@ -440,6 +441,34 @@ void main() {
       expect(sent['title'], 'Song');
       expect(sent['to'], 'Pixel 8');
       expect(sent['size'], 300000);
+
+      // A record says "This phone" on the phone that wrote it, not here.
+      DownloadHistory(srv.home.catalogue).record(
+        DownloadRecord(
+          id: 'r1',
+          title: 'Song',
+          artist: 'Art',
+          kind: 'track',
+          source: 'soulseek',
+          deviceUid: 'nobody-known',
+          deviceName: 'This phone',
+          startedAt: 1,
+          finishedAt: 2,
+          outcome: DownloadOutcome.done,
+        ),
+      );
+      final records = (await srv.snapshot())['download_history'] as List;
+      expect((records.single as Map)['device_name'], 'A phone');
+
+      // The Downloads page's Clear history takes these lists along, and
+      // deletes no file.
+      srv.clearDownloadHistory();
+      final after = await srv.snapshot();
+      expect(after['download_history'], isEmpty);
+      expect(after['sent'], isEmpty);
+      expect(after['received'], isEmpty);
+      expect(srv.home.store.list('sent'), isEmpty);
+      expect(f.existsSync(), isTrue);
     });
   });
 }

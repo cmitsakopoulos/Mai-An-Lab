@@ -790,6 +790,16 @@ class CompanionSyncManager extends ChangeNotifier {
   /// How many songs this call of [fillKeep] has fetched.
   int _fillDone = 0;
 
+  /// How many it couldn't, for its notification.
+  int _fillFailed = 0;
+
+  /// A batch of songs came to this phone: how many, for the history. Set by
+  /// main.
+  void Function(int songs)? onFilled;
+
+  /// Opens the Downloads page, from Devices & Sync. Set by the shell.
+  void Function()? openDownloads;
+
   /// How often the library is read again while songs come: a long batch
   /// shouldn't be grey until its end.
   static const _fillShows = Duration(minutes: 1);
@@ -828,11 +838,14 @@ class CompanionSyncManager extends ChangeNotifier {
     _filling = true;
     var kept = 0;
     final later = _fillLater..clear();
-    _fillDone = 0;
+    _fillDone = _fillFailed = 0;
     _fillShown
       ..reset()
       ..start();
-    st.onFill = coming.got;
+    st.onFill = (uid, part) {
+      coming.got(uid, part);
+      _showFill();
+    };
     try {
       do {
         _fillAgain = false;
@@ -847,6 +860,8 @@ class CompanionSyncManager extends ChangeNotifier {
       _filling = false;
       _endFill();
     }
+    // A song or two that a Mirror picks up by itself is no news.
+    if (_fillDone > (coming.all ? 2 : 0)) onFilled?.call(_fillDone);
     if (kept > 0) {
       await librarySync?.onChanged?.call();
       coming.listed();
@@ -871,11 +886,25 @@ class CompanionSyncManager extends ChangeNotifier {
     _fillCard?.finish(
       coming.full
           ? 'This phone is full. Make room, then tap Try again.'
-          : _fillDone == 0
-          ? ''
-          : 'Downloaded ${_plural(_fillDone, 'song')}',
+          : [
+              if (_fillDone > 0) 'Downloaded ${_plural(_fillDone, 'song')}',
+              if (_fillFailed > 0)
+                "${_plural(_fillFailed, 'song')} couldn't be downloaded",
+            ].join(' · '),
     );
     _fillCard = null;
+  }
+
+  /// The notification goes on with the song under way, in hundredths of one.
+  void _showFill() {
+    if (!coming.running) return;
+    final done = coming.done, total = coming.total;
+    _fillCard?.update(
+      ((done + (coming.part ?? 0)) * 100).round(),
+      total * 100,
+      '${done + 1} of ${_plural(total, 'song')}',
+      eta: coming.eta,
+    );
   }
 
   Future<int> _fillRound(
@@ -934,13 +963,14 @@ class CompanionSyncManager extends ChangeNotifier {
       // Cancelled since the round began.
       if (!coming.wants(uid)) continue;
       tried++;
-      (_fillCard ??= ProgressNotifier(
+      _fillCard ??= ProgressNotifier(
         'fill',
         'Downloading from your devices',
         onCancel: () => unawaited(stopComing()),
         look: transferLook('fill', toComputer: false, live: total >= liveSongs),
-      )).update(_fillDone, total, '${_fillDone + 1} of $total');
+      );
       coming.begin(uid, done: _fillDone, total: total);
+      _showFill();
       final again = w['why'] == FillWhy.better.name;
       try {
         if (!await st.fill(uid, format: format, again: again)) continue;
@@ -972,6 +1002,7 @@ class CompanionSyncManager extends ChangeNotifier {
           case null when !isConnected:
             later.add(uid);
           case null:
+            _fillFailed++;
             coming.fail(
               uid,
               e is StreamFailed ? e.message : 'It couldn’t be kept',

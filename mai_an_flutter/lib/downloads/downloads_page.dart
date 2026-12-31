@@ -19,6 +19,7 @@ import '../ui/reveal.dart';
 import '../ui/tokens.dart';
 import 'download_dock.dart' show DownloadJobRow, RemoteDownloadJobRow;
 import 'download_queue.dart';
+import 'household_downloads.dart' show HouseholdDownloads;
 import 'quality_selector.dart';
 
 /// Opens the pushed Downloads page (D1, C1).
@@ -43,7 +44,7 @@ Future<void> openDownloadsPage(
   ),
 );
 
-/// Full-screen Downloads page: **From your devices**, the library's songs on
+/// Full-screen Downloads page: **Between your devices**, the library's songs on
 /// their way here, while there are any; then **Now** (live queue, Soulseek
 /// transfers, household jobs) and **History** (household-wide synced records,
 /// newest first, grouped by day).
@@ -254,6 +255,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
                           record: rec,
                           onOpen:
                               rec.outcome == DownloadOutcome.done &&
+                                  rec.kind != HouseholdDownloads.fromDevices &&
                                   widget.onOpenInLibrary != null
                               ? () {
                                   Navigator.of(context).pop();
@@ -268,7 +270,9 @@ class _DownloadsPageState extends State<DownloadsPage> {
                           onRetry: rec.outcome == DownloadOutcome.failed
                               ? () => _retry(context, rec)
                               : null,
-                          onSearchAgain: widget.onSearchAgain == null
+                          onSearchAgain:
+                              widget.onSearchAgain == null ||
+                                  rec.kind == HouseholdDownloads.fromDevices
                               ? null
                               : () {
                                   Navigator.of(context).pop();
@@ -382,9 +386,9 @@ class _DownloadsPageState extends State<DownloadsPage> {
 }
 
 /// The library's songs coming to this phone from the household's other
-/// devices: how far they are, those that failed first, the one under way, and
-/// the next few.
-class _FromDevices extends StatelessWidget {
+/// devices: how far they are, those that failed first, the one that just came,
+/// the one under way, and the next few.
+class _FromDevices extends StatefulWidget {
   const _FromDevices({
     required this.sync,
     required this.library,
@@ -394,7 +398,16 @@ class _FromDevices extends StatelessWidget {
   final LibraryController library;
   final void Function(String) say;
 
+  @override
+  State<_FromDevices> createState() => _FromDevicesState();
+}
+
+class _FromDevicesState extends State<_FromDevices> {
   static const _shown = 30;
+  final _rows = RevealRows();
+
+  CompanionSyncManager get sync => widget.sync;
+  LibraryController get library => widget.library;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -402,11 +415,18 @@ class _FromDevices extends StatelessWidget {
     builder: (context, _) {
       final by = <ComingState, List<Track>>{};
       for (final t in library.grey) {
-        if (sync.coming.of(t.songUid) case final s?) (by[s] ??= []).add(t);
+        final s = sync.coming.of(t.songUid);
+        // Of those that came only the last: its tick stays until the next.
+        if (s == null ||
+            s == ComingState.came && t.songUid != sync.coming.last) {
+          continue;
+        }
+        (by[s] ??= []).add(t);
       }
       final songs = [
         for (final s in [
           ComingState.failed,
+          ComingState.came,
           ComingState.now,
           ComingState.waiting,
         ])
@@ -419,20 +439,23 @@ class _FromDevices extends StatelessWidget {
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const _SectionTitle('From your devices'),
+                  const _SectionTitle('Between your devices'),
                   ComingCard(
                     sync: sync,
                     songs: library.grey,
-                    say: say,
+                    say: widget.say,
+                    listed: true,
                     margin: const EdgeInsets.only(bottom: 8),
                   ),
-                  for (final t in songs.take(_shown))
-                    ComingRow(
-                      key: ValueKey('coming-${t.songUid}'),
-                      sync: sync,
-                      track: t,
-                      say: say,
-                    ),
+                  ..._rows.of(changed: () => setState(() {}), [
+                    for (final t in songs.take(_shown))
+                      ComingRow(
+                        key: ValueKey('coming-${t.songUid}'),
+                        sync: sync,
+                        track: t,
+                        say: widget.say,
+                      ),
+                  ]),
                   if (more > 0)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 10),
@@ -489,10 +512,11 @@ class _HistoryRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final failed = record.outcome == DownloadOutcome.failed;
+    final devices = record.kind == HouseholdDownloads.fromDevices;
     final srcColor = context.source(record.source);
     final meta = <String>[
       if (record.artist.isNotEmpty) record.artist,
-      if (record.trackCount > 1) '${record.trackCount} tracks',
+      if (record.trackCount > 1 && !devices) '${record.trackCount} tracks',
       if (record.format != null && record.format!.isNotEmpty) record.format!,
       if (record.deviceName != null && record.deviceName!.isNotEmpty)
         record.deviceName!,
@@ -555,7 +579,7 @@ class _HistoryRow extends StatelessWidget {
                             borderRadius: BorderRadius.circular(4),
                           ),
                           child: Text(
-                            record.source.toUpperCase(),
+                            devices ? 'DEVICES' : record.source.toUpperCase(),
                             style: TextStyle(
                               color: srcColor,
                               fontSize: 9,

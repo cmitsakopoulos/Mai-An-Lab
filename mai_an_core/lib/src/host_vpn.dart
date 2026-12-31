@@ -300,6 +300,19 @@ HostVpnGuard testHostVpnGuard(
   interval: interval,
 );
 
+/// A folder in /tmp only this user can enter, for a socket. createTemp alone
+/// leaves the mode to the umask (775 on Ubuntu). /tmp keeps the path short
+/// enough for Darwin's sockaddr_un.
+Future<Directory> privateTempDir(String prefix) async {
+  final dir = await Directory('/tmp').createTemp(prefix);
+  final r = await Process.run('/bin/chmod', ['700', dir.path]);
+  if (r.exitCode != 0 || (await dir.stat()).mode & 0x3f != 0) {
+    await dir.delete(recursive: true);
+    throw StateError('A private folder could not be made in /tmp.');
+  }
+  return dir;
+}
+
 class _Relay {
   _Relay(this.startHelper);
   final Future<Process> Function(List<String>) startHelper;
@@ -326,8 +339,7 @@ class _Relay {
   ) async {
     Directory? directory;
     try {
-      // Short pathname for the Darwin sockaddr_un limit. createTemp uses 0700.
-      directory = await Directory('/tmp').createTemp('maian-vpn-');
+      directory = await privateTempDir('maian-vpn-');
       _check();
       final socketPath = '${directory.path}/socket';
       final process = await startHelper([

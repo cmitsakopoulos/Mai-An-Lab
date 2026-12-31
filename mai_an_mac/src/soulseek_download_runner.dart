@@ -38,11 +38,11 @@ class SoulseekDownloadRunner {
         'credentialsMissing',
         'Add the Soulseek login in Settings (on any phone or computer).',
       );
-    final files = await hostShares(Directory(soulseek.shareFolder));
+    final files = await soulseek.shareFiles();
     if (files.isEmpty)
       throw DownloadFailure(
         'emptyShare',
-        'Put music in Soulseek Share on $deviceName before downloading.',
+        'Nothing is shared from $deviceName yet. Choose a folder in Settings → Soulseek, then try again.',
       );
     if (work.stopped) return;
     await soulseek.useLogin(login);

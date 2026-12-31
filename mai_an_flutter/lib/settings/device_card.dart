@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../ui/expandable_tile.dart' show ExpandChevron, QuietPress;
 import '../ui/frost.dart';
 import '../ui/reveal.dart';
+import '../core/progress_notify.dart' show shortEta;
+import '../sync/coming.dart';
 import '../ui/tokens.dart';
 import 'settings_kit.dart';
 
@@ -118,6 +120,7 @@ class DeviceCard extends StatefulWidget {
     this.extra = const [],
     this.pinned = false,
     this.control,
+    this.moving,
     this.notes = const [],
     this.options = const [],
   });
@@ -137,6 +140,9 @@ class DeviceCard extends StatefulWidget {
 
   /// The switch.
   final Widget? control;
+
+  /// What moves between it and this phone: a [MovingLine].
+  final Widget? moving;
 
   /// Rows that want something now: seen without opening the card.
   final List<Widget> notes;
@@ -235,6 +241,7 @@ class _DeviceCardState extends State<DeviceCard> {
               )
             else
               head,
+            ?widget.moving,
             for (final n in widget.notes) ...[_rule(context), n],
             Reveal(
               child: !_open || !opens
@@ -247,6 +254,83 @@ class _DeviceCardState extends State<DeviceCard> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// One quiet line while songs come: how many, how long, and a thin bar. The
+/// Downloads page has the rest.
+class MovingLine extends StatelessWidget {
+  const MovingLine({super.key, required this.coming, this.onTap});
+
+  final ComingSongs coming;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = Theme.of(context).colorScheme.primary;
+    final still = MediaQuery.disableAnimationsOf(context);
+    return ListenableBuilder(
+      listenable: coming,
+      builder: (context, _) => Reveal(
+        child: !coming.running
+            ? null
+            : InkWell(
+                onTap: onTap,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 14, 14),
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.arrow_downward_rounded,
+                            size: 16,
+                            color: accent,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              [
+                                '${coming.done + 1} of ${coming.total} '
+                                    'song${coming.total == 1 ? '' : 's'}',
+                                if (coming.eta case final s?) shortEta(s),
+                              ].join(' · '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: SettingsStyle.subtitle(context).copyWith(
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ),
+                          if (onTap != null)
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              size: 20,
+                              color: context.tones.dim,
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      TweenAnimationBuilder<double>(
+                        tween: Tween(end: coming.fraction ?? 0),
+                        duration: still ? Duration.zero : Tokens.motionSlow,
+                        curve: Tokens.curveIn,
+                        builder: (context, f, _) => LinearProgressIndicator(
+                          value: f,
+                          minHeight: 3,
+                          borderRadius: BorderRadius.circular(2),
+                          color: accent,
+                          backgroundColor: accent.withValues(alpha: .15),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
       ),
     );
   }

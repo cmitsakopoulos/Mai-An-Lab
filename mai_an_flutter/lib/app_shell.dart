@@ -176,6 +176,7 @@ class AppShellState extends State<AppShell> {
         'downloads',
         (action) => _openDownloads(q, action),
       );
+      widget.settings?.sync?.openDownloads = () => _openDownloadsNow(q, '');
     }
     if (widget.settings?.sync != null) {
       widget.router?.register('sync', _openSync);
@@ -740,7 +741,10 @@ class AppShellState extends State<AppShell> {
     widget.player.removeListener(_watchPlayer);
     _watched?.removeListener(_playerChanged);
     _watched = null;
-    if (widget.downloads != null) widget.router?.unregister('downloads');
+    if (widget.downloads != null) {
+      widget.router?.unregister('downloads');
+      widget.settings?.sync?.openDownloads = null;
+    }
     if (widget.settings?.sync != null) {
       widget.router
         ?..unregister('sync')
@@ -971,6 +975,7 @@ class AppShellState extends State<AppShell> {
                         search: widget.searchController,
                         soulseek: widget.searchController?.soulseek,
                         downloads: widget.downloads,
+                        coming: widget.settings?.sync?.coming,
                         onSearchTab: tab == AppTab.search,
                         onOpenDownloads: () {
                           if (widget.downloads case final q?) {
@@ -1003,10 +1008,6 @@ class AppShellState extends State<AppShell> {
                       onOpenAudioSettings: widget.settings == null
                           ? null
                           : () => _openSettings?.call(SettingsPage.audio),
-                      onOpenDownloads: switch (widget.downloads) {
-                        final q? => () => _openDownloadsNow(q, ''),
-                        _ => null,
-                      },
                       onOpenDevices: switch (widget.settings) {
                         final deps? when deps.sync != null =>
                           () => openSettingsPage(

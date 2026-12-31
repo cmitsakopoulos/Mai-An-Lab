@@ -347,7 +347,10 @@ export function renderManifestForm(sections = [], {
       let ctl = null;
       const type = field.type || 'string';
 
-      if (type === 'bool') {
+      if (isPhoneOnly && type === 'string') {
+        // Its text is above; a box nobody can type in says nothing more.
+        ctl = field.description ? null : el('span', {class: 'small mute'}, val ? String(val) : 'Not set');
+      } else if (type === 'bool') {
         const input = el('input', {type: 'checkbox', checked: !!val, disabled: isDisabled});
         input.addEventListener('change', async () => {
           const next = input.checked;

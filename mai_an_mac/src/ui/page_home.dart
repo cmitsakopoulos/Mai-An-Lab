@@ -1,9 +1,8 @@
 /// Home page module (`/js/pages/home.js`), Companion 3.3 step 1c.
 ///
-/// What's playing and what's new, with covers: a now-playing hero with the
-/// next few tracks, new releases from your artists (the phone's release
-/// sync), your playlists, recently added albums, recently played tracks and a
-/// listening teaser. Device status is one line; problems live on Devices.
+/// Music, with covers: recently played tracks, recently added albums, your
+/// playlists, new releases from your artists (the phone's release sync) and
+/// what you listened to. The library's health lives in Settings (5.3).
 /// Pairing takes over the page only before any phone has paired.
 const uiPageHomeJs = r'''
 import {app} from '/js/state.js';
@@ -183,7 +182,7 @@ function renderMoving(s) {
   const live = app.live;
   const items = movingItems(s);
   const waitingN = s.pending.filter(t => !s.streaming[t.id]).length;
-  if (waitingN) items.push(item('out', 'clock', waitingN + ' track' + (waitingN === 1 ? '' : 's') + ' waiting for the phone', linked(s) ? 'On their way to the phone now' : live ? 'It picks them up on its next check' : 'Sent when the phone connects', btn('View', () => go('tools/transfers'), 'ghost')));
+  if (waitingN) items.push(item('out', 'clock', waitingN + ' track' + (waitingN === 1 ? '' : 's') + ' waiting for the phone', linked(s) ? 'On their way to the phone now' : live ? 'It picks them up on its next check' : 'Sent when the phone connects', btn('View', () => go('downloads'), 'ghost')));
   if (s.library.pending && !linked(s)) items.push(item('', 'list', s.library.pending + ' playlist edit' + (s.library.pending === 1 ? '' : 's') + ' waiting', live ? 'Applied on the phone’s next check' : 'Applied when the phone connects', btn('View', () => go('library/playlists'), 'ghost')));
   const f = s.fetch || {}, lost = (s.check || {}).lost;
   if (f.left && f.waiting) items.push(item('warn', 'disk', f.left + (f.left === 1 ? ' song waits' : ' songs wait') + ' to come here', f.waiting + '. They come by themselves once that changes.', btn('View', () => go('library/tracks'), 'ghost')));
@@ -237,10 +236,10 @@ async function checkReleases() {
 // ── Shelves ──
 
 function drawShelves(s) {
-  drawReleases(s);
-  drawPlaylists(s);
-  drawAdded(s);
   drawPlayed(s);
+  drawAdded(s);
+  drawPlaylists(s);
+  drawReleases(s);
   // Listening (its own page before 4.2.0) closes Home.
   renderListening(s);
 }
@@ -261,7 +260,7 @@ const songMenu = (ref, album) => [
   {label: album ? 'Edit album…' : 'Edit…', icon: 'file', run: () => openEdit(album ? 'album' : 'song', {ref})},
 ];
 
-function tile(cover, title, sub, {open, play, hint, note, key, menu} = {}) {
+export function tile(cover, title, sub, {open, play, hint, note, key, menu} = {}) {
   const t = el('div', {class: 'stile', 'data-key': key || null, title: hint || title, role: open ? 'button' : null, tabindex: open ? '0' : null,
     onclick: open ? e => { if (!e.target.closest('.stile-play')) open(); } : null,
     onkeydown: open ? e => { if (e.key === 'Enter') open(); } : null,
@@ -272,6 +271,25 @@ function tile(cover, title, sub, {open, play, hint, note, key, menu} = {}) {
     sub ? el('small', {class: 'ell'}, sub) : null,
     note ? el('small', {class: 'ell faint'}, note) : null);
   return t;
+}
+
+/// New releases as tiles; one opens a search for it. Search shows them too.
+export function releaseTiles(list, canImg) {
+  return list.slice(0, 18).map(r => {
+    const q = [r.artist, r.title].filter(Boolean).join(' ');
+    // The phone fetches release covers (the page may not); an older phone
+    // can't, so its tiles keep the placeholder instead of a broken image.
+    const cover = coverArt('', {seed: r.title || ''});
+    const hasImg = !!(r.cover && canImg);
+    cover.dataset.pic = 'r:' + (hasImg ? r.cover : '') + '|' + (r.title || '');
+    if (hasImg) {
+      const im = el('img', {src: extCover(r.cover), alt: '', loading: 'lazy'});
+      im.addEventListener('error', () => im.remove());
+      cover.append(im);
+    }
+    return tile(cover, r.title || 'Untitled', r.artist || '',
+      {key: 'r:' + r.artist + '\u0000' + r.title, note: [r.dateLabel || r.date, r.type === 'single' ? 'Single' : r.type === 'ep' ? 'EP' : null].filter(Boolean).join(' · '), open: () => app.searchOnline(q), hint: 'Find “' + q + '” to download'});
+  });
 }
 
 function drawReleases(s) {
@@ -285,21 +303,7 @@ function drawReleases(s) {
   const sig = [show, L && L.refreshingReleases, list.map(r => r.artist + r.title + '|' + (r.cover || '')).join(','), canRefresh, canImg].join('|');
   if (!changed('releases', sig)) return;
   if (!show) { shelf('sec-releases', '', '', []); return; }
-  const tiles = list.slice(0, 18).map(r => {
-    const q = [r.artist, r.title].filter(Boolean).join(' ');
-    // The phone fetches release covers (the page may not); an older phone
-    // can't, so its tiles keep the placeholder instead of a broken image.
-    const cover = coverArt('', {seed: r.title || ''});
-    const hasImg = !!(r.cover && canImg);
-    cover.dataset.pic = 'r:' + (hasImg ? r.cover : '') + '|' + (r.title || '');
-    if (hasImg) {
-      const im = el('img', {src: extCover(r.cover), alt: '', loading: 'lazy'});
-      im.addEventListener('error', () => im.remove());
-      cover.append(im);
-    }
-    return tile(cover, r.title || 'Untitled', r.artist || '',
-      {key: 'r:' + r.artist + '\u0000' + r.title, note: [r.dateLabel || r.date, r.type === 'single' ? 'Single' : r.type === 'ep' ? 'EP' : null].filter(Boolean).join(' · '), open: () => app.searchOnline(q, 'soulseek'), hint: 'Find “' + q + '” to download'});
-  });
+  const tiles = releaseTiles(list, canImg);
   const sync = L.releaseSync;
   const desc = L.refreshingReleases ? 'The phone is checking your artists now.'
     : sync && sync.finishedAt ? 'Checked ' + agoMs(sync.finishedAt * (sync.finishedAt < 1e12 ? 1000 : 1)) + ' · ' + sync.artistsChecked + ' artists. Click one to find it to download.'

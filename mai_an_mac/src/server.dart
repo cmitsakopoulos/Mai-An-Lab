@@ -5,6 +5,7 @@ import 'package:mai_an_core/link_journal.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:mai_an_core/host_vpn.dart';
 import 'package:mai_an_core/household_logins.dart';
+import 'package:mai_an_core/shared_settings.dart';
 import 'package:mai_an_core/download_history.dart';
 import 'package:mai_an_core/download_jobs.dart';
 import 'package:mai_an_core/formats.dart' show effectiveDownloadFormat;
@@ -444,15 +445,16 @@ class CompanionServer {
     return f..writeAsBytesSync(kept);
   }
 
-  /// Covers for the page by ref: a phone's path, or `song:<id>`. What the
+  /// Covers for the page by ref: a phone's path, or `song:<id or uid>`. What the
   /// library keeps (5.3) spares asking the phone, and is there without it.
   Future<Map<String, String?>> coversFor(List<String> refs) async {
     final db = home.catalogue.db;
     final out = <String, String?>{}, ask = <String>[];
     for (final ref in refs) {
       final song = ref.startsWith('song:')
-          ? db.select('SELECT uid FROM songs WHERE id = ?', [
+          ? db.select('SELECT uid FROM songs WHERE id = ? OR uid = ?', [
               int.tryParse(ref.substring(5)),
+              ref.substring(5),
             ])
           : db.select(
               'SELECT s.uid FROM files f JOIN songs s ON s.id = f.song_id '
@@ -1124,6 +1126,7 @@ class CompanionServer {
     home.catalogue,
     playback,
     phoneLive: () => live.up,
+    me: home.sync.deviceUid,
   );
 
   /// Where each song is, for the Library (2.10).
@@ -1823,10 +1826,21 @@ class CompanionServer {
       }
     },
     musicRoot: () => receiveDir,
+    sharedFolder: () => settings.soulseekShareDir,
     storePath: '${home.root.path}/soulseek.json',
     onAlert: notify,
   )..session.beforeLogin = _beforeSoulseekLogin;
   bool _soulseekMade = false;
+
+  /// Shares [path] on Soulseek and counts what is in it; false when the old
+  /// folder stays shared until the files that are moving end.
+  Future<bool> shareOnSoulseek(String path) async {
+    settings.set('soulseek_share_dir', path);
+    final now = await _soulseekLive.shareFolderChanged();
+    await _soulseekRpc.rescanShare();
+    _changed();
+    return now;
+  }
 
   /// Sleep, lock and user switch as they happen; null: what this system
   /// has ([PowerWatch.find]; tests pass their own).
@@ -1908,7 +1922,7 @@ class CompanionServer {
         throw SoulseekBlockedException(
           SoulseekBlock.inUseElsewhere,
           'Soulseek is online on ${phone.device}. Use it there, or take '
-          'over: ${phone.device} logs out and this Mac logs in.',
+          'over: ${phone.device} logs out and this computer logs in.',
         );
       }
       if (!phone.can.containsKey('soulseek.release')) {
@@ -1940,13 +1954,29 @@ class CompanionServer {
     final rpc = MacSoulseekRpc(
       soulseek: _soulseekLive,
       blocked: () => soulseekUnavailable,
+      vpnUp: () => hostVpnUp(),
       login: () => downloadCredentials.read('soulseek'),
       noLogin: _noSoulseekLogin,
       addressSelf: _addressSelf,
-      defaultTier: () => 'cd',
+      // Nothing chosen, or "ask every time": the page asks with CD picked.
+      defaultTier: () => switch (sharedSettings()?['default_quality']) {
+        final String q when q.isNotEmpty => q,
+        _ => 'cd',
+      },
       emit: (sub, data) =>
           _localRpcEvents.add({'device': hereDevice, 'sub': sub, 'data': data}),
       requeue: _requeuePaused,
+      changed: _changed,
+      ownedTracks: () async => {
+        for (final r in home.catalogue.db.select(
+          'SELECT DISTINCT s.title, s.artist FROM songs s '
+          'WHERE EXISTS (SELECT 1 FROM files f WHERE f.song_id = s.id)',
+        ))
+          (
+            '${r['title'] ?? ''}'.trim().toLowerCase(),
+            '${r['artist'] ?? ''}'.trim().toLowerCase(),
+          ),
+      },
     );
     Timer? pending;
     _soulseek.session.addListener(() {
@@ -2138,6 +2168,23 @@ class CompanionServer {
     )).tick();
   }
 
+  /// The household's download records for the page, each under its device's
+  /// name: a phone calls itself "This phone", which here is another one.
+  Iterable<Map<String, Object?>> _downloadHistory() {
+    final names = <String, String?>{};
+    return DownloadHistory(home.catalogue).list().map((r) {
+      final name = names.putIfAbsent(
+        r.deviceUid,
+        () => deviceRecord(home.catalogue, r.deviceUid)?.name,
+      );
+      return {
+        ...r.toJson(),
+        'device_name':
+            name ?? (r.deviceName == 'This phone' ? 'A phone' : r.deviceName),
+      };
+    });
+  }
+
   void removeDownloadHistory(String id) {
     if (!home.catalogueOpen || id.isEmpty) return;
     DownloadHistory(home.catalogue).remove(id);
@@ -2146,8 +2193,13 @@ class CompanionServer {
     peers.changed();
   }
 
+  /// The Downloads page's Clear history: the household's records, and this
+  /// computer's lists of what was sent and received. No file is touched.
   void clearDownloadHistory() {
     if (!home.catalogueOpen) return;
+    home.store
+      ..saveList('sent', sent = [])
+      ..saveList('received', received = []);
     DownloadHistory(home.catalogue).clear();
     _changed();
     if (live.up) live.poke('library');
@@ -2683,7 +2735,13 @@ class CompanionServer {
     final b = e.button;
     if (b == null) {
       if (pageUrl case final u?)
-        unawaited(HostOs.current.open('$u/${e.route}'));
+        unawaited(
+          HostOs.current.openPage(
+            '$u/${e.route}',
+            bundle: SelfUpdate.bundleOf(Platform.resolvedExecutable),
+            dataDir: '${home.root.path}/window',
+          ),
+        );
       return;
     }
     final f = _buttons.remove(b);
@@ -4295,7 +4353,7 @@ class CompanionServer {
         ..headers.contentType = ContentType.text;
       r.write(
         'The Mai An Companion page is not open to other devices. '
-        'Switch it on in Settings → Other devices on the computer.',
+        'Switch it on in Settings → This computer on the computer.',
       );
       return r.close();
     }
@@ -5019,6 +5077,20 @@ class CompanionServer {
     }
   }
 
+  /// The settings that are the same on every device (5.3), by key; null
+  /// where nobody chose. Null while the library isn't open.
+  Map<String, String?>? sharedSettings() {
+    if (!home.catalogueOpen || home.catalogue.sync == null) return null;
+    final shared = SharedSettings(home.catalogue);
+    return {for (final s in SharedSetting.values) s.key: shared.read(s)};
+  }
+
+  /// Chooses [value] on every device. Throws [FormatException] when it isn't
+  /// one of the setting's choices.
+  void shareSetting(SharedSetting s, String value) {
+    if (SharedSettings(home.catalogue).write(s, value)) _changed();
+  }
+
   /// Why this computer has no Soulseek login it can open: none set for the
   /// household, or set but sealed with a household key not yet here.
   String _noSoulseekLogin() {
@@ -5026,9 +5098,9 @@ class CompanionServer {
     if (st is Map && st['locked'] == true) {
       return 'The household Soulseek login is synced here but still sealed: '
           'it opens as soon as your phone or another Companion links to '
-          'this Mac, or enter it again in Settings → Logins.';
+          'this computer, or enter it again in Settings → Soulseek.';
     }
-    return 'No Soulseek login yet: add one in Settings → Logins, here or '
+    return 'No Soulseek login yet: add one in Settings → Soulseek, here or '
         'on your phone.';
   }
 
@@ -6809,11 +6881,7 @@ class CompanionServer {
                 resumed: jobs.any((j) => j.uid == resumedUid(job.uid)),
               ),
       ],
-      'download_history': [
-        if (home.catalogueOpen)
-          for (final rec in DownloadHistory(home.catalogue).list())
-            rec.toJson(),
-      ],
+      'download_history': [if (home.catalogueOpen) ..._downloadHistory()],
       // Songs being fetched from the other computers (5.0 D.2).
       'fetch': fetches.toPage(),
       // What this computer keeps (5.0 D.3).
@@ -6854,6 +6922,7 @@ class CompanionServer {
       'server_only': serverOnly,
       'providers': providersAllowed,
       'logins': loginStatus(),
+      'shared': sharedSettings(),
       'filling': fillingNow(),
       'soulseek_unavailable': soulseekUnavailable,
       'soulseek_here': soulseekHere,
@@ -6914,6 +6983,8 @@ class CompanionServer {
           ? null
           : {
               ...nowPlaying!,
+              // Its row in the Library's lists.
+              'row': where.rowPathOf('${nowPlaying!['path']}'),
               // Milliseconds since the frame: the page interpolates.
               'age': DateTime.now().difference(_nowAt).inMilliseconds,
             },

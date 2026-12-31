@@ -16,6 +16,7 @@ import '../data/browse_queries.dart' show AlbumRow;
 import '../data/library_repository.dart';
 import '../data/play_ledger.dart';
 import '../player/autoplay.dart';
+import '../stream/stream_path.dart';
 import '../scan/library_scanner.dart';
 import '../scan/scan_report.dart';
 import '../stations/alternatives.dart';
@@ -940,6 +941,9 @@ class LibraryController extends ChangeNotifier
 
   bool _ensuringGraph = false;
 
+  /// How many analysed songs the last such build was for.
+  int? _graphFor;
+
   /// main.py `_ensure_graph_built_async`: a few seconds after start, build
   /// the graph when tracks are analysed but none has coordinates (a build
   /// that never ran or failed would leave every station empty). Never
@@ -956,7 +960,13 @@ class LibraryController extends ChangeNotifier
       final repo = _repo;
       if (_disposed || repo == null || !repo.writable) return false;
       final s = await repo.graphReadiness();
-      if (s.tracks < 2 || s.withCoords > 0) return false;
+      // Songs analysed elsewhere come with a sync and have no place in the
+      // graph yet (5.3). Tried once for each count: a song whose analysis
+      // can't be used never gets one.
+      if (s.tracks < 2 ||
+          s.withCoords > 0 && (s.waiting == 0 || s.analysed == _graphFor)) {
+        return false;
+      }
       if (s.analysed < 2) {
         debugPrint(
           'Graph readiness: ${s.tracks} tracks but only ${s.analysed} '
@@ -965,9 +975,10 @@ class LibraryController extends ChangeNotifier
         return false;
       }
       debugPrint(
-        'Graph readiness: ${s.analysed} analysed tracks but NO persisted '
+        'Graph readiness: ${s.analysed} analysed tracks, ${s.withCoords} with '
         'coordinates — building the similarity graph.',
       );
+      _graphFor = s.analysed;
       await rebuildSimilarityGraph();
       return true;
     } catch (e) {
@@ -1022,6 +1033,28 @@ class LibraryController extends ChangeNotifier
     notifyListeners();
   }
 
+  /// Whether songs stream now; null where nothing does.
+  Future<bool> Function()? canStream;
+
+  /// What a station may not play now: the songs that would have to stream
+  /// while none can.
+  Future<Set<String>> _unplayable(StationSource src) async {
+    if (!src.paths.any((p) => streamedSong(p) != null)) return const {};
+    if (await canStream?.call() ?? false) return const {};
+    return {
+      for (final p in src.paths)
+        if (streamedSong(p) != null) p,
+    };
+  }
+
+  /// [seed] as [src] knows it: a song that came to this phone, or left it,
+  /// since it was put on goes by its other name there.
+  Future<String> _seedIn(StationSource src, String seed) async {
+    if (src.contains(seed)) return seed;
+    final other = await _repo?.otherName(seed);
+    return other != null && src.contains(other) ? other : seed;
+  }
+
   @override
   Future<StationHandle?> openStation(
     String seed, {
@@ -1030,14 +1063,18 @@ class LibraryController extends ChangeNotifier
     required int maxPerArtist,
     required int maxPerAlbum,
     required int window,
-  }) async => (await stations())?.open(
-    seed,
-    avoid: avoid,
-    focused: focused,
-    maxPerArtist: maxPerArtist,
-    maxPerAlbum: maxPerAlbum,
-    window: window,
-  );
+  }) async {
+    final src = await stations();
+    if (src == null) return null;
+    return src.open(
+      await _seedIn(src, seed),
+      avoid: {...avoid, ...await _unplayable(src)},
+      focused: focused,
+      maxPerArtist: maxPerArtist,
+      maxPerAlbum: maxPerAlbum,
+      window: window,
+    );
+  }
 
   @override
   Future<List<Alternative>> alternatives(
@@ -1048,8 +1085,8 @@ class LibraryController extends ChangeNotifier
     if (src == null) return const [];
     return alternativesTo(
       src,
-      seed,
-      avoid: avoid,
+      await _seedIn(src, seed),
+      avoid: {...avoid, ...await _unplayable(src)},
       open: (path, avoid) => src.open(
         path,
         avoid: avoid,

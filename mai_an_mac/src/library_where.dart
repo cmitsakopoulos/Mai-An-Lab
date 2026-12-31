@@ -162,18 +162,32 @@ class LibraryWhere {
   }
 
   /// The song a Library row stands for: `song:<id>` (a song only this Mac
-  /// holds), or the phone's path of it; null when none.
+  /// holds), or the phone's path of it; null when none. The phone names a
+  /// song it streams `song:<uid>`.
   int? songIdOfRow(String p) {
-    if (p.startsWith('song:')) return int.tryParse(p.substring(5));
+    if (p.startsWith('song:')) {
+      final key = p.substring(5);
+      return int.tryParse(key) ?? _cat.songIdByUid(key);
+    }
     _refresh();
     return _songOfPath[p];
+  }
+
+  /// The path of the Library row of the song [ref] names, however the phone
+  /// or this computer names it; [ref] itself when it is no song of the
+  /// library.
+  String rowPathOf(String ref) {
+    _refresh();
+    if (_songOfPath.containsKey(ref)) return ref;
+    final id = songIdOfRow(ref);
+    return id == null ? ref : _phonePathOf[id] ?? 'song:$id';
   }
 
   /// The Library row for `song:<id>` path [p] (a song only this Mac
   /// holds), or null.
   Map<String, Object?>? rowFor(String p) {
     _refresh();
-    return _macRow[p];
+    return _macRow[p] ?? _macRow[rowPathOf(p)];
   }
 
   /// Plays heard on this Mac (2.9) from [since] up to [until] (epoch s),
@@ -199,9 +213,7 @@ class LibraryWhere {
   /// Every copy of the song behind Library row path [p].
   List<Map<String, Object?>> copiesOf(String p) {
     _refresh();
-    final sid = p.startsWith('song:')
-        ? int.tryParse(p.substring(5))
-        : _songOfPath[p];
+    final sid = songIdOfRow(p);
     return sid == null ? const [] : (_copies[sid] ?? const []);
   }
 

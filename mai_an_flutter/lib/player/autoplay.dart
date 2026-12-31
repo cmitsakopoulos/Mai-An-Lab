@@ -191,7 +191,7 @@ class AutoPlay extends ChangeNotifier {
   /// Main.py `start_radio` (long-press → Start radio): play [t] now and
   /// restart auto-play from it, turning auto-play on if needed.
   void startRadio(Track t) {
-    final path = t.path;
+    final path = t.playPath;
     if (path.isEmpty) return;
     if (player.currentPath != path) {
       var idx = player.queue.entries.indexWhere((r) => r.path == path);

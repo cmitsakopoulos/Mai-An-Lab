@@ -154,6 +154,15 @@ abstract class HostOs {
   /// Open [target] (a folder, a file or a URL) the way the desktop would.
   Future<void> open(String target) async {}
 
+  /// Open the Companion's own page at [url]: in its own window where this
+  /// computer can ([bundle] is the installed folder, [dataDir] what the
+  /// window keeps), else in the browser.
+  Future<void> openPage(
+    String url, {
+    Directory? bundle,
+    required String dataDir,
+  }) => open(url);
+
   /// Show [path] selected in the file manager (its folder where the file
   /// manager can't select).
   Future<void> reveal(String path) async {}

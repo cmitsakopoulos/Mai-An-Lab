@@ -20,16 +20,19 @@ const uiHtml = r'''<!doctype html>
   <header class="topbar" id="topbar">
     <div class="top-left">
       <a href="#home" class="logo" title="Mai An Companion — Home" aria-label="Mai An Home"><svg width="18" height="18" viewBox="0 0 24 24" fill="#111"><rect x="3" y="9.5" width="3" height="5" rx="1.5"/><rect x="8" y="6" width="3" height="12" rx="1.5"/><rect x="13" y="3" width="3" height="18" rx="1.5"/><rect x="18" y="7.5" width="3" height="9" rx="1.5"/></svg></a>
+      <a class="crumb" id="crumb" hidden></a>
       <h1 class="top-title ell" id="pageTitle">Home</h1>
+      <button class="pin-btn" id="pinBtn" type="button" aria-pressed="false" hidden></button>
       <button class="who" id="who" type="button" aria-haspopup="menu" aria-expanded="false" title="Connected devices"><span class="who-trans off" id="whoTrans" aria-hidden="true"></span><span class="dot" id="whoDot"></span><div class="ell"><div class="t ell" id="whoName">Connecting…</div><div class="s ell" id="whoSub"></div></div><span class="who-bat" id="whoBat" hidden></span><span class="count acc who-more" id="whoMore"></span></button>
     </div>
     <nav class="menu top-nav" id="menu" aria-label="Main navigation">
       <a href="#home" data-page="home" title="Home (1 or g h)" aria-label="Home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg><span class="l">Home</span><span class="count" id="cHome"></span></a>
+      <a href="#search" data-page="search" title="Search (g s)" aria-label="Search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="l">Search</span></a>
       <a href="#library" data-page="library" title="Library (2 or g l)" aria-label="Library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16M8.5 4v16"/><path d="m13 4.5 4.5 15.2M17 4l4.3 15.5"/></svg><span class="l">Library</span><span class="count" id="cLibrary"></span></a>
       <a href="#hub" data-page="hub" title="Hub (g b)" aria-label="Hub"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.9-.9L3 20.5l1.5-4.6A8.4 8.4 0 0 1 3 11.5 8.5 8.5 0 0 1 12 3a8.5 8.5 0 0 1 9 8.5z"/></svg><span class="l">Hub</span><span class="count" id="cTogether"></span></a>
-      <a href="#tools" data-page="tools" title="Tools (3 or g m)" aria-label="Tools"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg><span class="l">Tools</span><span class="count" id="cTools"></span></a>
-      <a href="#audio" data-page="audio" title="Sound (6 or g a)" aria-label="Sound"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><span class="l">Sound</span><span class="count" id="cAudio"></span></a>
+      <span class="nav-pins" id="navPins"></span>
       <span class="nav-sep" aria-hidden="true"></span>
+      <a href="#downloads" data-page="downloads" class="top-gear dl-row-btn" id="downloadsBtn" title="Downloads (4 or g d)" aria-label="Downloads"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span class="l">Downloads</span><span class="count"></span></a>
       <a href="#settings" data-page="settings" class="top-gear" title="Settings (, or g ,)" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span class="l">Settings</span><span class="count" id="cSettings"></span></a>
       <button class="nav-power" id="powerBtn" type="button" aria-haspopup="menu" aria-expanded="false" title="Power &amp; modes" aria-label="Power and companion modes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg><svg class="caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
     </nav>
@@ -37,67 +40,27 @@ const uiHtml = r'''<!doctype html>
 
   <main class="content">
 
-  <!-- ── Home (overview + unified Search & Downloads row) ── -->
+  <!-- ── Home: the overview, and the library's search ── -->
   <section class="page" data-page="home">
     <div class="lib-bar toolbar home-search-bar" id="homeSearchBar">
-      <div class="sbox" id="searchBox" data-src="local">
-        <button class="sbox-src" id="searchSrc" type="button" aria-haspopup="menu" aria-expanded="false" title="Where to search"></button>
-        <input type="search" id="searchQ" placeholder="Search your library, or jump to a page or setting…" aria-label="Search your library, or jump to a page or setting (Command F)" autocomplete="off" spellcheck="false">
+      <div class="sbox" data-src="local">
+        <span class="sbox-src" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span>
+        <input type="search" id="homeQ" placeholder="Search your library, or jump to a page or setting…" aria-label="Search your library, or jump to a page or setting (Command F)" autocomplete="off" spellcheck="false">
         <kbd id="searchKbd">⌘F</kbd>
         <div class="omni-drop omni-list" id="omniList" role="listbox" hidden></div>
-        <div class="omni-drop omni-list sug-drop" id="searchSug" role="listbox" hidden></div>
-      </div>
-      <button class="primary" id="searchGo" hidden>Search</button>
-      <button class="ghost slsk-status" id="slskStatusBtn" type="button" hidden title="Soulseek status and controls"><span class="dot" id="slskStatusDot"></span><span id="slskStatusText">Soulseek</span></button>
-      <button class="ghost dl-row-btn" id="homeDownloadsBtn" type="button" hidden title="Downloads"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span id="homeDlLabel">Downloads</span><span class="count" id="homeDlBadge"></span></button>
-      <div class="right row" id="searchActions" hidden style="gap:8px;margin-left:auto">
-        <button class="ghost" id="searchFilters" aria-expanded="false" aria-controls="searchRefine">Filters <span class="count acc" id="searchFilterCount"></span></button>
-        <button class="ghost icon" id="searchSettings" title="Search settings" aria-label="Search settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></button>
       </div>
     </div>
-    <div id="searchViewBar" class="lib-bar" hidden>
-
-      <div class="seg" id="slskView" hidden aria-label="Soulseek view"><button data-v="folders">Folders</button><button data-v="files">Tracks</button></div>
-      <button class="ghost small" id="searchSelect" hidden>Select</button>
-    </div>
-    <div id="searchHidden" class="lib-bar small mute" hidden></div>
-    <div class="lib-bar card" id="searchRefine" hidden>
-      <select class="dsp-select" id="searchSort" aria-label="Sort results"></select>
-      <input type="search" id="searchFilter" placeholder="Filter these results" aria-label="Filter these results" style="max-width:220px">
-      <label class="row small" id="searchOwnedWrap" style="gap:8px;cursor:pointer"><span class="switch"><input type="checkbox" id="searchHideOwned"><span></span></span>Hide owned</label>
-      <select class="dsp-select" id="slskFormat" hidden aria-label="Format">
-        <option value="">Any format</option>
-        <option value="flac">FLAC</option>
-        <option value="alac">ALAC / WAV</option>
-        <option value="mp3">MP3</option>
-        <option value="aac">AAC / M4A</option>
-        <option value="ogg">OGG / Opus</option>
-      </select>
-      <select class="dsp-select" id="slskMinBr" hidden aria-label="Minimum bitrate">
-        <option value="0">Any bitrate</option>
-        <option value="192">192 kbps +</option>
-        <option value="256">256 kbps +</option>
-        <option value="320">320 kbps +</option>
-      </select>
-      <label class="row small" id="slskLosslessWrap" hidden style="gap:8px;cursor:pointer"><span class="switch"><input type="checkbox" id="slskLossless"><span></span></span>Lossless only</label>
-      <label class="row small" id="slskFreeWrap" hidden style="gap:8px;cursor:pointer"><span class="switch"><input type="checkbox" id="slskFree"><span></span></span>Free slot only</label>
-      <span class="grow"></span>
-      <button class="ghost small" id="searchRefineClear" hidden>Clear filters</button>
-    </div>
-    <div id="searchProgress" class="stack" aria-label="Search progress" hidden></div>
-    <div id="searchBody" hidden></div>
-    <div id="searchSelection" class="selbar" aria-label="Search selection" hidden></div>
+    <div id="homeSearchBody" hidden></div>
     <div id="homeShelves">
       <div class="card" id="notifCard" hidden></div>
       <div class="hero" id="hero" hidden></div>
       <div class="card" id="foldersCard" hidden style="margin-top:16px"></div>
       <div class="card" id="factsCard" hidden style="margin-top:16px"></div>
       <div class="card" id="nowCard" hidden style="margin-top:16px"><div class="head"><div class="ico acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l3-7 4 14 3-7h5"/></svg></div><h2>Right now</h2></div><div id="now"></div></div>
-      <div class="card" id="healthCard" hidden style="margin-top:16px"><div class="head"><div><h2>Your library</h2></div><div class="right" id="healthRight"></div></div><div id="healthBody"></div></div>
-      <section class="sec" id="sec-releases" hidden></section>
-      <section class="sec" id="sec-mine" hidden></section>
-      <section class="sec" id="sec-added" hidden></section>
       <section class="sec" id="sec-played" hidden></section>
+      <section class="sec" id="sec-added" hidden></section>
+      <section class="sec" id="sec-mine" hidden></section>
+      <section class="sec" id="sec-releases" hidden></section>
       <section class="sec" id="sec-listening" hidden>
         <div class="sec-head"><div><h2>Listening</h2><p id="lsSub">What you’ve played on your phone.</p></div><div class="right" id="lsRange"></div></div>
         <div id="lsBody"></div>
@@ -106,19 +69,56 @@ const uiHtml = r'''<!doctype html>
   </section>
 
 
+  <!-- ── Search: Soulseek, as the phone's Search ── -->
+  <section class="page" data-page="search" hidden>
+    <div class="lib-bar toolbar home-search-bar" id="searchBar">
+      <div class="sbox" id="searchBox" data-src="soulseek">
+        <span class="sbox-src" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>Soulseek</span></span>
+        <input type="search" id="searchQ" placeholder="Artist, album or track…" aria-label="Search Soulseek" autocomplete="off" spellcheck="false">
+        <div class="omni-drop omni-list sug-drop" id="searchSug" role="listbox" hidden></div>
+      </div>
+      <button class="primary" id="searchGo">Search</button>
+      <button class="ghost slsk-status" id="slskStatusBtn" type="button" title="Soulseek: go online or offline, shared folder, wishlist"><span class="dot"></span><span class="l">Offline</span></button>
+    </div>
+    <div id="searchViewBar" class="lib-bar" hidden>
+      <div class="seg" id="slskView" aria-label="Results as"><button data-v="folders">Folders</button><button data-v="files">Tracks</button></div>
+      <button class="ghost" id="searchFilters" aria-expanded="false" aria-controls="searchRefine">Filters <span class="count acc" id="searchFilterCount"></span></button>
+      <button class="ghost" id="searchSelect" hidden>Select</button>
+    </div>
+    <div class="lib-bar card" id="searchRefine" hidden>
+      <select class="dsp-select" id="searchSort" aria-label="Sort results"></select>
+      <input type="search" id="searchFilter" placeholder="Filter these results" aria-label="Filter these results" style="max-width:220px">
+      <label class="row small" id="searchOwnedWrap" style="gap:8px;cursor:pointer"><span class="switch"><input type="checkbox" id="searchHideOwned"><span></span></span>Hide owned</label>
+      <select class="dsp-select" id="slskFormat" aria-label="Format">
+        <option value="">Any format</option>
+        <option value="flac">FLAC</option>
+        <option value="alac">ALAC / WAV</option>
+        <option value="mp3">MP3</option>
+        <option value="aac">AAC / M4A</option>
+        <option value="ogg">OGG / Opus</option>
+      </select>
+      <select class="dsp-select" id="slskMinBr" aria-label="Minimum bitrate">
+        <option value="0">Any bitrate</option>
+        <option value="192">192 kbps +</option>
+        <option value="256">256 kbps +</option>
+        <option value="320">320 kbps +</option>
+      </select>
+      <label class="row small" id="slskLosslessWrap" style="gap:8px;cursor:pointer"><span class="switch"><input type="checkbox" id="slskLossless"><span></span></span>Lossless only</label>
+      <label class="row small" id="slskFreeWrap" style="gap:8px;cursor:pointer"><span class="switch"><input type="checkbox" id="slskFree"><span></span></span>Free slot only</label>
+      <span class="grow"></span>
+      <button class="ghost small" id="searchRefineClear" hidden>Clear filters</button>
+    </div>
+    <div id="searchHidden" class="lib-bar small mute" hidden></div>
+    <div id="searchProgress" class="stack" aria-label="Search progress" hidden></div>
+    <div id="searchBody"></div>
+    <div id="searchSelection" class="selbar" aria-label="Search selection" hidden></div>
+  </section>
+
   <!-- ── Library: the catalogue, browsed and acted on ── -->
   <section class="page" data-page="library" hidden>
-    <div class="page-bar"><p class="page-sub ell" id="libSub">Your songs, on the phone and on this computer.</p>
-      <div class="right"><div class="seg" id="libTabs"><button data-v="overview" class="on">Overview</button><button data-v="tracks">Tracks</button><button data-v="albums">Albums</button><button data-v="artists">Artists</button><button data-v="genres">Genres</button><button data-v="playlists">Playlists<span class="count" id="tabPlaylists"></span></button></div></div></div>
+    <p class="page-sub" id="libSub"></p>
+    <div class="page-bar"><div class="seg" id="libTabs"><button data-v="albums" class="on">Albums</button><button data-v="artists">Artists</button><button data-v="tracks">Tracks</button><button data-v="genres">Genres</button><button data-v="playlists">Playlists<span class="count" id="tabPlaylists"></span></button></div><div class="right"><button class="ghost" id="libOpenMeta" title="Tags, covers and lyrics of your songs (7 or g m)">Metadata<span class="count" id="tabReview"></span></button></div></div>
     <div id="libEmpty"></div>
-    <div id="libOverview" class="lib-stage">
-      <div class="lib-bar toolbar">
-        <span class="small mute ell">Browse collections or jump straight to tracks, genres, albums, artists, or playlists.</span>
-        <span class="grow"></span>
-        <button class="pill on" id="libOvSort" aria-haspopup="listbox"></button>
-      </div>
-      <div class="lib-hero-grid" id="libOvGrid"></div>
-    </div>
     <div id="libBrowser" class="lib-stage" hidden>
       <div class="lib-bar toolbar">
         <input type="search" id="libGroupQ" placeholder="Filter albums, artists or genres">
@@ -174,7 +174,7 @@ const uiHtml = r'''<!doctype html>
     </div>
   </section>
 
-  <!-- ── Downloads (5.2.2 C6: live queue + household history) ── -->
+  <!-- ── Downloads (5.2.2 C6; 5.3: laid out as on the phone, with what moves between the devices) ── -->
   <section class="page" data-page="downloads" hidden>
     <div class="page-bar end-only"><div class="right" id="dlActions"></div></div>
     <div id="dlBody"></div>
@@ -185,6 +185,7 @@ const uiHtml = r'''<!doctype html>
     <div class="page-bar" id="hubBar" hidden><button class="ghost" id="hubBack">‹ Hub</button><div class="right" id="hubRight"></div></div>
     <div class="hub-home" id="hubHome">
       <div class="hub-tiles" id="hubTiles" role="group" aria-label="Friends, Messages and Party"></div>
+      <div class="card syncline" id="hubSync" data-syncline></div>
       <div class="net-workspace" id="netWorkspace">
         <div class="card net" id="netMap" aria-label="The household"></div>
         <div class="net-side">
@@ -269,11 +270,11 @@ const uiHtml = r'''<!doctype html>
     </div>
   </section>
 
-  <!-- ── Tools: Metadata Studio, To review, and (5.3, from the Network page) Transfers, Updates, Diagnostics ── -->
+  <!-- ── Tools: Metadata Studio, To review, and (5.3, from the Network page) Updates, Diagnostics ── -->
   <section class="page" data-page="tools" hidden>
-    <div class="page-bar">
+    <div class="page-bar tools-bar">
       <div class="seg" id="metaViews"><button data-mv="tracks" class="on">Albums &amp; Tracks</button><button data-mv="lyrics">Lyrics</button></div>
-      <div class="right"><button class="ghost" id="toReview" hidden title="Matches a scan wasn't sure of, and tags that disagree with the library"></button><div class="seg" id="toolsTabs"><button data-tv="metadata" class="on">Metadata<span class="count" id="tabReview"></span></button><button data-tv="transfers">Transfers<span class="count" id="tabTx"></span></button><button data-tv="updates">Updates<span class="count" id="tabUpd"></span></button><button data-tv="diagnostics">Diagnostics<span class="count" id="tabDiag"></span></button></div></div>
+      <div class="right"><button class="ghost" id="toReview" hidden title="Matches a scan wasn't sure of, and tags that disagree with the library"></button></div>
     </div>
     <div id="libMeta">
       <div class="lib-bar toolbar">
@@ -285,7 +286,7 @@ const uiHtml = r'''<!doctype html>
       <div id="metaBody"></div>
     </div>
     <div id="libReview" hidden>
-      <div class="card"><div class="head"><button class="ghost icon" id="reviewBack" title="Back to Metadata" aria-label="Back to Metadata"></button><div><h2>To review</h2><div class="sub">Matches a scan wasn't sure of, and tags a file says differently from the library. Nothing changes until you choose.</div></div><div class="right" id="inboxRight"></div></div><div id="inboxList"></div></div>
+      <div class="card"><div class="head"><div><div class="sub">Matches a scan wasn't sure of, and tags a file says differently from the library. Nothing changes until you choose.</div></div><div class="right" id="inboxRight"></div></div><div id="inboxList"></div></div>
     </div>
     <div class="dev-panel" data-tab="updates" role="tabpanel" hidden>
     <div class="sec" id="sec-updates">
@@ -338,21 +339,6 @@ const uiHtml = r'''<!doctype html>
       </div>
     </div>
     </div>
-    <div class="dev-panel" data-tab="transfers" role="tabpanel" hidden>
-    <div class="sec" id="sec-transfers">
-      <div class="sec-head"><div><h2>Transfers</h2><p>Music between this computer and the phone. Drop tracks anywhere on this page to send them.</p></div><div class="right"></div></div>
-    <div class="card tx-bar">
-      <div class="drop tx-drop" id="drop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
-        <div><b>Drop tracks here</b> or <b>choose files</b> to send them to the phone<div class="tiny">FLAC, MP3, AAC, WAV, AIFF, Ogg, Opus · or drop anywhere on this page</div></div></div>
-      <div class="tx-ctl" id="txCtl"></div>
-      <label class="row small tx-dsp" title="Analyse each track first, so the phone can play it with the sound settings straight away">Analyse first <span class="switch"><input type="checkbox" id="dsp" checked><span></span></span></label>
-      <span class="tx-sep"></span>
-      <div class="tx-recv" id="txRecv"></div>
-    </div>
-    <div class="card tx-moving" id="movingCard" hidden><div class="head"><h2>In progress</h2><div class="right" id="queueRight"></div></div><div id="moving"></div></div>
-    <div class="card tx-hist"><div class="head"><h2>History</h2><div class="right" id="histRight"></div></div><div class="tx-scroll" id="history"></div></div>
-    </div>
-    </div>
   </section>
 
   <!-- ── Audio & DSP (Phase B4) ── -->
@@ -365,83 +351,112 @@ const uiHtml = r'''<!doctype html>
   </section>
 
 
-  <!-- ── Settings: one page for both devices, grouped by what each setting is for ── -->
+  <!-- ── Settings: the phone's pages, one open at a time (5.3) ── -->
   <section class="page" data-page="settings" hidden>
-    <div class="lib-bar toolbar" id="setBar">
-      <input type="search" id="setQ" placeholder="Search settings" aria-label="Search settings">
-      <div class="seg" id="setDev" role="group" aria-label="Device"><button data-d="phone" aria-pressed="false" title="What the phone does, and what it shares with this computer. Click again to see everything">Phone</button><button data-d="mac" aria-pressed="false" title="What this computer does, and what it shares with the phone. Click again to see everything">Computer</button><button data-d="both" aria-pressed="false" title="Only what the phone and this computer do together: pairing, reaching the computer, transfers. Click again to see everything">Both</button></div>
-      <span class="grow"></span>
-      <span class="tiny faint" id="ver"></span>
-      <span class="tiny mute num" id="setMeta"></span>
-      <button class="ghost" id="setRefresh" title="Read the phone's settings again">Refresh</button>
-    </div>
     <div class="set-layout">
-      <nav class="set-rail" id="setRail" aria-label="Settings groups"></nav>
+      <div class="set-side">
+        <input type="search" id="setQ" placeholder="Search settings" aria-label="Search settings">
+        <nav class="set-rail" id="setRail" aria-label="Settings pages"></nav>
+      </div>
       <div class="set-main">
-        <div id="setState"></div>
         <div id="setGroups"></div>
-        <div class="state empty" id="setNone" hidden><b>No settings match</b><div>Try other words, or clear the filters.</div></div>
+        <div class="state empty" id="setNone" hidden><b>No settings match</b><div>Try other words.</div></div>
       </div>
     </div>
     <!-- This Mac's own blocks; settings.js moves each into its group. -->
     <div hidden id="setMacBlocks">
-      <div class="card" data-block="locations" data-group="library" data-device="mac" data-keywords="folder folders drive drives disk volume location locations scan master music library files mac write tags fingerprint chromaprint">
+      <div class="card" data-block="locations" data-group="library" data-keywords="folder folders drive drives disk volume location locations scan master music library files mac write tags fingerprint chromaprint">
         <div class="head"><div><h2>Folders and drives</h2><div class="sub">Where the library's songs are. The same song in several places is one song, with a file in each.</div></div><div class="right"><button class="ghost" id="locAdd">Add a folder or drive…</button></div></div><div id="locList"></div><div id="locFoot"></div>
       </div>
-      <div class="card" data-block="backup" data-group="library" data-device="mac" data-keywords="backup back up restore snapshot schedule drive copy database catalogue safety">
+      <div class="card" data-block="backup" data-group="advanced" data-keywords="backup back up restore snapshot schedule drive copy database catalogue safety">
         <div class="head"><div><h2>Backup</h2><div class="sub">This computer's library in one folder, on a drive or anywhere you like, and back again.</div></div><div class="right" id="bkRight"></div></div>
         <div id="bkBody"></div>
       </div>
-      <div class="card" data-block="mcp" data-group="library" data-device="mac" data-keywords="mcp claude other apps tools ai assistant model context protocol api automation">
+      <div class="card" data-block="mcp" data-group="jarvis" data-keywords="mcp claude other apps tools ai assistant model context protocol api automation">
         <div class="head"><div><h2>Other apps</h2><div class="sub">Let Claude or another MCP client on this computer search your library and fix its details.</div></div><div class="right" id="mcpRight"></div></div>
-        <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Let other apps use the library</div><div class="x">Only apps on this computer you connect. Changes to several songs, or to the phone's, wait for you in Library → To review.</div></div><span class="switch"><input type="checkbox" id="mcpOn"><span></span></span></label>
+        <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Let other apps use the library</div><div class="x">Only apps on this computer you connect. Changes to several songs, or to the phone's, wait for you in Tools → To review.</div></div><span class="switch"><input type="checkbox" id="mcpOn"><span></span></span></label>
         <div id="mcpBody"></div>
       </div>
-      <div class="card" data-block="sound" data-group="playback" data-device="phone" data-keywords="equaliser equalizer eq punch acoustic index dsp preset sound">
+      <div class="card" data-block="sound" data-group="playback" data-keywords="equaliser equalizer eq punch acoustic index dsp preset sound">
         <div class="head"><div><h2>Equaliser, Punch and the acoustic index</h2><div class="sub">They have their own page, with the curve and a live preview.</div></div><div class="right"><button class="ghost" id="setOpenSound">Open Sound</button></div></div>
       </div>
-      <div class="card" data-block="household" data-group="sync" data-device="both" data-keywords="household devices computers computer phone server role companion nas peer peers pair pairing pin qr address ip connect add sync keys forget remove other mac linux">
+      <div class="card syncline" data-block="synced" data-group="sync" data-syncline data-keywords="sync now synced up to date waiting changes"></div>
+      <div class="card" data-block="household" data-group="sync" data-keywords="household devices computers computer phone server role companion nas peer peers pair pairing pin qr address ip connect add sync keys forget remove other mac linux">
         <div class="head"><div><h2>Devices</h2><div class="sub">They all share one library.</div></div></div><div id="hhBody"></div>
         <details class="fr" id="set-add"><summary><div class="thumb acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg></div><div class="t"><b>Add a device</b><small>A phone, or another computer</small></div></summary>
           <div class="fr-body"><div class="notice warn" id="pinPaused" hidden></div><div class="add-two"><div><h3>A phone</h3><div id="pairCard"></div></div><div><h3>Another computer</h3><div id="hhAdd"></div></div></div></div></details>
       </div>
-      <div class="card" data-block="layout" data-group="sync" data-device="mac" data-keywords="layout music files keep keeps every song choose quality original opus where music lives library copies storage space mark pin stream streaming cache clear limit quick copies drive free">
+      <div class="card" data-block="layout" data-group="sync" data-keywords="send sent receive received transfers transfer format folder layout music files keep keeps every song choose quality original opus where music lives library copies storage space mark pin stream streaming cache clear limit quick copies drive free">
         <div class="head"><div><h2>Music on this computer</h2><div class="sub">Every device sees every song. This is about the files; changing it deletes nothing.</div></div><div class="right" id="layRight"></div></div><div id="layBody"></div>
       </div>
-      <div class="card" data-block="more" data-group="sync" data-device="both" data-keywords="health database sql sqlite library songs synced behind backup damaged check remote relay iroh away internet p2p port router unpair forget reset danger">
-        <div class="head"><h2>More</h2></div>
+      <div class="card" data-block="libhealth" data-group="sync" data-keywords="health database sql sqlite library songs synced behind damaged check">
         <details class="fr" id="set-health"><summary><div class="thumb acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l3-7 4 14 3-7h5"/></svg></div><div class="t"><b>Library health</b><small>Whether every device is up to date</small></div><div class="end" id="healthSetRight"></div></summary><div class="fr-body" id="healthSetBody"></div></details>
+      </div>
+      <div class="card" data-block="links" data-group="advanced" data-keywords="remote relay iroh away internet p2p port router unpair forget reset danger pin">
+        <div class="head"><h2>Connection</h2></div>
         <details class="fr" id="set-remote"><summary><div class="thumb acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20z"/></svg></div><div class="t"><b>Away from home</b><small>How your phone reaches this computer from outside</small></div><div class="end" id="remoteRight"></div></summary><div class="fr-body" id="remoteCard"></div></details>
         <details class="fr" id="set-unpair"><summary><div class="thumb bad"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg></div><div class="t"><b>Unpair everything</b><small>Start again with a new PIN</small></div></summary><div class="fr-body" id="dangerCard"></div></details>
       </div>
-      <div class="card" data-block="logins" data-group="online" data-device="both" data-keywords="soulseek login logins account accounts password username sign in credentials household">
+      <div class="card" data-block="logins" data-group="online" data-keywords="soulseek login logins account accounts password username sign in credentials household">
         <div class="head"><div><h2>Logins</h2><div class="sub">One Soulseek login for the whole household: set it here or on any phone or computer, and every one uses it. The server only passes it on, sealed.</div></div><div class="right" id="loginsRight"></div></div>
         <div id="loginsCard"></div>
       </div>
-      <div class="card" data-block="selfupdate" data-group="mac" data-device="mac" data-keywords="update updates upgrade version github release new companion restart">
+      <div class="card" data-block="quality" data-group="online" data-keywords="default quality download flac mp3 hi-res hires cd bitrate tier format">
+        <div class="head"><h2>Downloads</h2></div>
+        <div class="opt" style="border-top:0"><div><div class="t">Default quality</div><div class="x">Pick one to skip the question on every download. The same on all your devices.</div></div><select id="shQuality" aria-label="Default quality"></select></div>
+      </div>
+      <div class="card" data-block="sharing" data-group="online" data-keywords="soulseek share shared sharing folder files upload uploads rescan">
+        <div class="head"><div><h2>Soulseek sharing</h2><div class="sub">Everything in this folder is shared while this computer is online on Soulseek. Your phone has its own folder, in its Settings.</div></div></div>
+        <div id="sharingCard"></div>
+      </div>
+      <div class="card" data-block="selfupdate" data-group="updates" data-keywords="update updates upgrade version github release new companion restart">
         <div class="head"><div><h2>Companion updates</h2><div class="sub">New versions of this app, from its GitHub releases.</div></div><div class="right" id="cuRight"></div></div>
         <div id="cuBody"></div>
         <label class="opt" style="cursor:pointer"><div><div class="t">Check daily</div><div class="x">Once a day this computer asks GitHub whether a newer Companion is out. Nothing installs until you click Update &amp; restart. The phone checks for its own updates.</div></div><span class="switch"><input type="checkbox" id="cuAuto"><span></span></span></label>
       </div>
-      <div class="card" data-block="general" data-group="mac" data-device="mac" data-keywords="theme appearance light dark mode notifications login startup launch">
+      <div class="card" data-block="colours" data-group="look" data-keywords="theme appearance light dark mode accent colour color yellow">
+        <div class="head"><h2>Colours</h2></div>
+        <div class="opt" style="border-top:0"><div><div class="t">Theme</div><div class="x">For this page. Auto follows the computer.</div></div><div class="seg" id="themeSeg" role="group" aria-label="Theme"><button type="button" data-t="auto">Auto</button><button type="button" data-t="light">Light</button><button type="button" data-t="dark">Dark</button></div></div>
+        <div class="opt" style="display:block"><div class="t">Accent colour</div><div class="x">The same on all your devices.</div><div class="acc-dots" id="shAccent" role="radiogroup" aria-label="Accent colour"></div></div>
+      </div>
+      <div class="card" data-block="libopen" data-group="look" data-keywords="library sort order date added artist album title default">
+        <div class="head"><h2>Library</h2></div>
+        <div class="opt" style="border-top:0"><div><div class="t">Library sort</div><div class="x">How the songs are sorted at first. The same on all your devices.</div></div><select id="shSort" aria-label="Library sort"></select></div>
+      </div>
+      <div class="card" data-block="facts" data-group="metadata" data-keywords="metadata fill missing details year genre isrc cover covers musicbrainz lookup tags">
+        <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Fill in missing details</div><div class="x" id="factsSay">Looks up what your songs lack, like the year, genre or cover.</div></div><span class="switch"><input type="checkbox" id="factsOn"><span></span></span></label>
+        <div class="opt"><div><div class="t">What was found</div><div class="x">Tracks, albums and artists, with what is still missing.</div></div><button class="ghost" id="setOpenMeta">Open Metadata</button></div>
+      </div>
+      <div class="card" data-block="general" data-group="mac" data-keywords="notifications login startup launch">
         <div class="head"><h2>General</h2></div>
-        <div class="opt" style="border-top:0"><div><div class="t">Theme</div><div class="x">Auto follows this computer's setting. This changes only the Companion page, not the phone app.</div></div><div class="seg" id="themeSeg" role="group" aria-label="Theme"><button type="button" data-t="auto">Auto</button><button type="button" data-t="light">Light</button><button type="button" data-t="dark">Dark</button></div></div>
-        <label class="opt" id="notifyRow" style="cursor:pointer"><div><div class="t">Notifications</div><div class="x">When tracks arrive, a build finishes or the phone installs an update.</div></div><span class="switch"><input type="checkbox" id="notify"><span></span></span></label>
+        <label class="opt" id="notifyRow" style="cursor:pointer;border-top:0"><div><div class="t">Notifications</div><div class="x">When tracks arrive, a build finishes or the phone installs an update.</div></div><span class="switch"><input type="checkbox" id="notify"><span></span></span></label>
         <label class="opt" id="loginRow" style="cursor:pointer"><div><div class="t" id="loginT">Open at login</div><div class="x" id="loginX">Start in the background when you log in to this computer.</div></div><span class="switch"><input type="checkbox" id="login"><span></span></span></label>
       </div>
-      <div class="card" data-block="page" data-group="mac" data-device="mac" data-keywords="other devices browser remote page sign in code tablet laptop server web access signed in sessions">
+      <div class="card" data-block="phoneapp" data-group="updates" data-keywords="phone app apk update build install">
+        <div class="opt" style="border-top:0"><div><div class="t">Mai An on your phone</div><div class="x" id="phoneAppSay">This computer can send your phone a new version.</div></div><button class="ghost" id="setOpenUpdates">Open Updates</button></div>
+      </div>
+      <div class="card" data-block="page" data-group="mac" data-keywords="other devices browser remote page sign in code tablet laptop server web access signed in sessions">
         <div class="head"><div><h2>Other devices</h2><div class="sub">Open this page in a browser on another computer, tablet or phone.</div></div><div class="right" id="pageRight"></div></div>
         <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Open this page to other devices</div><div class="x">Each browser signs in once with a code from here, from the phone, or from <span class="mono">maian page-link</span>.</div></div><span class="switch"><input type="checkbox" id="pageOn"><span></span></span></label>
         <div id="pageBody"></div>
       </div>
-      <div class="card" data-block="services" data-group="mac" data-device="mac" data-keywords="services background discovery usb cable analysis offload ffmpeg awake sleep cores">
+      <div class="card" data-block="services" data-group="mac" data-keywords="services background discovery usb cable analysis offload ffmpeg awake sleep cores">
         <div class="head"><div><h2>Background services</h2><div class="sub">Turn off what you don't need. Switches are remembered.</div></div><div class="right" id="svcRight"></div></div><div class="svcs" id="svcs"></div>
       </div>
-      <div class="card" data-block="care" data-group="advanced" data-device="phone" data-keywords="database wipe clear index dsp features pca recompute cache artwork preview backup restore maintenance">
-        <div class="head"><div><h2>Database, caches and backup</h2><div class="sub">Clear the phone's library index, DSP features or caches, wipe its database, or back it up to this computer. Your music files are never touched.</div></div><div class="right"><button class="ghost" id="setOpenCare">Open on Network</button></div></div>
+      <div class="card" data-block="care" data-of="phone" data-group="advanced" data-keywords="database wipe clear index dsp features pca recompute cache artwork preview backup restore maintenance">
+        <div class="head"><div><h2>The phone's database</h2><div class="sub">Clear the phone's library index, DSP features or caches, wipe its database, or back it up to this computer. Your music files are never touched.</div></div><div class="right"><button class="ghost" id="setOpenCare">Open</button></div></div>
       </div>
-      <div class="card" data-block="rawcfg" data-group="advanced" data-device="phone" data-keywords="raw configuration config.toml toml file advanced" data-needs="config.raw_read">
+      <div class="card" data-block="diag" data-group="advanced" data-keywords="diagnostics reports errors bugs crash log connections journal activity">
+        <div class="head"><div><h2>Diagnostics <span class="count" id="tabDiag"></span></h2><div class="sub">Errors from the phone, past connections, and the log.</div></div><div class="right"><button class="ghost" id="setOpenDiag">Open</button></div></div>
+      </div>
+      <div class="card" data-block="rawcfg" data-of="phone" data-group="advanced" data-keywords="raw configuration config.toml toml file advanced" data-needs="config.raw_read">
         <div class="head"><div><h2>Raw configuration</h2><div class="sub">Edits the phone's config.toml directly; saved exactly as typed.</div></div><div class="right"><button class="ghost" id="setRawCfg">Edit config.toml…</button></div></div>
+      </div>
+      <div class="card" data-block="about" data-group="about" data-keywords="about version project github">
+        <div class="head"><div><h2>Mai An Companion</h2><div class="sub">Your music on every device, from one library.</div></div></div>
+        <div class="opt" style="border-top:0"><div class="t">This computer</div><div class="small mute" id="ver"></div></div>
+        <div class="opt" id="aboutPhone" hidden><div class="t" id="aboutPhoneT"></div><div class="small mute" id="aboutPhoneV"></div></div>
+        <div class="opt"><div class="t">Project GitHub</div><button class="ghost" id="aboutRepo">Copy link</button></div>
       </div>
     </div>
   </section>
@@ -464,11 +479,12 @@ const uiHtml = r'''<!doctype html>
       <div class="scrub"><span class="num" id="miniPos">0:00</span><div class="bar-wrap"><div class="seek" id="miniBar" role="slider" tabindex="0" aria-label="Position" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-valuetext="0:00"><div class="seek-track"><i class="seek-got"></i><i class="seek-ghost"></i><i class="seek-fill"></i></div><i class="seek-knob"></i></div><span class="bar-tip" id="miniTip" hidden></span></div><span class="num" id="miniDur">0:00</span></div>
     </div>
     <div class="tail">
-      <button class="lab-btn" id="miniLyrics" aria-pressed="false" aria-controls="qd" title="Lyrics of this song"><small>LYRICS</small><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v12H9l-5 4z"/><path d="M8 8h8"/><path d="M8 12h5"/></svg></button>
+      <button class="lab-btn" id="miniLyrics" aria-pressed="false" aria-controls="qd" title="Lyrics of this song"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v12H9l-5 4z"/><path d="M8 8h8"/><path d="M8 12h5"/></svg></button>
+      <button class="lab-btn" id="miniSound" title="Sound: equaliser and Punch (6 or g a)" aria-label="Sound"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></button>
       <button class="lab-btn" id="miniQual" hidden aria-haspopup="menu"></button>
       <button class="lab-btn plays-on" id="miniOn" aria-haspopup="menu"></button>
       <span class="tail-sep" aria-hidden="true"></span>
-      <button class="q-btn" id="miniQueue" hidden aria-pressed="false" aria-controls="qd" aria-label="Up next"><svg viewBox="0 0 24 24"><path d="M3 5h13v2H3zM3 11h13v2H3zM3 17h8v2H3zM14 15.2v6.6l6-3.3z"/></svg><span id="miniQueueN"></span></button>
+      <button class="q-btn" id="miniQueue" hidden aria-pressed="false" aria-controls="qd" aria-label="Up next"><svg viewBox="0 0 24 24"><path d="M3 5h13v2H3zM3 11h13v2H3zM3 17h8v2H3zM14 15.2v6.6l6-3.3z"/></svg></button>
       <span id="miniMore"></span>
     </div>
   </div>
@@ -552,7 +568,7 @@ ${wrong ? '<div class="bad" role="alert">That code didn\'t work. Codes last five
 </form>
 <ol>
 <li>On the phone: Mai An → Companion → Open the computer's page.</li>
-<li>Or on the computer's page: Settings → Other devices → New code.</li>
+<li>Or on the computer's page: Settings → This computer → New code.</li>
 <li>Or in a terminal on the computer: <code>maian page-link</code>.</li>
 </ol>
 </main>

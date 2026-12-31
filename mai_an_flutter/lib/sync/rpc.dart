@@ -12,6 +12,9 @@ class RpcException implements Exception {
   static const badArgs = 'bad_args';
   static const conflict = 'conflict';
   static const unavailable = 'unavailable';
+
+  /// Only for now: the link is away, and asking again may work.
+  static const offline = 'offline';
   static const cancelled = 'cancelled';
   static const denied = 'denied';
   static const internal = 'internal';

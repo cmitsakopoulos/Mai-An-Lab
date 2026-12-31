@@ -10,29 +10,7 @@ import 'package:path/path.dart' as p;
 import 'addressed_download_runner.dart';
 import 'host_engine_package.dart';
 import 'host_soulseek_engine.dart';
-
-Future<List<ShareEntry>> hostShares(Directory directory) async {
-  final root = directory.absolute.path;
-  if (await FileSystemEntity.type(root, followLinks: false) !=
-      FileSystemEntityType.directory)
-    return [];
-  final files = <ShareEntry>[];
-  await for (final file in directory.absolute.list(
-    recursive: true,
-    followLinks: false,
-  )) {
-    if (file is! File ||
-        !kShareExtensions.contains(p.extension(file.path).toLowerCase()))
-      continue;
-    final virtual = virtualPathFor(root, file.path);
-    if (virtual == null) continue;
-    final size = await file.length();
-    if (size > 0)
-      files.add(ShareEntry(virtualPath: virtual, path: file.path, size: size));
-    if (files.length >= kMaxSharedFiles) break;
-  }
-  return files;
-}
+import 'share_folder.dart';
 
 /// The Companion's one Soulseek session (5.2 F8, D25): the phone's
 /// session, policy and all, over the host engine. Jobs use it now; the
@@ -46,6 +24,7 @@ class MacSoulseek {
     required this.minimumVersion,
     required this.rememberVersion,
     required this.musicRoot,
+    this.sharedFolder,
     required this.storePath,
     this.onAlert,
     this.serverHost = 'server.slsknet.org',
@@ -78,7 +57,10 @@ class MacSoulseek {
   final int Function() minimumVersion;
   final void Function(int) rememberVersion;
 
-  /// The library folder: the share is `Soulseek Share` under it, and the
+  /// The folder chosen to share, or null for the suggested one.
+  final String? Function()? sharedFolder;
+
+  /// The library folder: the suggested share is `Soulseek Share` under it, and the
   /// engine's private download folder sits inside it (same volume, so
   /// filing a download is a rename).
   final String Function() musicRoot;
@@ -114,7 +96,17 @@ class MacSoulseek {
     return false;
   }
 
-  String get shareFolder => defaultShareFolder(musicRoot());
+  String get shareFolder =>
+      sharedFolder?.call() ?? defaultShareFolder(musicRoot());
+
+  /// Another folder is shared from the next login on. Logs out now unless
+  /// files are moving; false when the old folder stays shared until they end.
+  Future<bool> shareFolderChanged() async {
+    if (session.phase == SoulseekPhase.offline) return true;
+    if (_busy || session.uploadingCount > 0) return false;
+    await session.goOffline(OfflineReason.user);
+    return true;
+  }
 
   /// The account for the next login. A different account than the one
   /// online logs that one out first (one account, one login: D22).
@@ -178,7 +170,7 @@ class MacSoulseek {
   }
 
   Future<EngineSetup> _setup(SoulseekConfig cfg) async {
-    final files = await hostShares(Directory(shareFolder));
+    final files = await shareFiles();
     return EngineSetup(
       shareParts: shareParts(shareFolder, files),
       uploadSlotsWifi: cfg.uploadSlotsWifi,
@@ -272,7 +264,12 @@ class MacSoulseek {
   }
 
   /// What this Mac shares, as the engine would be told.
-  Future<List<ShareEntry>> shareFiles() => hostShares(Directory(shareFolder));
+  Future<List<ShareEntry>> shareFiles() => shared.read(shareFolder);
+  late final shared = SharedFolder(
+    storePath == null
+        ? null
+        : p.join(p.dirname(storePath!), 'soulseek_share.json'),
+  );
 
   /// A job is running or a transfer is under way.
   bool get _busy => _jobs > 0 || session.activeCount + session.waitingCount > 0;

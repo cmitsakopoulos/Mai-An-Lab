@@ -347,6 +347,37 @@ class HouseholdDownloads extends ChangeNotifier {
     unawaited(_sync());
   }
 
+  /// [DownloadRecord.kind] of songs that came from the household's own
+  /// devices.
+  static const fromDevices = 'songs';
+  DownloadRecord? _came;
+
+  /// [songs] came to this phone from the household's other devices. They are
+  /// one line, not one each: the history is short, and shared by every device.
+  /// A batch that goes on within the hour stays on its line.
+  Future<void> recordCame(int songs) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final before = switch (_came) {
+      final r? when now - r.sortTime < 3600000 => r,
+      _ => null,
+    };
+    final all = songs + (before?.trackCount ?? 0);
+    final record = _came = DownloadRecord(
+      id: before?.id ?? 'came_$now',
+      title: all == 1 ? '1 song' : '$all songs',
+      artist: '',
+      kind: fromDevices,
+      source: 'companion',
+      deviceUid: self ?? '',
+      deviceName: 'This phone',
+      startedAt: before?.startedAt ?? now,
+      finishedAt: now,
+      outcome: DownloadOutcome.done,
+      trackCount: all,
+    );
+    await recordHistory(record);
+  }
+
   /// Local records never generate sync cells, even deletion tombstones.
   Future<void> removeHistory(String id) async {
     if (DownloadHistoryStore.isLocal(id)) {

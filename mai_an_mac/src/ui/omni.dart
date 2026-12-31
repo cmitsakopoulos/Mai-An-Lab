@@ -11,12 +11,12 @@ import {recentSearches, rememberSearch, forgetSearch, completionFor, matchingRec
 
 // Pages and places, with words people might type for them.
 const PLACES = [
-  ['Home', 'home', 'home', 'start overview listening stats now search'],
+  ['Home', 'home', 'home', 'start overview listening stats now'],
+  ['Search', 'search', 'search', 'soulseek online find download'],
   ['Library', 'library', 'list', 'songs tracks music collection'],
   ['Recently played', 'library/recent', 'clock', 'history played last'],
-  ['Downloads', 'downloads', 'down', 'downloads queue history soulseek'],
+  ['Downloads', 'downloads', 'down', 'downloads queue history'],
   ['Playlists', 'library/playlists', 'addpl', 'lists smart mix'],
-  ['Tools', 'tools', 'wrench', 'metadata tags review'],
   ['Jarvis', 'hub/jarvis', 'bot', 'assistant ai chat ask messages'],
   ['Sound', 'audio', 'sliders', 'audio eq equaliser equalizer dsp dynamism punch presets bass treble'],
   ['Metadata', 'tools/metadata', 'file', 'tags tagging edit covers artwork musicbrainz tools'],
@@ -27,7 +27,6 @@ const PLACES = [
   ['Maintenance', 'hub/care', 'wrench', 'backup database upkeep analysis'],
   ['Updates', 'tools/updates', 'up', 'update apk rebuild version install'],
   ['Diagnostics', 'tools/diagnostics', 'list', 'reports errors bugs crash log connections'],
-  ['Transfers', 'tools/transfers', 'arrow', 'send copy downloads upload sync'],
   ['Settings', 'settings', 'wrench', 'preferences options config'],
 ];
 
@@ -46,7 +45,7 @@ function recent(q, n) {
 
 function places(q) {
   const f = fold(q);
-  if (!f) return PLACES.slice(0, 8).map(([l, r, ic]) => row('Go to', ic, l, null, () => go(r)));
+  if (!f) return PLACES.slice(0, 7).map(([l, r, ic]) => row('Go to', ic, l, null, () => go(r)));
   return PLACES.filter(([l, , , k]) => fold(l + ' ' + k).includes(f)).slice(0, 5).map(([l, r, ic]) => row('Go to', ic, l, null, () => go(r)));
 }
 
@@ -79,7 +78,8 @@ async function music(q, n) {
 function tail(q) {
   if (!q) return [];
   return [
-    row('Search', 'search', 'Search the library for “' + q + '”', 'Online sources are picked on the Search page', () => app.searchOnline(q, 'local')),
+    row('Search', 'search', 'Search the library for “' + q + '”', null, () => app.searchLibrary(q)),
+    row('Search', 'search', 'Search Soulseek for “' + q + '”', null, () => app.searchOnline(q)),
     row('Settings', 'wrench', 'Find “' + q + '” in Settings', null, () => {
       go('settings');
       setTimeout(() => { const s = document.getElementById('setQ'); if (s) { s.value = q; s.dispatchEvent(new Event('input')); } }, 60);

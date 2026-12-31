@@ -5,6 +5,7 @@ import 'package:sqlite3/sqlite3.dart';
 import '../core/db_worker.dart';
 import 'catalogue_sync.dart' show phoneLocation;
 import 'library_compat.dart';
+import 'streamed_songs.dart';
 
 /// The Acoustic Network view's queries: db_manager's `has_pca_coords`,
 /// `get_neighbors`, `get_tracks_pca_coords_for_paths`, library.py's "any
@@ -70,12 +71,14 @@ const kMetadataEdgesPerTrack = 30;
 const kEdgeKindArtist = 'artist';
 
 /// `has_pca_coords`: some library track has coordinates.
-bool hasPcaCoordsJob(Database db) => db.select('''
+bool hasPcaCoordsJob(Database db) =>
+    db.select('''
             SELECT 1
             FROM play_counts pc
             INNER JOIN tracks t ON t.path = pc.track_path
             WHERE pc.pca_coords IS NOT NULL LIMIT 1
-        ''').isNotEmpty;
+        ''').isNotEmpty ||
+    streamedCounts(db).withCoords > 0;
 
 /// `get_neighbors(track_path, k, edge_kind)`: the [k] heaviest edges, either
 /// across every tier (`edgeKind == null`) or restricted to one tier.
@@ -136,7 +139,7 @@ List<NetworkTrackRow> allPcaCoordsJob(Database db) {
             WHERE pc.pca_coords IS NOT NULL
         ''');
   return [
-    for (final r in rows)
+    for (final r in [...rows, ...streamedCoords(db)])
       NetworkTrackRow(
         path: r['path'] as String,
         coords: _floats(r['pca_coords']),

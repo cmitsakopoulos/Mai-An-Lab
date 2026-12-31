@@ -134,10 +134,7 @@ void main() {
         expect(accepted.status, 403);
       } else {
         expect(accepted.status, 200);
-        expect(
-          HouseholdKey.unwrap(accepted.json['key'], token)!.id,
-          mine.id,
-        );
+        expect(HouseholdKey.unwrap(accepted.json['key'], token)!.id, mine.id);
       }
       srv.keys.remove(owner);
       expect((await call('POST', url, token: token, body: body)).status, 401);

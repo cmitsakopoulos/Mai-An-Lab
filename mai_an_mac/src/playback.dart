@@ -161,8 +161,9 @@ class MacPlayback {
 
   /// Any part of one of the phone's files (5.0 D2.4: its `file.range`),
   /// named by hash [sha] or location id [loc] and [path]: at most
-  /// [maxRangeBytes] from [start]. Throws [StateError] with the phone's
-  /// reason when it can't, [StreamDropped] once [drop] completes.
+  /// [maxRangeBytes] from [start]. Throws [StreamFailed] with the phone's
+  /// reason when it says no, [StateError] when it may send it if asked
+  /// again, [StreamDropped] once [drop] completes.
   Future<({List<int> bytes, int total, String? sha})> phoneRange({
     String? sha,
     String? loc,
@@ -197,11 +198,16 @@ class MacPlayback {
         // 5.3: the part of the phone's Optimised copy.
         'as': ?as,
       },
-      // An AAC copy is made whole before its first part.
       Duration(
-        seconds: variantFormat(as) == FormatProfile.aac256 && start == 0
-            ? 120
-            : 30,
+        seconds: switch (variantFormat(as)) {
+          // An AAC copy is made whole before its first part.
+          FormatProfile.aac256 when start == 0 => 120,
+          // A song being heard, as it is: later than this it is asked for
+          // again, smaller, as the phone does. One that may be asleep gets
+          // longer.
+          null when !background && !(phoneSleeps?.call() ?? false) => 20,
+          _ => 30,
+        },
       ),
       cancel: drop,
     );
@@ -213,7 +219,14 @@ class MacPlayback {
       throw PartTimedOut(r.error ?? 'The phone did not answer');
     }
     if (!r.ok || d is! Map) {
-      throw StateError(r.error ?? 'The phone couldn\'t send it');
+      final why = r.error ?? 'The phone couldn\'t send it';
+      // Its own "no", which asking again wouldn't change: it has no such
+      // file, or can't convert this one (the original plays instead).
+      if (const {'not_found', 'bad_args'}.contains(r.code) ||
+          (r.code == 'unavailable' && as != null && start == 0)) {
+        throw StreamFailed(why);
+      }
+      throw StateError(why);
     }
     // 5.3: the phone's Stream songs setting said no (on mobile data, not
     // Always). Final: not tried again.

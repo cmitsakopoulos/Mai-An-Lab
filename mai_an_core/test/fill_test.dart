@@ -150,6 +150,12 @@ void main() {
     // Opus is made from lossless files only, and counts as the AAC it
     // sounds like.
     expect(aboveFormat(q('flac'), FormatProfile.opus192), isTrue);
+    // 5.3: a phone refused this one: an AAC file above 320 kbps stays as it
+    // is, for Opus is made from lossless files only.
+    expect(
+      aboveFormat({'codec': 'M4A', 'bitrate': 370}, FormatProfile.opus192),
+      isFalse,
+    );
     expect(aboveFormat(q('mp3', kbps: 320), FormatProfile.opus160), isFalse);
     expect(fileTier(q('opus', kbps: 192)), 256);
     expect(formatTier(FormatProfile.opus192), 256);

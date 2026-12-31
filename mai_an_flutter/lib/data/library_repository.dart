@@ -43,6 +43,7 @@ import 'feature_store.dart';
 import 'graph_build.dart';
 import 'ios_container_paths.dart';
 import 'grey_songs.dart';
+import 'streamed_songs.dart';
 import 'landing_queries.dart';
 import 'library_schema.dart';
 import 'library_sync_jobs.dart';
@@ -552,6 +553,12 @@ class LibraryRepository {
   Future<int> householdLoginReseal(String from, String to) =>
       _writeR((db) => householdLoginResealJob(db, from, to));
 
+  /// The settings shared by the whole household (5.3), by key.
+  Future<Map<String, SharedValue>> sharedSettings() =>
+      _db.run(sharedSettingsJob);
+  Future<String?> shareSetting(String key, String value) =>
+      _writeR((db) => shareSettingJob(db, key, value));
+
   /// Every device of the household, as the catalogue knows them (5.0 D2.2).
   Future<List<Map<String, Object?>>> householdDevices() =>
       _db.run(householdDevicesJob);
@@ -1029,6 +1036,10 @@ class LibraryRepository {
     return _db.run(buildAcousticEdgesJob(featuresVersion: kFeaturesVersion));
   }
 
+  /// The other name of the song at [path] ([otherNameOf]).
+  Future<String?> otherName(String path) =>
+      _db.run((db) => otherNameOf(db, path));
+
   /// The startup readiness check's counts.
   Future<GraphReadiness> graphReadiness() =>
       _db.run(graphReadinessJob(kFeaturesVersion));
@@ -1130,7 +1141,7 @@ StationData _selectStationData(Database db) {
             ORDER BY t.id
         ''');
   final stationRows = [
-    for (final r in rows)
+    for (final r in [...rows, ...streamedCoords(db)])
       StationRow(
         path: r['path'] as String,
         coords: r['pca_coords'] as Uint8List,
@@ -1146,7 +1157,7 @@ StationData _selectStationData(Database db) {
   // older database without the tables, a malformed row).
   final enrichment = <String, ArtistMeta>{};
   try {
-    for (final r in db.select('''
+    final here = db.select('''
       SELECT t.path AS path, ar.name AS artist,
              e.country AS country, e.genres AS genres, e.source AS source
       FROM tracks t
@@ -1154,7 +1165,8 @@ StationData _selectStationData(Database db) {
       JOIN artists ar ON ar.id = $leadArtist
       LEFT JOIN artist_enrichment e ON e.artist_name = ar.name
       ORDER BY t.id
-    ''')) {
+    ''');
+    for (final r in [...here, ...streamedArtistMeta(db)]) {
       final toks = <String>{};
       final raw = r['genres'] as String?;
       if (raw != null && raw.isNotEmpty) {
@@ -1208,20 +1220,27 @@ Map<String, Track> _selectTracksBrief(Database db, List<String> paths) {
       LEFT JOIN artists ar ON ar.id = al.artist_id
       WHERE t.path IN (${List.filled(chunk.length, '?').join(',')})
     ''', chunk);
-    for (final r in rows) {
+    final away = [
+      for (final p in chunk)
+        if (streamedSong(p) != null) ?streamedTrack(db, p),
+    ];
+    for (final r in [...rows, ...away]) {
       final path = r['path'] as String;
+      final uid = streamedSong(path);
       // autoplay._tracks: `title or basename`, `artist or "Unknown Artist"`,
       // `album or "Unknown Album"`.
       out[path] = Track(
         id: r['id'] as int,
-        path: path,
-        title: _or(r['title'] as String?, _basename(path)),
+        path: uid == null ? path : '',
+        songUid: uid,
+        onPhone: uid == null,
+        title: _or(r['title'] as String?, uid == null ? _basename(path) : ''),
         artist: _or(r['artist'] as String?, 'Unknown Artist'),
         album: _or(r['album'] as String?, 'Unknown Album'),
         duration: (r['duration'] as num?)?.toDouble() ?? 0,
         format: (r['format'] as String?) ?? '',
         trackNum: r['track_num'] as int?,
-        addedDate: (r['added_date'] as num?)?.toDouble(),
+        addedDate: uid == null ? (r['added_date'] as num?)?.toDouble() : null,
       );
     }
   }
@@ -1246,17 +1265,25 @@ const kFeaturesVersion = 5;
 }
 
 DbJob<bool> _hasFeaturesJob(String path) =>
-    (db) => db.select(
-      'SELECT 1 FROM play_counts WHERE track_path = ? AND timbre IS NOT NULL '
-      'AND COALESCE(features_version, 0) >= ?',
-      [path, kFeaturesVersion],
-    ).isNotEmpty;
+    (db) =>
+        db.select(
+          'SELECT 1 FROM play_counts WHERE track_path = ? AND timbre IS NOT NULL '
+          'AND COALESCE(features_version, 0) >= ?',
+          [path, kFeaturesVersion],
+        ).isNotEmpty ||
+        switch (streamedTrack(db, path)) {
+          final r? =>
+            r['timbre'] != null &&
+                (r['features_version'] as int) >= kFeaturesVersion,
+          null => false,
+        };
 
 DbJob<List<String>> _recentJob(int limit) => (db) {
   try {
-    return [
-      for (final r in db.select(
-        '''
+    final rows =
+        [
+          ...db.select(
+            '''
         SELECT t.path, MAX(ph.played_at) AS last_played
         FROM playback_history ph
         JOIN tracks t   ON t.path = ph.track_path
@@ -1267,10 +1294,14 @@ DbJob<List<String>> _recentJob(int limit) => (db) {
         ORDER BY last_played DESC
         LIMIT ?
       ''',
-        [limit],
-      ))
-        r['path'] as String,
-    ];
+            [limit],
+          ),
+          ...streamedRecent(db, limit),
+        ]..sort(
+          (a, b) =>
+              (b['last_played'] as num).compareTo(a['last_played'] as num),
+        );
+    return [for (final r in rows.take(limit)) r['path'] as String];
   } on SqliteException {
     return const [];
   }

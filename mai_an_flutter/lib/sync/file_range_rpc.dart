@@ -198,7 +198,7 @@ class FileRangeService {
     if (up == null) {
       watch?.fail(key, 'not connected to the computer', about());
       throw const RpcException(
-        RpcException.unavailable,
+        RpcException.offline,
         'The phone isn\'t connected to the computer',
       );
     }

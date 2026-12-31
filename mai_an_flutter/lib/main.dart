@@ -47,6 +47,7 @@ import 'library/playlist_cover.dart' show coverFileFor;
 import 'library/song_cover.dart' show SongCovers;
 import 'metadata/metadata_service.dart';
 import 'metadata/song_facts.dart';
+import 'library/track_query.dart' show LibrarySort;
 import 'metadata/workbench_controller.dart';
 import 'onboarding/onboarding.dart';
 import 'onboarding/first_run.dart';
@@ -112,6 +113,7 @@ import 'sync/p2p_link.dart';
 import 'sync/friends_phone.dart';
 import 'sync/party_phone.dart';
 import 'sync/household_login_bridge.dart';
+import 'sync/shared_settings_bridge.dart';
 import 'sync/remote_link.dart';
 import 'sync/problem_reports.dart';
 import 'sync/state_bundles.dart';
@@ -615,6 +617,15 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   );
   sync.householdLogins = householdLogins;
   settings.addListener(() => unawaited(householdLogins.reconcile()));
+  // Accent, library sort and default quality: the same on every device.
+  final sharedSettings = SharedSettingsBridge(
+    repository: () => sync.librarySync?.repository(),
+    settings: settings,
+    pref: syncHost.pref,
+    savePref: syncHost.savePref,
+    onSort: (sort) => library.setSort(LibrarySort.fromConfig(sort)),
+  );
+  settings.addListener(() => unawaited(sharedSettings.reconcile()));
   // Friends (PLAN_FRIENDS F1): the same on the phone as on the Companion.
   final friends = PhoneFriends(
     repository: () => sync.librarySync?.repository(),
@@ -844,6 +855,8 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   // Songs this phone hasn't got, played from the device that has them
   // (5.0 D2.5), through a cache of what was streamed.
   final support = await getApplicationSupportDirectory();
+  library.canStream = () async =>
+      sync.streamer != null && await sync.streamer!.whyNot() == null;
   final streamer = sync.streamer = SongStreamer(
     cache: StreamCache(Directory('${support.path}/stream_cache')),
     copies: (uid) async =>
@@ -897,6 +910,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     soulseek.isIPhone ? null : downloads.soulseek,
   );
   sync.householdDownloads = householdDownloads;
+  sync.onFilled = (songs) => unawaited(householdDownloads.recordCame(songs));
   downloads.household = householdDownloads;
   unawaited(householdDownloads.importLegacyHistory(dataDir));
   // D22: ask the computer whether it is on Soulseek before logging in here.
@@ -974,12 +988,16 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
       library.playlistsChangedElsewhere();
       // A login changed elsewhere may have come with it (5.2 F11).
       unawaited(householdLogins.reconcile());
+      unawaited(sharedSettings.reconcile());
+      // Analyses may have come too: stations start from them.
+      unawaited(library.ensureGraphBuilt());
     },
   );
   // Startup can reach both history reads before the catalogue has opened.
   // Retry when it is ready even on a phone that never pairs or syncs.
   unawaited(loaded.then((_) => householdDownloads.refresh()));
   unawaited(householdLogins.reconcile());
+  unawaited(loaded.then((_) => sharedSettings.reconcile()));
   sync.companionLibrary = RepoCompanionLibrary(
     repository: () => library.repository,
     onPlaylistsChanged: library.playlistsChangedElsewhere,

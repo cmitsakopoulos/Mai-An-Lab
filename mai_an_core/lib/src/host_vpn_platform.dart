@@ -700,7 +700,9 @@ Future<VpnPath> inspectHostVpn() async {
         final match = RegExp(
           r'^Link \d+ \([^)]+\):\s*(.*)$',
         ).firstMatch(result.trim());
-        dns = match == null ? [] : match[1]!.split(RegExp(r'\s+'));
+        // systemd-resolved asks a link's own servers through that link only,
+        // and our helper asks IPv4 ones: a VPN's IPv6 server is no way out.
+        dns = match == null ? [] : ipv4Servers(match[1]!);
       }
       verifyCoverage(routes, name, dns);
       return (
@@ -718,6 +720,15 @@ Future<VpnPath> inspectHostVpn() async {
   throw StateError(reason);
 }
 
+/// The IPv4 servers in one line of `resolvectl dns`; anything that is no
+/// address stays in, for the coverage check to refuse.
+List<String> ipv4Servers(String line) => [
+  for (final s in line.trim().split(RegExp(r'\s+')))
+    if (s.isNotEmpty &&
+        InternetAddress.tryParse(s)?.type != InternetAddressType.IPv6)
+      s,
+];
+
 List<HostRoute> linuxRoutes(List rules, List rows) {
   // Recognize the standard RPDB and wg-quick's full-tunnel rule pair.
   // Unknown selectors/tables may override any prefix and must fail closed.
@@ -730,7 +741,8 @@ List<HostRoute> linuxRoutes(List rules, List rows) {
             'src',
             'table',
             'protocol',
-            'suppress_prefixlength',
+            // iproute2's JSON name; its plain text says suppress_prefixlength.
+            'suppress_prefixlen',
             'not',
             'fwmark',
             'fwmask',
@@ -740,9 +752,9 @@ List<HostRoute> linuxRoutes(List rules, List rows) {
       throw StateError('Unsupported VPN routing policy.');
     }
     final table = rule['table'].toString();
-    if (rule.containsKey('suppress_prefixlength')) {
+    if (rule.containsKey('suppress_prefixlen')) {
       if (table != 'main' ||
-          rule['suppress_prefixlength'] != 0 ||
+          rule['suppress_prefixlen'] != 0 ||
           rule.containsKey('fwmark') ||
           rule.containsKey('not')) {
         throw StateError('Unsupported VPN route suppression.');
@@ -751,7 +763,9 @@ List<HostRoute> linuxRoutes(List rules, List rows) {
     } else if (rule.containsKey('fwmark') ||
         rule.containsKey('not') ||
         rule.containsKey('fwmask')) {
-      if (rule['not'] != true ||
+      // iproute2 writes a negated rule as `"not": null`.
+      if (!rule.containsKey('not') ||
+          rule['not'] != null ||
           int.tryParse(rule['fwmark'].toString()) != int.tryParse(table) ||
           int.tryParse(table) == null ||
           int.parse(table) <= 0 ||

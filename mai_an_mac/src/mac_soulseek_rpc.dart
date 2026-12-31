@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:mai_an_core/soulseek.dart';
 
 import 'mac_soulseek.dart';
 import 'rpc.dart';
+import 'share_folder.dart';
 
 /// The Companion answering the Search page's `soulseek.*` calls itself
 /// (5.2 F9, D20): the same methods, arguments and answers as the phone's
@@ -17,6 +19,7 @@ class MacSoulseekRpc {
   MacSoulseekRpc({
     required this.soulseek,
     required this.blocked,
+    this.vpnUp,
     required this.login,
     this.noLogin = _noLogin,
     required this.addressSelf,
@@ -24,14 +27,20 @@ class MacSoulseekRpc {
     required this.emit,
     this.requeue,
     this.ownedTracks,
+    this.changed,
     this.searchTimeout = const Duration(seconds: 40),
     this.maxResponses = 250,
+    this.folderTimeout = const Duration(seconds: 20),
   });
 
   final MacSoulseek soulseek;
 
   /// Why Soulseek can't be used here (role, VPN check, engine), or null.
   final String? Function() blocked;
+
+  /// Whether this computer's VPN covers it now, looked at when asked: the
+  /// page picks the device to search on by it.
+  final Future<bool> Function()? vpnUp;
 
   /// The household's Soulseek login as this Mac can open it, or null.
   final Map<String, Object?>? Function() login;
@@ -40,7 +49,7 @@ class MacSoulseekRpc {
   final String Function() noLogin;
 
   static String _noLogin() =>
-      'No Soulseek login yet: add one in Settings → Logins.';
+      'No Soulseek login yet: add one in Settings → Soulseek.';
 
   /// Queues a Soulseek job addressed to this Mac; returns its id.
   final String Function(List<SearchResult> items, String tier) addressSelf;
@@ -52,15 +61,24 @@ class MacSoulseekRpc {
   /// Queues again what a job paused by a kick or a take-over did not get
   /// (D24); returns the new job's id, or null when there is no such job.
   final String? Function(String jobId)? requeue;
+
+  /// (title, artist) of the library's songs, in small letters, to mark the
+  /// results already owned.
   final Future<Set<(String, String)>> Function()? ownedTracks;
+
+  /// [state] changed on its own.
+  final void Function()? changed;
   final Duration searchTimeout;
   final int maxResponses;
+  final Duration folderTimeout;
 
   static const methods = {
     'soulseek.state',
+    'soulseek.vpn',
     'soulseek.connect',
     'soulseek.disconnect',
     'soulseek.search',
+    'soulseek.folder',
     'soulseek.download',
     'soulseek.transfer_action',
     'soulseek.stay_online',
@@ -74,9 +92,8 @@ class MacSoulseekRpc {
 
   final ranked = RankedSearches();
   final _running = <String, Completer<void>>{};
-  int? _shareFiles;
   bool _shareScanning = false;
-  DateTime? _shareScannedAt;
+  bool _shareAsked = false;
 
   SoulseekSession get _s => soulseek.session;
 
@@ -117,6 +134,8 @@ class MacSoulseekRpc {
     switch (method) {
       case 'soulseek.state':
         return state();
+      case 'soulseek.vpn':
+        return {'vpnUp': await (vpnUp?.call() ?? Future.value(false))};
       case 'search.rows':
         return _rows(p);
     }
@@ -143,6 +162,8 @@ class MacSoulseekRpc {
           p,
           id ?? 'slsk-${DateTime.now().microsecondsSinceEpoch}',
         );
+      case 'soulseek.folder':
+        return _folder(p);
       case 'soulseek.download':
         return _download(p);
       case 'soulseek.transfer_action':
@@ -173,7 +194,7 @@ class MacSoulseekRpc {
         };
       case 'soulseek.share_rescan':
         await rescanShare();
-        return {'files': _shareFiles ?? 0, 'soulseek': state()};
+        return {'files': _shareCount ?? 0, 'soulseek': state()};
     }
     throw _Fail('not_found', 'Unknown method $method');
   }
@@ -185,6 +206,19 @@ class MacSoulseekRpc {
     if (l == null) {
       throw _Fail('unavailable', noLogin());
     }
+    // Soulseek takes nobody who shares nothing: said before a login is spent.
+    await rescanShare();
+    if (_shareCount == 0) {
+      throw _Fail(
+        'unavailable',
+        _shareMissing
+            ? 'Your shared Soulseek folder isn’t there now: '
+                  '${soulseek.shareFolder}. Connect its drive, or choose '
+                  'another folder in Settings → Soulseek.'
+            : 'Soulseek asks everyone to share some music. Choose a folder in '
+                  'Settings → Soulseek, then go online.',
+      );
+    }
     await soulseek.useLogin(l);
     await _s.goOnline(resume: true, takeOver: takeOver);
   }
@@ -192,20 +226,34 @@ class MacSoulseekRpc {
   Future<void> rescanShare() async {
     _shareScanning = true;
     try {
-      _shareFiles = (await soulseek.shareFiles()).length;
-      _shareScannedAt = DateTime.now();
+      await soulseek.shareFiles();
     } finally {
       _shareScanning = false;
     }
   }
 
+  SharedMusic? get _share => soulseek.shared.last(soulseek.shareFolder);
+  int? get _shareCount => _share?.files.length;
+  bool get _shareMissing =>
+      soulseek.sharedFolder?.call() != null &&
+      !Directory(soulseek.shareFolder).existsSync();
+
+  /// The page always says what is shared: a folder never read is read once.
+  void _knowShare() {
+    if (_shareAsked || _share != null || soulseek.sharedFolder == null) return;
+    _shareAsked = true;
+    unawaited(rescanShare().then((_) => changed?.call(), onError: (_) {}));
+  }
+
   Map<String, Object?> state() {
     final why = blocked();
     final s = _s;
+    if (why == null) _knowShare();
     return {
       'available': why == null,
       'unavailable': why,
       'here': true,
+      'can': methods.toList(),
       'enabled': login() != null,
       'phase': s.phase.name,
       'connected': s.isConnected,
@@ -221,9 +269,11 @@ class MacSoulseekRpc {
       'uploadingCount': s.uploadingCount,
       'transfers': [for (final t in s.transfers) transferJson(t)],
       'uploads': [for (final u in s.uploads) uploadJson(u)],
-      'shareFiles': _shareFiles,
+      'shareFolder': soulseek.shareFolder,
+      'shareFiles': _shareCount,
+      'shareMissing': _shareMissing,
       'shareScanning': _shareScanning,
-      'shareScannedAtMs': _shareScannedAt?.millisecondsSinceEpoch,
+      'shareScannedAtMs': _share?.readAt.millisecondsSinceEpoch,
       'wishlistCount': s.chat.store.wishlist.length,
       'wishlistNewHits': s.chat.newHitCount,
     };
@@ -240,7 +290,7 @@ class MacSoulseekRpc {
     if (rows == null) {
       throw const _Fail(
         'not_found',
-        'That search is no longer on this Mac. Search again.',
+        'That search is no longer on this computer. Search again.',
       );
     }
     return rows;
@@ -321,6 +371,45 @@ class MacSoulseekRpc {
     } finally {
       _running.remove(id);
     }
+  }
+
+  /// Every song in one folder of a person's share: a search only finds the
+  /// ones whose names match its words. Never logs in by itself.
+  Future<Map<String, Object?>> _folder(Map<String, Object?> p) async {
+    final username = '${p['username'] ?? ''}'.trim();
+    final folder = '${p['folder'] ?? ''}';
+    if (username.isEmpty || folder.isEmpty) {
+      throw const _Fail('bad_args', 'Missing username or folder');
+    }
+    if (!_s.isConnected) {
+      throw const _Fail('offline', 'Soulseek is offline.');
+    }
+    final set = SoulseekResultSet();
+    try {
+      await _s.chat
+          .folder(username, folder)
+          .timeout(folderTimeout)
+          .forEach(set.add);
+    } on TimeoutException {
+      throw _Fail('timeout', '$username didn’t answer.');
+    } on SoulseekEngineException catch (e) {
+      throw _Fail('failed', e.message);
+    }
+    if (ownedTracks case final owned?) {
+      try {
+        set.markOwned(await owned());
+      } catch (_) {
+        // The songs all the same, without their marks.
+      }
+    }
+    soulseek.touch();
+    final files = set.tracks
+      ..sort((a, b) => '${a['filename']}'.compareTo('${b['filename']}'));
+    return {
+      'username': username,
+      'folder': folder,
+      'files': [for (final f in files) RankedSearches.wireRow(f)],
+    };
   }
 
   /// The files of one peer as a job for this Mac (C2 files and tags them).
@@ -457,7 +546,10 @@ class MacSoulseekRpc {
     switch (method) {
       case 'search':
         if (!_s.isConnected) {
-          throw const _Fail('offline', 'Soulseek is not online on this Mac');
+          throw const _Fail(
+            'offline',
+            'Soulseek is not online on this computer',
+          );
         }
         final query = '${p['query'] ?? ''}'.trim();
         if (query.isEmpty) throw const _Fail('bad_args', 'Missing query');
@@ -515,7 +607,10 @@ class MacSoulseekRpc {
         return {'ok': true};
       case 'download':
         if (!_s.isConnected) {
-          throw const _Fail('offline', 'Soulseek is not online on this Mac');
+          throw const _Fail(
+            'offline',
+            'Soulseek is not online on this computer',
+          );
         }
         soulseek.touch();
         return _download(p);

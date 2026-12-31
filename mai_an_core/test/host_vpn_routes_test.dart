@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:async';
 import 'dart:io';
 
@@ -66,8 +67,8 @@ void main() {
   test('Linux handles wg-quick policy and refuses unknown overrides', () {
     final rules = [
       {'src': 'all', 'table': 'local'},
-      {'src': 'all', 'table': 'main', 'suppress_prefixlength': 0},
-      {'src': 'all', 'table': '51820', 'not': true, 'fwmark': '0xca6c'},
+      {'src': 'all', 'table': 'main', 'suppress_prefixlen': 0},
+      {'src': 'all', 'table': '51820', 'not': null, 'fwmark': '0xca6c'},
       {'src': 'all', 'table': 'main'},
       {'src': 'all', 'table': 'default'},
     ];
@@ -95,6 +96,49 @@ void main() {
       ]),
       throwsStateError,
     );
+  });
+  test('Linux takes Proton as `ip -j` really writes it', () {
+    final rules =
+        jsonDecode(
+              '[{"priority":0,"src":"all","table":"local"},'
+              '{"priority":31650,"src":"all","table":"main","suppress_prefixlen":0},'
+              '{"priority":31651,"not":null,"src":"all","fwmark":"0xea13b2c","table":"245447468"},'
+              '{"priority":32766,"src":"all","table":"main"},'
+              '{"priority":32767,"src":"all","table":"default"}]',
+            )
+            as List;
+    final rows =
+        jsonDecode(
+              '[{"dst":"default","dev":"proton0","table":"245447468","protocol":"static","scope":"link","metric":50,"flags":[]},'
+              '{"dst":"default","gateway":"192.168.50.1","dev":"eth0","protocol":"dhcp","prefsrc":"192.168.50.20","metric":100,"flags":[]},'
+              '{"dst":"192.168.50.0/24","dev":"eth0","protocol":"kernel","scope":"link","prefsrc":"192.168.50.20","metric":100,"flags":[]},'
+              '{"type":"local","dst":"10.2.0.2","dev":"proton0","table":"local","protocol":"kernel","scope":"host","prefsrc":"10.2.0.2","flags":[]}]',
+            )
+            as List;
+    final dns = ipv4Servers('10.2.0.1 2001:db8::1');
+    expect(dns, ['10.2.0.1']);
+    verifyCoverage(linuxRoutes(rules, rows), 'proton0', dns);
+    // Still refused: the same rule not negated, a mark for another table, a
+    // public route beside the VPN, and no VPN default at all.
+    for (final bad in [
+      {...rules[2] as Map}..remove('not'),
+      {...rules[2] as Map, 'not': false},
+      {...rules[2] as Map, 'fwmark': '0x1'},
+    ]) {
+      expect(() => linuxRoutes([...rules]..[2] = bad, rows), throwsStateError);
+    }
+    expect(
+      () => verifyCoverage(
+        linuxRoutes(rules, [
+          ...rows,
+          {'dst': '1.1.1.0/24', 'dev': 'eth0'},
+        ]),
+        'proton0',
+        dns,
+      ),
+      throwsStateError,
+    );
+    expect(() => linuxRoutes(rules, rows.sublist(1)), throwsStateError);
   });
   group('Darwin VPN server route (non-Network-Extension VPN apps)', () {
     // Made-up addresses (documentation and private ranges) in the shape of a
@@ -245,11 +289,7 @@ void main() {
           proof: evidence(
             sockets:
                 transport +
-                udp(
-                  '192.168.50.20.61001',
-                  '198.51.100.8.1194',
-                  'fixture:7777',
-                ),
+                udp('192.168.50.20.61001', '198.51.100.8.1194', 'fixture:7777'),
             controls: control(7777, 9),
           ),
         ),

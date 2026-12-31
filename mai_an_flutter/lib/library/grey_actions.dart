@@ -13,6 +13,7 @@ import '../sync/sync_manager.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
 import '../ui/choice_menu.dart';
+import 'track_menu.dart' show BringHere;
 
 /// Songs this phone lacks (4.5): what a tap on a grey row offers, and
 /// Download (5.3 H4), which marks them and lets the fill bring
@@ -66,6 +67,50 @@ String? cannotGet(Track t) {
         'then keep it here.';
   }
   return 'Only another phone has it, and this phone gets songs from a computer.';
+}
+
+/// The one row of a song's menu about having it on this phone, for a song
+/// that is not: Download with what it weighs, Cancel while it is on its way,
+/// or greyed with why it can't come. Null for a song that is here, and
+/// without a computer to get it from. [download] starts it.
+BringHere? bringHere(
+  CompanionSyncManager? sync,
+  Track t, {
+  required VoidCallback download,
+}) {
+  final uid = t.songUid;
+  if (t.onPhone || sync == null || uid == null) return null;
+  final why = t.canGet ? null : _whereNot(t.place ?? 'Nowhere');
+  // Every song comes: there is nothing to ask for, or to cancel.
+  if (sync.coming.all) {
+    return (
+      cancels: false,
+      line: why ?? 'Comes by itself: this phone keeps every song',
+      run: null,
+    );
+  }
+  if (sync.keepHere.isKept(uid)) {
+    return (
+      cancels: true,
+      line: why ?? 'On its way to this phone',
+      run: () => sync.stopComing([uid]),
+    );
+  }
+  if (why != null) return (cancels: false, line: why, run: null);
+  final bytes = bytesHere([t], sync.keepHere.format);
+  return (
+    cancels: false,
+    line: bytes > 0 ? sizeLabel(bytes) : null,
+    run: download,
+  );
+}
+
+/// Where a song is that can't come now, from its [Track.place], in one line.
+String _whereNot(String place) {
+  if (place == 'Nowhere') return 'No device has a file of it';
+  // The drive's name says more than its computer's.
+  if (place.endsWith('(not connected)')) return place.split(' · ').last;
+  return 'Only ${place.replaceFirst('On ', 'on ')}';
 }
 
 /// When a song kept now comes, for the Keep row and the snack. A cable alone

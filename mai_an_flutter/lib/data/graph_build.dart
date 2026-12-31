@@ -8,10 +8,12 @@ import '../core/py_json.dart';
 import '../core/py_text.dart';
 import '../stations/acoustic_geometry.dart';
 import '../stations/genre_npmi.dart';
+import '../stream/stream_path.dart' show streamedSong;
 import '../sync/companion_client.dart' show FeatureRow;
 import 'catalogue_sync.dart' show phoneLocation;
 import 'feature_store.dart' show storeFeatures;
 import 'library_compat.dart';
+import 'streamed_songs.dart';
 
 /// The similarity graph's builders and their bookkeeping, as db_manager and
 /// track_graph.py run them: `build_acoustic_edges` (the coordinates, then
@@ -22,6 +24,9 @@ import 'library_compat.dart';
 /// `get_tracks_with_features`' SQL (rows in the order the tracks came, which
 /// is the order Python's plan gave them: the geometry depends on it bit for
 /// bit, so it is fixed here rather than left to the plan).
+///
+/// The songs only streamed here come after them (5.3): a station walks the
+/// whole library, not only what this phone holds.
 List<FeatureInput> tracksWithFeatures(Database db, int featuresVersion) => [
   for (final r in db.select(
     '''
@@ -48,16 +53,19 @@ List<FeatureInput> tracksWithFeatures(Database db, int featuresVersion) => [
         ''',
     [featuresVersion],
   ))
-    FeatureInput(
-      r['path'] as String,
-      // A TEXT timbre (never written by either app) is no embedding.
-      switch (r['timbre']) {
-        final Uint8List b => b,
-        _ => null,
-      },
-      [for (final k in kScalarOrder) _num(r[k])],
-    ),
+    _input(r),
+  for (final r in streamedFeatures(db, featuresVersion)) _input(r),
 ];
+
+FeatureInput _input(Row r) => FeatureInput(
+  r['path'] as String,
+  // A TEXT timbre (never written by either app) is no embedding.
+  switch (r['timbre']) {
+    final Uint8List b => b,
+    _ => null,
+  },
+  [for (final k in kScalarOrder) _num(r[k])],
+);
 
 /// `float(x or 0)`; a TEXT value in a REAL column reads as Python's float
 /// would parse it.
@@ -97,17 +105,23 @@ DbJob<AcousticBuildResult> buildAcousticEdgesJob({
         'SELECT song_id, ? FROM files WHERE location_id = ? AND path = ? '
         'ON CONFLICT(song_id) DO UPDATE SET coords = excluded.coords',
       );
+      final streamed = db.prepare(
+        'INSERT INTO song_pca (song_id, coords) '
+        'SELECT id, ? FROM songs WHERE uid = ? '
+        'ON CONFLICT(song_id) DO UPDATE SET coords = excluded.coords',
+      );
       try {
         for (var i = 0; i < g.paths.length; i++) {
-          final row = g.row(i);
-          update.execute([
-            Uint8List.sublistView(Float32List.fromList(row)),
-            loc,
-            g.paths[i],
-          ]);
+          final coords = Uint8List.sublistView(Float32List.fromList(g.row(i)));
+          if (streamedSong(g.paths[i]) case final uid?) {
+            streamed.execute([coords, uid]);
+          } else {
+            update.execute([coords, loc, g.paths[i]]);
+          }
         }
       } finally {
         update.close();
+        streamed.close();
       }
       db.execute('COMMIT');
     } catch (_) {
@@ -162,23 +176,34 @@ int buildGenreAffinityJob(Database db) {
 
 /// main.py `_ensure_graph_built_async`'s inputs: `graph_status`' track and
 /// coordinate counts, and how many tracks `get_tracks_with_features` finds.
-typedef GraphReadiness = ({int tracks, int withCoords, int analysed});
+/// [waiting]: the streamed songs that are analysed and have no coordinates
+/// yet, as after a sync.
+typedef GraphReadiness = ({
+  int tracks,
+  int withCoords,
+  int analysed,
+  int waiting,
+});
 
 DbJob<GraphReadiness> graphReadinessJob([int featuresVersion = 5]) => (db) {
   int count(String sql, [List<Object?> args = const []]) =>
       db.select(sql, args).first.values.first as int;
+  final away = streamedCounts(db, featuresVersion);
   return (
-    tracks: count('SELECT COUNT(*) FROM tracks'),
-    withCoords: count(
-      'SELECT COUNT(*) FROM play_counts WHERE pca_coords IS NOT NULL',
-    ),
-    analysed: count(
-      'SELECT COUNT(*) FROM play_counts pc '
-      'INNER JOIN tracks t ON t.path = pc.track_path '
-      'WHERE pc.timbre IS NOT NULL '
-      '  AND COALESCE(pc.features_version, 0) >= ?',
-      [featuresVersion],
-    ),
+    tracks: away.songs + count('SELECT COUNT(*) FROM tracks'),
+    withCoords:
+        away.withCoords +
+        count('SELECT COUNT(*) FROM play_counts WHERE pca_coords IS NOT NULL'),
+    analysed:
+        away.analysed +
+        count(
+          'SELECT COUNT(*) FROM play_counts pc '
+          'INNER JOIN tracks t ON t.path = pc.track_path '
+          'WHERE pc.timbre IS NOT NULL '
+          '  AND COALESCE(pc.features_version, 0) >= ?',
+          [featuresVersion],
+        ),
+    waiting: away.waiting,
   );
 };
 
@@ -201,11 +226,12 @@ DbJob<GraphStatus> graphStatusJob = (db) {
     }
   }
 
+  final away = streamedCounts(db);
   return (
-    totalTracks: count('SELECT COUNT(*) FROM tracks'),
-    coordTracks: count(
-      'SELECT COUNT(*) FROM play_counts WHERE pca_coords IS NOT NULL',
-    ),
+    totalTracks: away.songs + count('SELECT COUNT(*) FROM tracks'),
+    coordTracks:
+        away.withCoords +
+        count('SELECT COUNT(*) FROM play_counts WHERE pca_coords IS NOT NULL'),
     acousticEdges: count(
       "SELECT COUNT(*) FROM track_neighbors WHERE kind = 'acoustic'",
     ),

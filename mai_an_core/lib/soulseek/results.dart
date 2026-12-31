@@ -34,8 +34,15 @@ class SoulseekResultSet {
   void _stamp(Map<String, Object?> track) {
     final artist = '${track['artist']}'.trim().toLowerCase();
     final title = '${track['name']}'.trim().toLowerCase();
+    // Many people name files `Artist - Title`, in folders named anything.
+    final dash = title.indexOf(' - ');
     track['is_in_library'] =
-        artist.isNotEmpty && _owned.contains((title, artist));
+        (artist.isNotEmpty && _owned.contains((title, artist))) ||
+        (dash > 0 &&
+            _owned.contains((
+              title.substring(dash + 3).trim(),
+              title.substring(0, dash).trim(),
+            )));
   }
 
   SoulseekResultSet({this.includeAllFiles = false, bool countUsers = false})
