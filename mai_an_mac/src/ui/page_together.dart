@@ -380,7 +380,7 @@ function drawPane() {
   const f = open && friendOf(open);
   if (!f) {
     pane = null;
-    fill('tgPane', el('div', {class: 'tg-empty'}, open ? 'That friend isn\'t here anymore.' : 'Pick a chat. Messages are plain text, and songs go as their names: each of you plays your own copy.'));
+    fill('tgPane', el('div', {class: 'tg-empty'}, open ? 'That friend isn\'t here anymore.' : 'Pick a chat. Songs go as names: each of you plays your own copy.'));
     return;
   }
   if (!pane || pane.id !== f.identity || !pane.list.isConnected) buildPane(f);
@@ -542,7 +542,7 @@ function details(m) {
   if (m.out) {
     const say = {
       sending: 'Sending now.',
-      waiting: f.name + ' hasn\'t been reachable yet. Any device in your household keeps trying, and it goes as soon as they\'re online.',
+      waiting: f.name + ' hasn\'t been online yet. It goes as soon as they are.',
       delivered: 'Delivered' + (m.delivered_at ? ' ' + full(m.delivered_at) : '') + '.',
       refused: (m.reason || 'They turned it down.') + ' It won\'t be tried again.',
       needs_update: f.name + '\'s Mai An is older and can\'t take this yet. It goes once they update.',

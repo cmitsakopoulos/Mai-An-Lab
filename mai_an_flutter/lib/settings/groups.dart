@@ -208,8 +208,7 @@ class _StorageGroupState extends State<StorageGroup> {
               ? 'Source and paired Companion downloads use this download folder. '
                     'Soulseek audio stays in its original on-device music folder. '
                     'The library folder is scanned for local audio.'
-              : 'Downloads land in the download folder. The library folder is '
-                    'scanned to index your local audio files, tags and artwork.',
+              : 'Downloads go to the download folder. Songs in the library folder show in your library.',
           children: [
             SettingsAnchor(
               id: 'storage.download_folder',
@@ -1120,10 +1119,7 @@ class _PermissionsGroupState extends State<PermissionsGroup> {
         return SettingsSection(
           header: 'Messages',
           info:
-              'Mai An says everything through notifications: what a '
-              'tap did (with Undo), problems, and how downloads and '
-              'other jobs went. Nothing is shown inside the app '
-              'instead, so with these off you miss them.',
+              'Problems, finished downloads and Undo show only as notifications. With these off you miss them.',
           children: [
             SettingsTile(
               title: 'App messages',
@@ -1143,9 +1139,7 @@ class _PermissionsGroupState extends State<PermissionsGroup> {
                 title: 'Show progress in the status bar',
                 subtitle: 'Long downloads, updates and transfers',
                 info:
-                    'On Android 16, a long job shows a small chip next to '
-                    'the clock with how far it has got ("64%", "2 min"). '
-                    'Off, it stays a normal card in the notification shade.',
+                    'On Android 16, long jobs show how far they are next to the clock.',
                 value: h.liveProgress,
                 onChanged: h.setLiveProgress,
               ),
@@ -1652,10 +1646,7 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
           SettingsSection(
             header: 'Backup',
             info:
-                'On every startup the app writes a snapshot ($kSnapshotName) '
-                'to your library folder, so the Companion picks up your '
-                'state on its own. Save a file here for a point-in-time '
-                'backup, or send one to your computer.',
+                'The app saves a snapshot ($kSnapshotName) to your library folder at every start. You can also save one to a file, or send it to your computer.',
             children: [
               SettingsAnchor(
                 id: 'advanced.backup',
@@ -1804,9 +1795,7 @@ class AboutGroup extends StatelessWidget {
               Text('Version $kAppVersion', style: SettingsStyle.value(context)),
               const SizedBox(height: 14),
               Text(
-                'A high-fidelity audio player and streaming app. Built with '
-                'Flutter, it pairs audiophile-grade playback with DSP '
-                'similarity search, an AI assistant and full library tools.',
+                'Your music, on all your devices.',
                 textAlign: TextAlign.center,
                 style: SettingsStyle.footer(context),
               ),

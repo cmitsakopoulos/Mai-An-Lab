@@ -173,7 +173,7 @@ function lookUp(d) {
 function lyricsFound(r) {
   const l = r.lyrics;
   if (r.error && (!l || !l.text)) return el('p', {class: 'small mute'}, r.error);
-  if (!l || l.status === 'missing') return el('p', {class: 'small mute'}, 'LRCLIB has no lyrics for this song yet. You can add your own from the Lyrics tab of the player.');
+  if (!l || l.status === 'missing') return el('p', {class: 'small mute'}, 'LRCLIB has no lyrics for this song. You can add your own in the player.');
   if (l.status === 'instrumental') return el('p', {class: 'small mute'}, 'LRCLIB marks this song as instrumental.');
   const first = (l.plain || '').split('\n').filter(Boolean).slice(0, 3).join(' / ');
   return el('div', {},

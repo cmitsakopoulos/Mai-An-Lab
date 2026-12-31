@@ -562,6 +562,8 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Changed
 
+- **Explanations are one short sentence** on the Companion, and on the phone's
+  Devices & Sync page. Warnings still say all that is deleted.
 - **The Companion's menu is four pages**: Home, Search, Library and Hub, with
   Downloads, Settings and power as icons. Tools is gone as a page: Metadata and
   To review open from Library, Updates and Diagnostics from Settings, and Sound
@@ -856,6 +858,8 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **The Companion remembers when each device last synced** after it restarts. It
+  said it was waiting for a phone that was connected.
 - **Auto-Play and stations work with songs you stream** (phone). They only knew the
   songs stored on the phone, and said a streamed one was not analysed. They now
   choose from the whole library, and keep to the phone's own songs while

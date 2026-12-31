@@ -230,7 +230,7 @@ function drawInbox() {
   inboxSig = sig;
   fill('inboxRight', n ? badge(compact(n), 'warn') : null);
   if (!n) {
-    fill('inboxList', el('div', {class: 'lf-note'}, 'Nothing waiting. When a scan isn\'t sure two files are the same song, or a file\'s tags say something other than the library, it shows here.'));
+    fill('inboxList', el('div', {class: 'lf-note'}, 'Nothing to review.'));
     return;
   }
   const kids = [];

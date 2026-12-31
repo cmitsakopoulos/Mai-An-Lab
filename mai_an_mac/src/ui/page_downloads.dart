@@ -219,7 +219,7 @@ export function renderDownloads(s) {
 
   const histChildren = [];
   if (!history.length) {
-    histChildren.push(empty('down', 'No download history yet', 'Finished and failed downloads from every device appear here, and the songs you send.'));
+    histChildren.push(empty('down', 'No download history yet', 'Downloads from all your devices show here.'));
   } else {
     const now = new Date();
     let lastDay = null;

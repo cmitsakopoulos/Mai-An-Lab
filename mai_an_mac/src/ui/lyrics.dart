@@ -168,7 +168,7 @@ function editLyrics() {
     title: 'Lyrics',
     subtitle: [L.song.title, L.song.artist].filter(Boolean).join(' · '),
     body: [
-      el('p', {class: 'small mute'}, 'Plain words, or timed LRC: a time like [01:23.45] before each line. Leave it empty to say this song has none. Kept in the library on every device, not in the files.'),
+      el('p', {class: 'small mute'}, 'Plain words, or timed lines like [01:23.45]. Leave it empty if the song has none.'),
       ta,
     ],
     actions: [
@@ -210,7 +210,7 @@ function libraryLyrics() {
             el('span', {class: 'small mute'}, n(s.done) + ' of ' + n(s.total) + ' · ' + n(s.foundNow) + ' found'))
         : null,
       s.error ? el('p', {class: 'small ly-err'}, 'Stopped: ' + s.error) : null,
-      el('p', {class: 'small mute'}, 'This computer asks LRCLIB (lrclib.net) for each song that has none, one a second, sending only its title, artist, album and length. What it finds is kept in the library and reaches the phone by sync.'),
+      el('p', {class: 'small mute'}, 'Looks for the missing ones on LRCLIB (lrclib.net). It is sent each song\'s title, artist, album and length.'),
     );
     sheet.setActions([
       s.running

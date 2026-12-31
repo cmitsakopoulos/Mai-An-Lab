@@ -87,7 +87,7 @@ function computerRow(s, c) {
     sub: (server ? 'The server · ' : '') + (c.running ? 'Syncing…' : c.error ? (c.refused ? 'Needs pairing again' : 'Not connected') + (c.synced ? ' · synced ' + agoMs(c.synced) : '') : (c.away ? 'Away from home · ' : '') + synced)},
     c.error ? opt(c.refused ? 'It no longer knows this computer' : 'Could not reach it', c.error) : null,
     opt('Library', synced + (c.in || c.out ? ' · ' + (c.in || 0) + ' in, ' + (c.out || 0) + ' out' : ''), btn('Sync now', syncNow, 'ghost', 'refresh')),
-    c.away ? opt('Encrypted link', 'It is on another network. Songs and changes go over the internet, readable only by your devices.') : opt('Address', c.address),
+    c.away ? opt('Encrypted link', 'On another network. The connection is encrypted.') : opt('Address', c.address),
     forgetOpt(() => forgetComputer(c)));
 }
 
@@ -119,8 +119,8 @@ function addForm() {
   }, '', 'plus');
   pin.addEventListener('keydown', e => { if (e.key === 'Enter') go.click(); });
   row = el('div', {class: 'row', style: 'gap:8px;flex-wrap:wrap'}, address, pin, go);
-  return [el('div', {class: 'small mute', style: 'padding-bottom:10px'}, 'On the other computer, open Settings → Devices & Sync → Add a device for its address and PIN. Once is enough: your other devices then know it too.'), row,
-    el('div', {class: 'tiny mute', style: 'padding-top:10px'}, 'Is it somewhere else? Pair it with your phone there. The phone introduces it to your server, and they connect over an encrypted link.')];
+  return [el('div', {class: 'small mute', style: 'padding-bottom:10px'}, 'Its address and PIN are on that computer, in Settings → Devices & Sync → Add a device.'), row,
+    el('div', {class: 'tiny mute', style: 'padding-top:10px'}, 'Is it somewhere else? Pair it with your phone there, and it connects here by itself.')];
 }
 
 /// The devices' steps are read with the library's health (health.js).
@@ -205,7 +205,7 @@ function forgetComputer(c) {
 
 // Two questions (5.3), as on the phone: what it keeps, and in which quality.
 const CHOICES = [
-  ['independent', 'Songs I choose', 'What you add here and the songs you download from your other devices. The rest streams.'],
+  ['independent', 'Songs I choose', 'Songs you add or download here. The rest streams.'],
   ['mirror', 'Every song', 'New songs come here by themselves from your other devices.'],
 ];
 
@@ -230,7 +230,7 @@ function streamPrefs(sp) {
   return [
     opt('Stream from first', firstText, first),
     el('label', {class: 'opt', style: 'cursor:pointer'}, el('div', {}, el('div', {class: 't'}, 'Full quality on metered networks'),
-      el('div', {class: 'x'}, 'On a hotspot or in Low Data Mode. Off, songs are made smaller there, so they start sooner and stop less.')),
+      el('div', {class: 'x'}, 'On a hotspot or in Low Data Mode. Off, songs are made smaller there.')),
       el('span', {class: 'switch'}, input, el('span', {}))),
   ];
 }
@@ -240,7 +240,7 @@ export const cacheSize = bytes => bytes < 1024 ? bytes + ' B' : size(bytes);
 
 export function clearCacheButton(used) {
   const button = btn('Clear', async () => {
-    if (await confirmPrompt({title: 'Clear streamed songs on this computer?', message: 'Temporary copies will be removed. Files in use stay available for playback.', confirm: 'Clear'})) {
+    if (await confirmPrompt({title: 'Clear streamed songs on this computer?', message: 'Removes temporary copies. A song that is playing goes on.', confirm: 'Clear'})) {
       await post('/api/stream-cache/clear');
     }
   }, 'ghost');
@@ -321,7 +321,7 @@ const songsOf = n => n.toLocaleString() + (n === 1 ? ' song' : ' songs');
 function qualityText(L, f, server) {
   if (!f.wire || f.wire === 'original') return 'The same file, unchanged.';
   const above = L.above && !server ? ' ' + songsOf(L.above) + ' here ' + (L.above === 1 ? 'is' : 'are') + ' larger than this: Convert copies, in the Library, makes them smaller.' : '';
-  return f.subtitle + ', for songs that come from now on. Made from lossless files only: an MP3 or AAC stays as it is.' + above;
+  return f.subtitle + ', for new songs. Only lossless files are converted.' + above;
 }
 
 // Each quality with the room the songs take in it.
@@ -332,7 +332,7 @@ function qualityPick(L, formats, server) {
     // Songs that come smaller are no copy to fall back on: said before.
     if (L.choice === 'mirror' && L.format === 'original' && !await confirmPrompt({
       title: 'Save new songs as ' + (formats.find(f => f.wire === pick.value) || {}).label + '?',
-      message: 'From now on this computer gets smaller copies made from the lossless files. The files already here stay as they are.\n\nThe lossless file of a new song is then only on the device it came from: delete it there, and it is gone.',
+      message: 'New songs come here as smaller copies. The files already here stay as they are.\n\nThe lossless file of a new song is then only on the device it came from: delete it there, and it is gone.',
       confirm: 'Save smaller copies', cancel: 'Keep Original'})) { pick.value = L.format; return; }
     const r = await post('/api/layout', {format: pick.value});
     if (!r._ok) { pick.value = L.format; return; }
@@ -346,7 +346,7 @@ function qualityPick(L, formats, server) {
 function keepBar(L, s, left) {
   const k = L.look || {}, free = s.mac && s.mac.free;
   if (k.counting) return [el('div', {class: 'small mute', role: 'status', style: 'padding-bottom:12px'}, 'Counting the music here…')];
-  if (!k.songs) return [el('div', {class: 'small mute', style: 'padding-bottom:12px'}, 'No music here yet. Every song of your other devices still shows in the library, and streams.')];
+  if (!k.songs) return [el('div', {class: 'small mute', style: 'padding-bottom:12px'}, 'No music here yet. Songs on your other devices stream.')];
   const coming = k.coming || 0, here = k.songs - coming, all = !coming;
   const line = (cls, label, n) => el('div', {class: 'lg'}, el('i', {class: cls}), el('span', {class: 'grow'}, label), el('span', {class: 'mute num'}, n));
   return [
@@ -390,8 +390,8 @@ function quickCopies(s) {
 // ── Companion or the server (5.0 D2.1) ──
 
 const ROLES = [
-  ['companion', 'A Companion', 'A full player, like a bigger phone: it plays, downloads and streams, on its own or with your other devices.'],
-  ['server', 'The server', 'Optional: one computer that stays on for the others. It backs up the music and streams it to them. Nothing plays here.'],
+  ['companion', 'A Companion', 'Plays, downloads and streams, like a bigger phone.'],
+  ['server', 'The server', 'Stays on for your other devices: keeps the music and streams it. Nothing plays here.'],
 ];
 
 // Turning on server mode asks what it keeps (5.3 H2): Mirror first, since
@@ -474,7 +474,7 @@ async function freeUpSheet() {
     body: [
       el('div', {class: 'small'}, 'Up to ' + size(c.could) + ' (' + c.couldFiles + ' files) is of songs another device also has. Each file goes only if another device holds the very same one; the rest stay.'),
       el('div', {style: 'padding:12px 0'}, seg),
-      el('div', {class: 'tiny mute'}, 'The longest unplayed go first. Songs you downloaded from another device or marked “Always keep” stay. The songs stay in your library, grey here, and can come back from a device that has them.'),
+      el('div', {class: 'tiny mute'}, 'The longest unplayed go first. Songs you downloaded or marked “Always keep” stay. The rest stay in your library and can come back from a device that has them.'),
     ],
     actions: [
       btn('Cancel', () => sh.close(), 'ghost'),

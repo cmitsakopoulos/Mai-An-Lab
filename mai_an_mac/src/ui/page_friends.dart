@@ -36,7 +36,7 @@ const GRANTS = [
   ['library', 'See my whole song list', 'Every song name in your library. Off, they see only playlists you share.'],
   ['now_playing', 'See what I\'m playing', 'The song playing here right now, while it plays.'],
   ['listen_along', 'Listen along', 'They play the same song on their own copy, in step with you.'],
-  ['taste', 'See my taste', 'Your top artists and most played songs of the last year, as names and counts, so you can see how your tastes match.'],
+  ['taste', 'See my taste', 'Your top artists and songs of the last year, as names and counts.'],
 ];
 
 /// What [f] may see, in one line.
@@ -120,7 +120,7 @@ function inviteCreator() {
   return el('div', {style: 'margin:8px 0;padding:10px;border:1px solid var(--line);border-radius:10px'},
     el('div', {class: 't', style: 'padding-bottom:6px'}, 'Invite someone'),
     el('div', {class: 'row', style: 'gap:8px;flex-wrap:wrap'}, label, ttl, make, btn('Cancel', () => { creating = false; draw(); }, 'ghost')),
-    el('div', {class: 'tiny mute', style: 'padding-top:6px'}, 'One person per link (up to 3 requests). This computer answers while your phone sleeps, and you can turn it off anytime.'));
+    el('div', {class: 'tiny mute', style: 'padding-top:6px'}, 'One person per link. You can turn it off anytime.'));
 }
 
 function inviteBox() {
@@ -217,7 +217,7 @@ export async function openAddFriend(goFriends) {
     body: [
       el('div', {class: 'qrpair', style: 'margin:4px 0 14px'}, r.svg ? box : null, el('div', {class: 'grow'},
         el('div', {class: 't'}, 'Show this to a friend'),
-        el('div', {class: 'small mute'}, 'In Mai An on their phone: Friends → Scan, or tap the link. Works for 7 days, for one person, while this computer is on. Manage or turn it off in Settings → Friends.'),
+        el('div', {class: 'small mute'}, 'On their phone: Friends → Scan, or tap the link. It works once, for 7 days, while this computer is on.'),
         el('div', {class: 'btns', style: 'margin-top:10px'}, btn('Copy link', () => copyText(r.link, 'Invite link copied'), 'ghost', 'copy')))),
       el('div', {class: 'small mute', style: 'padding-bottom:8px'}, 'Or paste the invite link they sent you:'),
       row,
@@ -339,7 +339,7 @@ function details(f) {
 async function remove(f, pending) {
   const ok = await confirmPrompt({
     title: pending ? 'Cancel the request to ' + f.name + '?' : 'Remove ' + f.name + '?',
-    message: pending ? 'They won\'t see it anymore.' : 'Everything you hold from them goes, on every device here. They can\'t reach your household until you add each other again.',
+    message: pending ? 'They won\'t see it anymore.' : 'What they shared goes from all your devices, and they can\'t reach you until you add each other again.',
     confirm: pending ? 'Cancel request' : 'Remove', danger: !pending,
   });
   if (!ok) return false;
@@ -353,14 +353,14 @@ function relayRow() {
   on.addEventListener('change', () => act('relay_only', {on: on.checked}));
   return el('label', {class: 'opt', style: 'cursor:pointer'},
     el('div', {}, el('div', {class: 't'}, 'Hide our address from friends'),
-      el('div', {class: 'x'}, 'Friend messages go through a relay, so friends never learn where your devices are. Off, devices may connect directly: a little quicker for listening along. For the whole household.')),
+      el('div', {class: 'x'}, 'Hides from friends where your devices are. Off is a little quicker. For the whole household.')),
     el('span', {class: 'switch'}, on, el('span', {})));
 }
 
 function rotateBanner() {
   return el('div', {style: 'margin:8px 0;padding:10px;border:1px solid var(--line);border-radius:10px'},
     el('div', {class: 'small', style: 'font-weight:600'}, 'A device left this household'),
-    el('div', {class: 'small mute', style: 'padding:4px 0 8px'}, 'It may still know the household\'s friend key. Make a new key: friends move to it on their own, and the old one stops working.'),
+    el('div', {class: 'small mute', style: 'padding:4px 0 8px'}, 'It may still have the key friends know you by. A new key locks it out, and friends move over by themselves.'),
     el('div', {class: 'btns'},
       btn('Make a new key', () => act('rotate', {}, () => notify('New friend key made; friends are told')), '', 'refresh'),
       btn('Not now', () => act('rotate/dismiss'), 'ghost')));
@@ -392,7 +392,7 @@ export async function sendToFriend(ref, what, startMs) {
       ...picks.map(p => p[2]),
       el('div', {style: 'padding-top:10px'}, note),
       startMs > 5000 ? el('label', {class: 'row', style: 'gap:8px;padding-top:8px;cursor:pointer'}, from, el('span', {class: 'small'}, 'Start from ' + clock(startMs))) : null,
-      el('div', {class: 'tiny mute', style: 'padding-top:10px'}, 'They get the song\'s name and artist, and play it from their own library or find it themselves. The music itself never leaves your household.')),
+      el('div', {class: 'tiny mute', style: 'padding-top:10px'}, 'They get the name and artist, and play their own copy.')),
     actions: [
       btn('Cancel', () => sheet.close(), 'ghost'),
       btn('Send', async () => {
@@ -503,7 +503,7 @@ export async function sharePlaylist(id, name) {
       el('div', {class: 'tiny mute', style: 'padding-top:10px'},
         r.smart
           ? 'A smart playlist goes as its rule (' + (r.rule || 'smart') + ') with the songs it holds now. Friends can\'t edit it.'
-          : 'Friends get the song names and play them from their own library. With Can edit, they may add, remove and reorder songs and rename it. They never change who it\'s shared with.',
+          : 'Friends get the song names and play their own copies. With Can edit, they can also change the songs and the name.',
         ' Stop sharing and they keep a copy marked No longer shared.')),
     actions: [
       btn('Cancel', () => sheet.close(), 'ghost'),
@@ -639,7 +639,7 @@ function sendable(dsp) {
 
 export async function openPresets() {
   let tab = 'in';
-  const sheet = openSheet({title: 'Presets', subtitle: 'EQ and Punch presets: names and numbers, made by you and your friends.', body: el('div', {class: 'small mute'}, 'Loading…'), width: '600px'});
+  const sheet = openSheet({title: 'Presets', subtitle: 'EQ and Punch settings, made by you and your friends.', body: el('div', {class: 'small mute'}, 'Loading…'), width: '600px'});
   const phone = () => rpcCan(app.S, 'dsp.preset');
   const use = async p => {
     if (!phone()) { notify('Connect your phone first: presets are its sound settings', {kind: 'problem'}); return; }
@@ -772,7 +772,7 @@ async function openCopy(key, changed) {
         ed ? btn('', () => edit({op: 'remove', id: x.id}), 'icon', 'x') : null);
     });
     sheet.setBody([head, ...(list.length ? list : [empty('No songs on it yet.')]),
-      ed ? el('div', {class: 'tiny mute', style: 'padding-top:8px'}, 'Add songs from the Library: a song\'s menu → Add to a friend\'s playlist. Your changes go to ' + p.from + ', whose copy is the one everyone sees.') : null]);
+      ed ? el('div', {class: 'tiny mute', style: 'padding-top:8px'}, 'Add songs from a song\'s menu in the Library. Your changes go to ' + p.from + ', whose copy is the one everyone sees.') : null]);
     sheet.setActions([
       btn('Delete', async () => {
         const ok = await confirmAction('friends.shared_delete', {
@@ -855,7 +855,7 @@ function draw() {
     el('div', {class: 'tiny mute', style: 'padding:4px 0 4px'}, 'Friends see you as “' + info.name + '”. ', info.can_sign ? btn('Change', () => { renaming = true; draw(); }, 'ghost') : null),
     el('div', {class: 'tiny mute', style: 'padding-bottom:6px'}, linkSummary()),
     info.error ? el('div', {class: 'small', style: 'padding:4px 0;color:var(--warn)'}, 'The friend link isn\'t running: ' + info.error) : null,
-    rows.length ? rows.map(friendRow) : el('div', {class: 'small mute', style: 'padding:6px 0'}, 'No friends yet. Friends see song names and what you choose to share. Music never leaves your household.'),
+    rows.length ? rows.map(friendRow) : el('div', {class: 'small mute', style: 'padding:6px 0'}, 'No friends yet. They see only what you choose to share, never your music files.'),
     invite ? inviteBox() : creating ? inviteCreator() : adding ? addForm()
       : info.can_sign ? el('div', {class: 'row', style: 'gap:8px;padding:8px 0'},
           btn('Invite someone', () => { creating = true; draw(); }, '', 'send'),

@@ -35,7 +35,7 @@ export function healthNeeds(i) {
   if (db.last && !db.last.ok) add('bad', 'The library database is damaged', 'Put back a backup, then check again.', ['Backups', 'settings/backup']);
   if (l.nowhere) add('bad', songs(l.nowhere) + (l.nowhere === 1 ? ' has' : ' have') + ' no file on any device', 'The library still lists ' + (l.nowhere === 1 ? 'it' : 'them') + ', but nothing can play ' + (l.nowhere === 1 ? 'it' : 'them') + '.', null);
   if (i.damaged) add('bad', n(i.damaged, 'song file is', 'song files are') + ' damaged on this computer', 'No other device has a good copy.', null);
-  if (i.drive_away) add('warn', 'The drive with the music isn’t connected', 'Nothing is lost: its songs stay in the library and come back with it.', null);
+  if (i.drive_away) add('warn', 'The drive with the music isn’t connected', 'Its songs stay in the library and come back with it.', null);
   for (const d of devs) {
     // One just connected or playing is a few changes behind for a moment.
     if (!d.here && d.behind && (d.state !== 'up' || Date.now() - (d.synced_at || 0) > 600e3)) add('warn', d.name + ' misses ' + n(d.behind, 'change'), d.state === 'up' ? 'They go over at the next sync.' : 'They go over when it connects.', d.state === 'up' ? ['Sync now', null] : null);
@@ -72,6 +72,7 @@ export function syncSays(s, i, asked) {
   if (coming) return ['down', 'busy still', songs(coming) + ' still to come to this computer', s.fetch?.waiting ? 'Waits: ' + s.fetch.waiting : last];
   if (wait.length) return ['clock', '', changes(wait) + (wait.length === 1 && wait[0].behind === 1 ? ' waits' : ' wait') + ' for ' + names(wait), 'By itself, at the next connection.' + (last ? ' ' + last + '.' : '')];
   const quiet = others.filter(d => d.behind == null);
+  if (quiet.length === others.length && quiet.some(d => d.state === 'up')) return ['refresh', '', 'Connected to ' + names(quiet.filter(d => d.state === 'up')), 'Not compared yet. Sync now does it.'];
   if (quiet.length === others.length) return ['clock', '', 'Waiting for ' + names(quiet), 'It syncs by itself when it connects.'];
   return ['check', 'ok', 'Everything is in sync', last];
 }

@@ -92,8 +92,8 @@ export function renderAssistant(s) {
     fill(offline, s && s.live && s.live.up
       ? el('div', {class: 'card empty-state'},
         el('b', null, 'Update the phone app to use Jarvis here'),
-        el('p', {class: 'mute small'}, 'Jarvis runs on your phone against your local library and player, then streams replies here.'))
-      : el('div', {class: 'card'}, phoneAway(s, 'Phone is not connected', 'Jarvis runs on your phone against your local library and player, then streams replies here.')));
+        el('p', {class: 'mute small'}, 'Jarvis runs on your phone and answers here.'))
+      : el('div', {class: 'card'}, phoneAway(s, 'Phone is not connected', 'Jarvis runs on your phone and answers here.')));
     return;
   }
   offline.hidden = true;
@@ -262,8 +262,8 @@ function drawAssistant(forceScroll = false) {
       el('div', {class: 'jarvis-orb'}, icon('bot')),
       el('h3', null, 'Jarvis'),
       el('p', {class: 'mute small'}, st && st.configured
-        ? 'Ask naturally — Jarvis controls playback, queues, stations, metadata, and search on your phone.'
-        : 'Fast local commands work right away. Add a Gemini API key or Ollama endpoint in Settings → AI Assistant for full AI chat.'),
+        ? 'Ask for music, a station, or anything about your library.'
+        : 'Simple commands work right away. For a real chat, add a Gemini key or Ollama in Settings → AI Assistant.'),
       el('div', {class: 'jarvis-prompts'},
         ...PROMPTS.map(p => el('button', {
           type: 'button',

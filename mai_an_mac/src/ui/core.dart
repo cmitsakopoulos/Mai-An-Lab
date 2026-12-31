@@ -636,7 +636,7 @@ export function awayInfo(s) {
   const a = s.away, rt = relayTrouble(s), w = waitingFor(s);
   if (!a && !rt && !w.length) return null;
   return [
-    a ? el('div', {class: 'lede'}, el('b', {}, a.title + '.'), a.detail ? ' ' + a.detail : '') : el('div', {class: 'lede'}, 'Open Mai An on the phone with Companion Sync on: it finds this computer by itself.'),
+    a ? el('div', {class: 'lede'}, el('b', {}, a.title + '.'), a.detail ? ' ' + a.detail : '') : el('div', {class: 'lede'}, 'Open Mai An on the phone: it finds this computer by itself.'),
     a ? el('div', {class: 'small mute'}, awaySince(a)) : null,
     rt ? notice('warn', 'alert', rt.url ? 'The relay at ' + rt.url + ' doesn\'t answer, so the phone can\'t reach this computer from away. Wi-Fi at home and the cable still work.' : rt.error) : null,
     w.length ? el('div', {class: 'small', style: 'margin-top:8px'}, el('b', {}, 'Waiting for the phone: '), w.join(' · ')) : null,

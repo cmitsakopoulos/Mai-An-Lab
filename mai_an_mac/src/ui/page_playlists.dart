@@ -76,9 +76,9 @@ export function renderPlaylists(s, targetId) {
   const L = s.library;
   $('plNew').disabled = !L.known;
   fill('plEmpty', L.known ? null : el('div', {class: 'card'}, empty('list', 'No playlists yet',
-    'When a phone syncs with this computer, its playlists appear here and you can edit them.')));
+    'Your playlists show here once a phone has synced.')));
   const banners = [];
-  if (L.pending && !linked(s)) banners.push(notice('acc', 'clock', el('span', {}, el('b', {}, L.pending + ' edit' + (L.pending === 1 ? '' : 's') + ' waiting for the phone'), linked(s) ? live.name + ' is live: it applies them right away.' : live ? live.name + ' applies them on its next check, within seconds.' : 'They apply when the phone next connects. Nothing is lost if this computer restarts.')));
+  if (L.pending && !linked(s)) banners.push(notice('acc', 'clock', el('span', {}, el('b', {}, L.pending + ' edit' + (L.pending === 1 ? '' : 's') + ' waiting for the phone'), linked(s) ? live.name + ' is live: it applies them right away.' : live ? live.name + ' applies them on its next check, within seconds.' : 'They reach the phone when it next connects.')));
   if (L.failures.length) banners.push(notice('bad', 'alert', el('span', {}, el('b', {}, 'The phone refused ' + (L.failures.length === 1 ? 'an edit' : L.failures.length + ' edits')), L.failures.map(f => f.error).join(' · ')), btn('Dismiss', () => post('/api/library/dismiss'), 'ghost')));
   fill('plBanners', banners);
   if (!L.known) {

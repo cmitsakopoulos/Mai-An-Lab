@@ -79,7 +79,7 @@ void main() {
   test('the iPhone texts name what is there', () {
     expect(iosConnectionInfo, contains('Add a computer › Type its address'));
     expect(iosConnectionInfo, contains('paired by QR code'));
-    expect(iosConnectionInfo, contains('through the relay'));
+    expect(iosConnectionInfo, contains('at home and away'));
     expect(iosConnectionInfo, isNot(contains('Remote')));
     expect(
       iosMeteredWords,
@@ -354,7 +354,7 @@ void main() {
   );
 
   testWidgets('the menu still has the row the iPhone text names; Android '
-      'texts unchanged here', (tester) async {
+      'has its own', (tester) async {
     final dir = Directory.systemTemp.createTempSync('ios_sync_words');
     addTearDown(() => dir.deleteSync(recursive: true));
     tester.view.physicalSize = const Size(390 * 3, 844 * 3);
@@ -412,7 +412,7 @@ void main() {
     await tester.tapAt(const Offset(4, 4));
     await tester.pumpAndSettle();
 
-    // Not iOS here: Android's Devices ⓘ, as before.
+    // Not iOS here: Android's own Devices ⓘ.
     final about = find.bySemanticsLabel('About Devices');
     await tester.scrollUntilVisible(
       about,
@@ -423,7 +423,7 @@ void main() {
     await tester.tap(about);
     await tester.pumpAndSettle();
     expect(
-      find.textContaining('Finds your computer by itself: over USB, Wi-Fi'),
+      find.textContaining('In the background the link pauses'),
       findsOneWidget,
     );
     expect(find.textContaining('Personal Hotspot'), findsNothing);

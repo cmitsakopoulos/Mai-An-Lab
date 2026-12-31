@@ -400,7 +400,7 @@ function nodeMenu(s, n, at) {
   const c = ((s.household && s.household.computers) || []).find(x => x.uid === n.uid);
   if (c) return openMenu(at, [head, e ? link : null, '-', ...computerItems(c)]);
   openMenu(at, [head,
-    {note: n.name + ' shares the library through another device. Pair it here to reach it directly.'},
+    {note: n.name + ' is reached through another device. Pair it here to connect directly.'},
     {label: 'Pair a phone or computer', icon: 'plus', run: () => go('settings/add')}]);
 }
 
@@ -466,7 +466,7 @@ async function hidePhone(here, n) {
     title: 'Hide ' + n.name + '?',
     message: 'Last seen ' + new Date(n.hide_seen).toLocaleDateString() + ' · ID ' + n.uid +
       (n.songs ? ' · ' + compact(n.songs) + ' songs on it' : '') +
-      '. It leaves this computer’s Hub and phones viewing it. Pairing and music stay as they are, and it comes back when it checks in again. If you no longer have it, forget it instead.',
+      '. It only leaves the Hub, and comes back when it connects again. If you no longer have it, forget it instead.',
     confirm: 'Hide from Hub',
   });
   if (!ok) return;
@@ -504,7 +504,7 @@ function elsewhere(s, phones, computers) {
   return (h.devices || []).filter(d => !near.has(d.uid) && !(d.kind === 'phone' && names.has(d.name))).map(d => {
     const sub = [roleOf(d.role), d.keep_format ? 'Keeps ' + keepFormatLabel(d.keep_format) : null, d.seen ? 'said hello ' + agoMs(d.seen) : null].filter(Boolean).join(' · ');
     return spoke('off', 'through the others', node(d.kind === 'phone' ? 'phone' : 'chip', '', d.name, sub, e => openMenu(e.currentTarget, [
-      {note: d.name + ' shares the library through another device. Pair it here to reach it directly.'},
+      {note: d.name + ' is reached through another device. Pair it here to connect directly.'},
       {label: 'Pair a phone or computer', icon: 'plus', run: () => go('settings/add')},
       '-',
       {label: 'Forget this device…', icon: 'trash', danger: true, run: () => forget({uid: d.uid, name: d.name})},
@@ -521,7 +521,7 @@ function roleItem(uid, name, role) {
     title: server ? 'Songs can play on it again' : 'Nothing will play on it; the others can stream from it',
     run: async () => {
       if (!server) {
-        const ok = await confirmPrompt({title: 'Make ' + name + ' the server?', message: 'It starts with its computer, stays awake on mains power and streams, downloads and converts songs for your other devices. Nothing will play on it.', confirm: 'Make it the server'});
+        const ok = await confirmPrompt({title: 'Make ' + name + ' the server?', message: 'It stays on and streams to your other devices. Nothing will play on it.', confirm: 'Make it the server'});
         if (!ok) return;
       }
       const r = await post('/api/household/role', {uid, role: server ? 'companion' : 'server'});
@@ -887,7 +887,7 @@ function renderInspector(s) {
         el('div', {class: 'grow', style: 'min-width:0'},
           el('h2', {class: 'ell'}, d.name),
           el('div', {class: 'small mute ell', id: 'insSub'}, subText))),
-      el('div', {class: 'small mute'}, d.name + ' shares the library through another device. Pair it here to inspect it live and transfer directly.'),
+      el('div', {class: 'small mute'}, d.name + ' is reached through another device. Pair it here to connect directly.'),
       el('div', {class: 'btns'},
         btn('Pair a phone or computer', () => go('settings/add'), 'primary', 'plus'),
         d.uid ? btn('Forget…', () => forget({uid: d.uid, name: d.name, only: target.node?.only_here}), 'ghost danger', 'trash') : null));

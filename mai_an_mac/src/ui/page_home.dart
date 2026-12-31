@@ -96,7 +96,7 @@ function foldersCard(s) {
     el('div', {class: 'thumb'}, icon('folder')),
     el('div', {class: 'grow'},
       el('h2', {}, 'Add your music'),
-      el('div', {class: 'lede'}, 'This computer has no music folders yet. Add a folder or drive: its songs join the library, play here, and stream to your other devices.')),
+      el('div', {class: 'lede'}, 'Add a folder or drive with music. It plays here and streams to your other devices.')),
     el('div', {class: 'btns'},
       btn('Add a folder or drive…', () => addLocation(), 'primary', 'folder'),
       btn('Not now', () => { localStorage.setItem(FOLDERS_LATER, '1'); foldersCard(app.S || s); }, 'ghost'))));
@@ -119,16 +119,16 @@ function factsCard(s) {
     el('div', {class: 'thumb'}, icon('disc')),
     el('div', {class: 'grow', style: 'min-width:280px;flex-basis:420px'}, ...(ask ? [
       el('h2', {}, 'Fill in missing details?'),
-      el('div', {class: 'lede'}, 'Covers, artist pictures, years, genres and track numbers that your songs lack can be looked up. Only gaps are filled, and only where sources agree: nothing you have changes, your music files stay as they are, and all of it can be undone.'),
+      el('div', {class: 'lede'}, 'Finds missing covers, artist pictures, years and genres. Nothing you have changes, and all of it can be undone.'),
       el('div', {class: 'small mute', style: 'margin-top:6px'}, 'Song and artist names are sent to MusicBrainz, Deezer and iTunes. Pictures come from Deezer and the Cover Art Archive. It takes ' + lookupTime(f.songs) + ' on this computer, for all your devices. After the first 20 songs it stops and shows you what it found.'),
     ] : [
       el('h2', {}, found ? 'Does this look right?' : 'Nothing found yet'),
-      el('div', {class: 'lede'}, found ? 'Filled in so far: ' + found + '. It goes on with the rest when you say so.' : 'The first songs brought nothing that was missing. It goes on with the rest when you say so.'),
+      el('div', {class: 'lede'}, found ? 'Filled in so far: ' + found + '. It goes on with the rest when you say so.' : 'The first songs lacked nothing it could find. Go on with the rest?'),
       factsArt(f.art),
     ])),
     el('div', {class: 'btns'}, ...(ask ? [
       btn('Turn on', () => say({on: true}, 'Looking up what is missing'), 'primary'),
-      btn('Not now', () => say({on: false}, 'You can turn it on in Tools → Metadata'), 'ghost'),
+      btn('Not now', () => say({on: false}, 'You can turn it on in Library → Metadata'), 'ghost'),
     ] : [
       btn('Keep going', () => say({go: true}), 'primary'),
       found ? btn('See what was found', async () => { if (await loadFacts()) openFacts(); }, 'ghost') : null,
@@ -168,7 +168,7 @@ function notifCard(s) {
     el('div', {class: 'thumb bad'}, icon('bell')),
     el('div', {class: 'grow'},
       el('h2', {}, 'Notifications are off'),
-      el('div', {class: 'lede'}, 'Mai An Companion’s messages, like finished transfers and problems, appear only as notifications on this computer.')),
+      el('div', {class: 'lede'}, 'Finished transfers and problems show only as notifications.')),
     el('div', {class: 'btns'},
       btn('Open System Settings', () => post('/api/notifications/open'), 'primary'),
       btn('Close', () => post('/api/notifications/close'), 'ghost'))));
@@ -307,7 +307,7 @@ function drawReleases(s) {
   const sync = L.releaseSync;
   const desc = L.refreshingReleases ? 'The phone is checking your artists now.'
     : sync && sync.finishedAt ? 'Checked ' + agoMs(sync.finishedAt * (sync.finishedAt < 1e12 ? 1000 : 1)) + ' · ' + sync.artistsChecked + ' artists. Click one to find it to download.'
-    : 'Releases by artists in your library. Click one to find it to download.';
+    : 'Click one to find it.';
   const noCovers = list.some(r => r.cover) && !canImg ? ' Update Mai An on the phone to see their covers.' : '';
   const actions = [];
   if (L.refreshingReleases) actions.push(badge('Checking…', 'warn'));

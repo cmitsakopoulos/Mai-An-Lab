@@ -261,6 +261,23 @@ void main() {
     },
   );
 
+  test('a restart does not forget when a device last synced (5.3)', () async {
+    final (server, _) = await startComputer('Server', role: DeviceRole.server);
+    final (mac, _) = await startComputer('Mac');
+    final uid = mac.home.sync.deviceUid;
+    await mac.peers.add('127.0.0.1:${server.port}', server.pin);
+    await mac.peers.syncAll();
+    Map node(CompanionServer s) => (s.networkGraph()!['nodes'] as List)
+        .cast<Map>()
+        .firstWhere((n) => n['uid'] == uid);
+    final at = node(server)['synced_at'];
+    expect(at, isNotNull);
+    await server.stop();
+    final (again, _) = await startComputer('Server', role: DeviceRole.server);
+    expect(node(again)['synced_at'], isNotNull);
+    expect(node(again)['behind'], isNotNull);
+  });
+
   test('Stream from first and stream quality (5.3 R10, Q2.2)', () async {
     final (mac, macUi) = await startComputer('Studio Mac');
     final (server, _) = await startComputer(

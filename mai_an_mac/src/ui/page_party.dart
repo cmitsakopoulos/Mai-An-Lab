@@ -43,7 +43,7 @@ function startForm() {
   const hours = el('select', {}, ...[1, 2, 4, 6, 8, 12].map(h => { const o = el('option', {value: h}, h === 1 ? '1 hour' : h + ' hours'); if (h === form.hours) o.selected = true; return o; }));
   hours.onchange = () => { form.hours = +hours.value; };
   return el('div', {},
-    el('div', {class: 'small mute', style: 'padding:4px 0 8px'}, 'Guests on this Wi-Fi scan a code and open a page: they search your music by name, add songs to the queue here and vote to skip. No app needed. They never get files, streams or cover art, and the link stops working when the party ends.'),
+    el('div', {class: 'small mute', style: 'padding:4px 0 8px'}, 'Guests on this Wi-Fi scan a code, find songs in your library and add them to the queue. No app needed, and they never get your files.'),
     toggle('Guests may add songs', 'add'),
     toggle('Guests may vote to skip (half of them, at least two)', 'skip'),
     row(el('span', {class: 'small'}, 'Ends after'), hours),

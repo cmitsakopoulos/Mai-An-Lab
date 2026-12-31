@@ -35,12 +35,7 @@ import 'settings_page.dart';
 /// naming the controls as they are now (Add a computer › Type its address).
 /// Android keeps its own text.
 const iosConnectionInfo =
-    'Finds your computer by itself on the same Wi-Fi, and from anywhere '
-    'once paired by QR code: directly when the two networks allow it, else '
-    'through the relay. Over the cable, turn on Personal Hotspot and enter '
-    'the Mac’s iPhone USB address under Add a computer › Type its address. In the '
-    'background the link stays while music plays; opening Mai An brings it '
-    'back.';
+    'Finds your computer by itself, at home and away once paired by QR code. For the cable, turn on Personal Hotspot and enter the Mac’s iPhone USB address under Add a computer › Type its address.';
 
 /// Settings → Devices & Sync, in three parts: the household's devices, a
 /// card each with its options inside; the music on this phone, which looks
@@ -297,9 +292,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     _nearby = found;
     if (found.isEmpty) {
       _showDiagnosis(
-        'No other computer answered. Mai An Companion has to run on it, on '
-        'the same Wi-Fi as this phone. Some networks keep devices apart: then '
-        'type its address, or scan its QR code.',
+        'No other computer answered. Open Mai An Companion on it, on the same Wi-Fi. If that does not help, type its address or scan its QR code.',
       );
     }
     setState(() {});
@@ -483,9 +476,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           title: 'Analysis on the computer',
           subtitle: _offloading ? _offload?.detail : _dspText,
           info:
-              'Auto-Play, mixes and the roadmap need each song’s tempo, key and '
-              'sound. Your computer works them out many times faster than this '
-              'phone, and spares its battery.',
+              'Learns how each song sounds, for Auto-Play and mixes. The computer is much faster at it and spares this phone’s battery.',
           children: [
             if (_offload case final o?)
               SettingsAnchor(
@@ -645,11 +636,8 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       title: tip.title,
       subtitle: tip.detail,
       info:
-          'Your devices find each other through a relay, then link '
-          'directly. That works across different networks too, mostly '
-          'without changing anything on a router. Some networks don\'t '
-          'allow it; then the relay carries the library and playlists, and '
-          'songs in lower quality. It can\'t read any of it.'
+          'Your devices link directly when their networks allow it. Otherwise an '
+          'encrypted relay carries the library, and songs in lower quality.'
           '${line == null ? '' : '\n\nRight now: $line.'}',
     );
   }
@@ -698,13 +686,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           'Devices',
           info: Platform.isIOS
               ? '$iosConnectionInfo\n\n$_whichComputer'
-              : 'Finds your computer by itself: over USB, Wi-Fi or a hotspot '
-                    'at home, and from anywhere when you are away. While Mai '
-                    'An is open the link stays. In the background it stays '
-                    'while something moves, a song streams or Stay reachable '
-                    'is on, and at home while music plays. Otherwise it '
-                    'pauses to save battery; opening Mai An, or the '
-                    'Companion, brings it back.\n\n$_whichComputer',
+              : 'Finds your computer by itself, at home and away. In the background the link pauses to save battery, unless music plays at home, something moves or Stay reachable is on.\n\n$_whichComputer',
         ),
         if (bare) _mainCard(null, null),
         for (final (i, k) in known.indexed) ...[
@@ -722,8 +704,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   }
 
   static const _whichComputer =
-      'A server is optional. With one, this phone uses it whenever it can '
-      'reach it. Without one, it uses the computer it was on last.';
+      'If you have a server, this phone uses it first. Otherwise it uses the computer it was on last.';
 
   static IconData _iconOf(KnownComputer? k, DeviceRecord? d, {bool? server}) =>
       server ?? k?.isServer ?? d?.role == DeviceRole.server
@@ -1083,14 +1064,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
             title: 'Stay reachable',
             subtitle: sub,
             info:
-                'While on, your computer can reach this phone from anywhere with Mai An '
-                'closed: playlist edits, tracks and updates arrive at once. A '
-                'notification shows while it runs.\n\n'
-                'The quickest switch is the "Mai An Remote" tile in Quick '
-                'Settings: edit the tiles (the pencil) and drag it up. Long-press '
-                'the tile to come here.\n\n'
-                'It turns itself off after the timer, when Battery Saver comes '
-                'on, or when the battery runs low, whichever comes first.',
+                'Your computer can reach this phone with Mai An closed. A notification shows while it is on.\n\nFor a quick switch, add the "Mai An Remote" tile to Quick Settings.\n\nIt turns off after the timer, with Battery Saver, or when the battery runs low.',
             value: r.on,
             onChanged: can || r.on
                 ? (v) => unawaited(_setReachable(r, v))

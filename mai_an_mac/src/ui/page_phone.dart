@@ -51,7 +51,7 @@ export function renderPhone(s, tab = null) {
   if ($('phoneEmpty').dataset.sig !== emptyKey) {
     $('phoneEmpty').dataset.sig = emptyKey;
     fill('phoneEmpty', h ? null : el('div', {class: 'card'}, empty('phone', 'No health report yet',
-      live ? live.name + ' runs a Mai An without health reports. Update it from the Updates page and its battery, storage and library show here.' : 'When the phone connects it reports its battery, storage and library here, then every 5 minutes.')));
+      live ? live.name + ' needs an update to show its battery, storage and library here.' : 'Battery, storage and library show here when the phone connects.')));
   }
   if (!h) { fill('phoneHeadRight'); return; }
   const d = h.device || {}, b = h.battery || {}, st = h.storage || {}, lib = h.library || {}, ap = h.app || {};
@@ -181,7 +181,7 @@ function renderOffload(s) {
   const out = [];
   const ctl = offloadControls(s);
   if (ctl) out.push(ctl);
-  if (!o.total) out.push(el('div', {class: 'small mute'}, ctl ? 'Idle. The phone sends the tracks it hasn\'t analysed and the analysis runs here, using every core.' : 'Idle. Start “Offload to computer” on the phone and the analysis runs here, using every core.'));
+  if (!o.total) out.push(el('div', {class: 'small mute'}, ctl ? 'Idle. Songs the phone hasn\'t analysed are analysed here.' : 'Idle. Start “Offload to computer” on the phone to analyse its songs here.'));
   else {
     const pct = Math.min(100, Math.round(o.done / o.total * 100)), done = o.done >= o.total;
     out.push(el('div', {class: 'row between'}, el('span', {class: 'strong', style: 'font-size:20px'}, pct + '%'), el('span', {class: 'small mute'}, o.done + ' of ' + o.total + ' tracks' + (o.active && o.rate ? ' · ' + o.rate.toFixed(1) + '/s' : ''))));
@@ -269,7 +269,7 @@ function drawCare() {
   if (b.available && rpcCan(app.S, 'phone.backup_to_mac')) {
     const go = btn(backingUp ? 'Backing up…' : 'Back up now', backupNow, 'primary', 'up');
     go.disabled = !!careBusy || b.running;
-    rows.push(careRow('up', 'Back up phone to this computer', backingUp && backupStage ? backupStage : 'Library database, play history, similarity graph and settings, as one bundle saved on this computer.', go));
+    rows.push(careRow('up', 'Back up phone to this computer', backingUp && backupStage ? backupStage : 'The phone\'s library, play history and settings, saved on this computer.', go));
   }
   if (db.available && rpcCan(app.S, 'maintenance.run')) {
     const off = !!careBusy || !db.writable || db.busy;
@@ -287,9 +287,9 @@ function drawCare() {
 }
 
 const CARE_FALLBACK = {
-  library_index: {title: 'Clear Library Index?', message: 'This will clear the index of the music files on this phone and delete every playlist, leaving configuration, history, and play counts intact.\n\nYour library is shared, so the playlists are deleted on every linked device too. The songs stay, and a scan finds the files again. Your actual music files will NOT be touched.', confirm: 'Clear Index', cancel: 'Cancel', danger: true},
-  dsp_features: {title: 'Clear DSP Features?', message: 'This will purge all extracted acoustic DSP features and PCA space definitions, forcing a full recalculation/re-scan on your next sweep.\n\nYour library index will remain intact.', confirm: 'Clear DSP', cancel: 'Cancel', danger: true},
-  wipe_db: {title: 'Wipe Library Database?', message: 'This will clear the search index and all metadata from the database. Your library is shared, so every song, playlist and play is deleted on every linked device too.\n\nIMPORTANT: Your music files will NOT be touched or deleted, on any device.', confirm: 'Wipe Database', cancel: 'Cancel', danger: true},
+  library_index: {title: 'Clear Library Index?', message: 'This clears the phone\'s list of music files and deletes every playlist. Settings, history and play counts stay.\n\nYour library is shared, so the playlists are deleted on every linked device too. The songs stay, and a scan finds the files again. Your actual music files will NOT be touched.', confirm: 'Clear Index', cancel: 'Cancel', danger: true},
+  dsp_features: {title: 'Clear DSP Features?', message: 'This deletes what Mai An learned about how your songs sound. All of them are analysed again, which takes a while.\n\nYour library stays as it is.', confirm: 'Clear DSP', cancel: 'Cancel', danger: true},
+  wipe_db: {title: 'Wipe Library Database?', message: 'This clears the whole library. It is shared, so every song, playlist and play is deleted on all your devices too.\n\nIMPORTANT: Your music files will NOT be touched or deleted, on any device.', confirm: 'Wipe Database', cancel: 'Cancel', danger: true},
 };
 
 async function runCareJob(kind) {
@@ -416,7 +416,7 @@ function renderUpkeep(s) {
   if (!can) {
     const why = app.live
       ? app.live.name + ' needs an update to run library upkeep over the live link.'
-      : 'Connect the phone (or turn on Stay reachable) to rescan, remove missing files, check duplicates, and monitor analysis.';
+      : 'Connect the phone (or turn on Stay reachable) to look after its library.';
     if (why !== upkeepIdleSig) {
       upkeepIdleSig = why; upkeepSig = '';
       fill('upkeepRight');
@@ -502,7 +502,7 @@ async function openMissingSheet() {
         const ok = await confirmAction('library.remove_missing', {
           fallback: {
             title: 'Remove missing files?',
-            message: 'Removes library entries whose audio files no longer exist on the phone.',
+            message: 'Removes songs whose files are gone from the phone.',
             confirm: 'Remove',
             cancel: 'Cancel',
             danger: true,
@@ -639,7 +639,7 @@ function drawUpkeep() {
     const ok = await confirmAction('library.rescan', {
       fallback: {
         title: 'Rescan library?',
-        message: 'Scans your music folders on the phone for new, changed or moved tracks.',
+        message: 'Looks for new, changed or moved songs on the phone.',
         confirm: 'Rescan',
         cancel: 'Cancel',
       },
@@ -663,7 +663,7 @@ function drawUpkeep() {
       vars: {count: String(an.total || u.totalTracks || 0)},
       fallback: {
         title: 'Rebuild Acoustic Index?',
-        message: 'Purges existing DSP features and recomputes all tracks on the phone from scratch.',
+        message: 'Analyses every song on the phone again. This takes a while.',
         confirm: 'Rebuild All',
         cancel: 'Cancel',
         danger: true,

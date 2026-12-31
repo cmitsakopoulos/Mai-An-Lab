@@ -236,7 +236,7 @@ function build() {
     el('div', {class: 'card', style: 'margin-top:16px'},
       el('label', {class: 'opt', style: 'cursor:pointer;border-top:0;padding:0'},
         el('div', {}, el('div', {class: 't'}, 'Auto-analyse new tracks'),
-          el('div', {class: 'x'}, 'The phone works out what new songs sound like after scans and downloads, for Auto-Play and the Acoustic Network.')),
+          el('div', {class: 'x'}, 'Learns how new songs sound, for Auto-Play and stations.')),
         el('span', {class: 'switch'}, auto, el('span', {})))));
   return {graph, eqOn, punchOn, seg, foot, cmp, presets, auto, tune, for: shape()};
 }

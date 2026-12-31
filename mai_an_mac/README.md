@@ -187,7 +187,7 @@ Mai An starts; the databases it replaces are kept in `state_backups/`.
 
 ## Looking songs up
 
-**Fill in missing details** (Tools → Metadata) looks up what songs, albums
+**Fill in missing details** (Library → Metadata) looks up what songs, albums
 and artists lack on MusicBrainz, Deezer and iTunes. It is off until you switch
 it on, fills only gaps, and only where sources agree; everything it found is
 listed with Undo. Song, artist and album names and lengths are sent.

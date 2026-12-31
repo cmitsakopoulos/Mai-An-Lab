@@ -29,10 +29,10 @@ function libEmptyCard(s, live) {
   if (c.busy) return el('div', {class: 'card'}, empty('refresh', 'Reading your music folders…', 'Songs appear here as they are scanned.'));
   const phone = live
     ? live.name + ' is connected: its songs appear here once it has synced. If they never do, update it from the Updates page.'
-    : 'Or connect the phone: it shares its library, and you can browse and play it here.';
+    : 'Or connect your phone to play its library here.';
   return el('div', {class: 'card'},
     empty('folder', 'Nothing in the library yet',
-      el('div', {}, 'Add a folder or drive of music on this computer. Its songs join the library, and your other devices can play them from here. ', phone)),
+      el('div', {}, 'Add a folder or drive with music. It plays here and streams to your other devices. ', phone)),
     el('div', {class: 'btns', style: 'justify-content:center;padding:0 0 18px'},
       btn('Add a folder or drive…', () => addLocation(), 'primary', 'folder'),
       c.folders ? btn('Folders and drives', () => go('settings/locations'), 'ghost') : null));
@@ -274,7 +274,7 @@ export function renderLibrary(s) {
     return;
   }
   fill('libEmpty', L.known ? null : libEmptyCard(s, live));
-  $('libSub').textContent = L.known ? '' : 'Add a music folder or drive on this computer, or connect a phone, and your songs appear here.';
+  $('libSub').textContent = L.known ? '' : 'Add a music folder or connect a phone, and your songs show here.';
   if (!L.known) { drawSelbar(); return; }
   if (br) { drawSelbar(); renderBrowser(s); return; }
 
@@ -744,8 +744,8 @@ async function deleteFromLibrary(paths, what) {
     fallback: {
       title: 'Delete ' + what + ' from your library?',
       message: (one
-        ? 'The song is deleted from your library on every device you have linked, with its play history and its place in playlists.' + (here ? ' Its file on this computer is deleted too.' : '') + '\n\nFiles of it on other devices stay on disk, but those devices stop listing them, so the song does not come back.'
-        : 'The songs are deleted from your library on every device you have linked, with their play history and their place in playlists.' + (here ? ' Their files on this computer are deleted too.' : '') + '\n\nFiles of them on other devices stay on disk, but those devices stop listing them, so the songs do not come back.'),
+        ? 'The song goes from the library on all your devices, with its play history and its place in playlists.' + (here ? ' Its file on this computer is deleted too.' : '') + '\n\nFiles of it on other devices stay on disk, but no longer show.'
+        : 'The songs go from the library on all your devices, with their play history and their place in playlists.' + (here ? ' Their files on this computer are deleted too.' : '') + '\n\nFiles of them on other devices stay on disk, but no longer show.'),
       confirm: 'Delete',
       cancel: 'Cancel',
       danger: true,

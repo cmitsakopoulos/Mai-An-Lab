@@ -112,7 +112,7 @@ const PAGES = {
     return {
       skip: n ? null : 'Skip',
       content: frame('folder', 'Your music',
-        'Add the folders or drives that hold your music. Their songs join the library, play here, and stream to your other devices.',
+        'Add the folders or drives with your music. It plays here and streams to your other devices.',
         n ? done(n === 1 ? 'One folder added.' : n + ' folders added.') : null,
         el('div', {class: 'btns'}, btn(n ? 'Add another…' : 'Add a folder or drive…', () => addLocation(), n ? 'ghost' : '', 'folder'))),
     };
@@ -161,11 +161,11 @@ const PAGES = {
     main: 'Open System Settings',
     onMain: () => { post('/api/notifications/open'); next(); },
     content: frame('bell', 'Notifications',
-      'Mai An Companion tells you when transfers finish and when something needs you, only as macOS notifications. They are off for it now.'),
+      'Mai An tells you when something needs you, only as macOS notifications. They are off now.'),
   }),
   done: () => ({
     content: frame('check', 'You’re all set',
-      'Everything else, from Soulseek to friends and the household, is explained on the project page.',
+      'The rest is explained on the project page.',
       links()),
   }),
 };

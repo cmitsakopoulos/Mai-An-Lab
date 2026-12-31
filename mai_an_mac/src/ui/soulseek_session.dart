@@ -70,8 +70,8 @@ const busyPhase = st => ['connecting', 'draining'].includes(st?.phase);
 const slskNoVpn = () => !slskSt()?.connected && !busyPhase(slskSt()) &&
   (slskVia() === 'mac' ? SK.hereVpn : SK.vpn) === 'off';
 const noVpnText = () => rpcCan(app.S, 'soulseek.state')
-  ? 'Soulseek only connects through a VPN, and none is on. Turn one on, on the phone or on this computer.'
-  : 'Soulseek only connects through a VPN, and this computer has none on. Turn it on, or connect the phone and use its VPN.';
+  ? 'Soulseek needs a VPN. Turn one on, on the phone or on this computer.'
+  : 'Soulseek needs a VPN. Turn one on here, or connect the phone and use its VPN.';
 export function slskCan(method) {
   // Only what this computer answers: a download here goes to someone else by
   // itself, so it has no soulseek.try_else.
@@ -174,9 +174,9 @@ export async function goOnline({asked = false} = {}) {
     stage('');
     const mac = slskVia() === 'mac';
     const yes = mac
-      ? asked || await confirmPrompt({...ASK, message: 'Connects this computer to the Soulseek network, only through its VPN. It logs out by itself a few minutes after you stop searching, and when its downloads finish.'})
+      ? asked || await confirmPrompt({...ASK, message: 'Connects only through this computer\'s VPN, and logs out by itself when you are done.'})
       : await confirmAction('soulseek.connect', {fallback: {...ASK,
-        message: 'Connects your phone to the Soulseek network. The phone enforces the VPN check and keeps its foreground notification visible.'}});
+        message: 'Connects only through the phone\'s VPN. The phone shows a notification while it is online.'}});
     if (!yes) return {ok: false, why: ''};
     stage('Going online…');
     const st = await withTakeOver(extra => slskCall('soulseek.connect', extra, {timeoutMs: extra.takeOver ? 70000 : 40000}));
@@ -236,7 +236,7 @@ function sheetBody() {
         st.stayOnline && st.stayOnlineUntilMs
           ? 'On until ' + new Date(st.stayOnlineUntilMs).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) + '.'
           : mac ? 'Off: logs out a few minutes after you stop searching, or once its downloads finish.'
-          : 'Off: half a minute after you leave Mai-An on the phone it disconnects, or once the files that are moving finish.',
+          : 'Off: disconnects half a minute after you leave Mai An on the phone, or when its files finish.',
         el('label', {class: 'switch'}, el('input', {type: 'checkbox', checked: !!st.stayOnline, 'aria-label': 'Stay online when I leave', onchange: e => setStayOnline(e.target.checked)}), el('span', {}))) : null,
       mac ? row('Shared folder', shared, btn('Change…', leave('settings/sharing'), 'ghost small')) : shared ? row('Shared folder on the phone', shared) : null,
       slskCan('soulseek.wishlist') ? row('Wishlist', wishes, btn('Open', () => { SK.sheet?.close(); openWishlist(); }, 'ghost small')) : null),

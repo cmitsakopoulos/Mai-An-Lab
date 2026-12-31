@@ -139,9 +139,9 @@ export function editForm(kind, data, {id = null, onState = null} = {}) {
       two(text('disc_no'), text('composer')), item.ids.length > 1 ? numbering() : '');
   }
   node.append(el('p', {class: 'tiny mute edit-foot'}, {
-    song: 'What you type goes to all your devices and into your music files. A cover you choose stays in your library.',
+    song: 'Changes go to all your devices and into your music files. A cover stays in the library.',
     album: 'Changes ' + songs(item.songs) + ', on all your devices and in your music files. A cover you choose stays in your library.',
-    artist: 'A new name goes into your music files. Everything else stays in your library, on all your devices.',
+    artist: 'Only a new name goes into your music files.',
     playlist: 'Changes it on all your devices.',
     songs: 'Changes only the fields you fill in, for all ' + songs((item.ids || []).length) + ', on all your devices and in your music files.',
   }[kind]));

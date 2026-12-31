@@ -201,7 +201,7 @@ function drawFacts() {
       found ? btn('See what was found', openFacts, 'ghost') : null,
       here && d.state === 'review' ? btn('Keep going', () => loadFacts({go: true}), 'primary') : null,
       factsWho(d),
-      el('label', {class: 'switch', title: d.by ? 'Switch it on or off on ' + d.by : 'Looks songs up on MusicBrainz, Deezer and iTunes by name, and fills in what is missing when they agree. Covers and artist pictures come from Deezer and the Cover Art Archive, artists\' genres and countries from MusicBrainz. Music files are not changed.'}, sw, el('span', {}))),
+      el('label', {class: 'switch', title: d.by ? 'Switch it on or off on ' + d.by : 'Looks songs up by name on MusicBrainz, Deezer, iTunes and the Cover Art Archive, and fills in what is missing. Music files are not changed.'}, sw, el('span', {}))),
     here && d.songs ? factsBar(checked, d.songs, 'Songs checked') : null,
     here && d.songs ? el('div', {class: 'facts-sum small'},
       el('span', {}, compact(checked) + ' of ' + compact(d.songs) + ' songs checked' + (d.waiting && d.state !== 'waiting' && d.state !== 'mains' ? ' · ' + lookupTime(d.waiting) + (d.state === 'review' ? ' for the rest' : ' left') : '')),
@@ -1077,7 +1077,7 @@ async function drawLyricsInspector() {
   const rows = ML.data.rows || [];
   const song = rows.find(r => r.id === ML.activeId) || rows[0];
   if (!song) {
-    box.replaceChildren(empty('lyrics', 'No song selected', 'Pick a song from the left list to inspect or sync its SQL lyrics.'));
+    box.replaceChildren(empty('lyrics', 'No song selected', 'Pick a song to see its lyrics.'));
     return;
   }
   ML.activeId = song.id;
@@ -1115,7 +1115,7 @@ async function drawLyricsInspector() {
       audioMsg.textContent = it.from === 'mac' ? 'Playing from this computer (click a timed line to seek)' : 'Streaming from connected phone';
     } else {
       audio.hidden = true;
-      audioMsg.textContent = (it && it.why) || 'Audio preview offline — connect phone or scan folder to play & tap-sync.';
+      audioMsg.textContent = (it && it.why) || 'This song can\'t play now, so its lines can\'t be timed.';
     }
   }).catch(() => {
     if (alive && ML.activeId === sid) { audio.hidden = true; audioMsg.textContent = 'Audio preview unavailable.'; }
@@ -1171,8 +1171,8 @@ async function drawLyricsInspector() {
     if (!parsedLines.length) {
       previewBox.replaceChildren(el('div', {class: 'tiny mute'},
         ta.value.trim()
-          ? 'Plain untimed lyrics — switch to Tap-to-Sync to stamp [mm:ss.xx] timestamps while playing.'
-          : 'No timed lines yet. Fetch from LRCLIB, paste LRC, or use Tap-to-Sync.'));
+          ? 'These lyrics have no times. Use Tap-to-Sync to add them while the song plays.'
+          : 'No timed lines yet. Look them up, paste them, or use Tap-to-Sync.'));
       return;
     }
     previewBox.replaceChildren(...parsedLines.map(ln => {
@@ -1209,7 +1209,7 @@ async function drawLyricsInspector() {
         ? (tapIdx < tapLines.length
             ? 'Next line (' + (tapIdx + 1) + '/' + tapLines.length + '): press Space or Stamp at current playhead'
             : 'All ' + tapLines.length + ' lines timed! Click “Apply timestamps” and Save.')
-        : 'Paste plain lyrics into Edit mode first, then switch to Tap-to-Sync.';
+        : 'Paste the lyrics in Edit first, then use Tap-to-Sync.';
       listWrap.replaceChildren(...tapLines.map((item, i) => el('div', {
         class: 'meta-lrc-line' + (i === tapIdx ? ' cur' : ''),
         style: 'cursor:pointer',

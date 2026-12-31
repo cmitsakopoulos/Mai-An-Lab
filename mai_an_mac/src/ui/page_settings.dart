@@ -145,7 +145,7 @@ function renderLogins(s) {
     return el('div', {class: 'opt', style: 'display:grid;gap:10px' + (i ? '' : ';border-top:0')},
       el('div', {class: 't'}, form.title),
       ...rows,
-      el('div', {class: 'x'}, 'Every phone and Companion in the household uses this login after their next sync.'),
+      el('div', {class: 'x'}, 'All your devices use this login after their next sync.'),
       el('div', {class: 'btns'},
         btn(loginBusy ? 'Saving…' : 'Save', save, 'primary', 'check'),
         btn('Cancel', () => { loginEditing = null; loginsSig = ''; renderLogins(app.S); })));
@@ -169,7 +169,7 @@ function renderSharing(s) {
       el('div', {class: 'btns'}, btn('Change…', chooseShare))),
     el('div', {class: 'opt'},
       el('div', {}, el('div', {class: 't'}, st.shareScanning ? 'Reading the folder…' : st.shareMissing ? 'The folder isn’t there now. Is its drive connected?' : st.shareFiles == null ? 'Not read yet' : sharedText(st.shareFiles) + (st.shareScannedAtMs ? ' · read ' + new Date(st.shareScannedAtMs).toLocaleString([], {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}) : '')),
-        el('div', {class: 'x'}, 'Other Soulseek users can search and download the music in this folder, and only this folder. Share only music you are allowed to. This computer downloads from Soulseek only while it shares something.')),
+        el('div', {class: 'x'}, 'Other Soulseek users can download what is in this folder, and nothing else. Share only music you are allowed to. Downloads need a shared folder.')),
       el('div', {class: 'btns'}, btn('Rescan', async () => {
         try {
           const r = await rpcCall('soulseek.share_rescan', {}, {timeoutMs: 120000, device: 'this'});
@@ -565,7 +565,7 @@ function renderMacBlocks(s) {
     btn('Unpair…', async () => {
       const ok = await confirmPrompt({
         title: 'Unpair every phone and computer?',
-        message: 'Pair one phone or computer again, with the new PIN or a QR code, and your other devices come back by themselves. If you lost a device, forget it first, or it comes back too. Transfers waiting are kept.',
+        message: 'Pair one device again and the others come back by themselves. If you lost a device, forget it first, or it comes back too.',
         confirm: 'Unpair',
         cancel: 'Cancel',
         danger: true,
@@ -648,7 +648,7 @@ function renderRemote(s) {
       el('dl', {class: 'kv', style: 'margin:12px 0'}, el('dt', {}, 'Phone'), phone, el('dt', {}, 'Relay'), using, el('dt', {}, 'Connected to'), home, checkT, check, el('dt', {}, 'This network'), net, el('dt', {}, 'Router'), router, el('dt', {}, 'Remote port (UDP)'), portDd),
       hint,
       el('div', {class: 'btns', style: 'flex-wrap:wrap'}, input, save, back),
-      el('div', {class: 'small mute', style: 'margin-top:8px'}, 'A phone connected now is told before the computer moves. A phone that\'s away and not connected learns the new relay only at its next connection at home or over the cable, or from a new QR code.'));
+      el('div', {class: 'small mute', style: 'margin-top:8px'}, 'A phone that is away and not connected can\'t reach this computer until it is home again, or scans a new QR code.'));
     relayUi = {root, using, home, phone, check, checkT, input, save, back, net, router, portIn, portSave, hint};
     card.replaceChildren(root);
   }
@@ -659,7 +659,7 @@ function renderRemote(s) {
   u.back.hidden = !r.relay;
   // 5.3 direct first: how the link reached the phone, in one plain line.
   const ms = (r.path || '').split(' · ')[1];
-  u.phone.textContent = r.connected && r.dial ? r.dial + (ms ? ' · ' + ms : '') : r.connected ? 'Connected · ' + (r.path || 'connecting') : !r.phone ? 'None set up yet: it sets itself up the first time the phone connects at home or over the cable' : live ? 'Connected at home (' + viaOf(live) + ')' : s.away ? s.away.title + ' · ' + awaySince(s.away).toLowerCase() : 'Not connected';
+  u.phone.textContent = r.connected && r.dial ? r.dial + (ms ? ' · ' + ms : '') : r.connected ? 'Connected · ' + (r.path || 'connecting') : !r.phone ? 'Sets itself up when the phone first connects at home' : live ? 'Connected at home (' + viaOf(live) + ')' : s.away ? s.away.title + ' · ' + awaySince(s.away).toLowerCase() : 'Not connected';
   const c = r.relay_check;
   u.check.textContent = !c ? '' : (c.ok ? 'The relay answers' : c.error || 'The relay doesn\'t answer') + ' · checked ' + hhmm(c.at);
   u.check.style.color = c && !c.ok ? 'var(--bad)' : '';
@@ -683,7 +683,7 @@ function renderRemote(s) {
   const bound = (r.udp_ports || [])[0];
   const lan = (s.ips || [])[0];
   u.hint.textContent = r.port_error ? r.port_error + '. The link uses UDP ' + (bound || 'another port') + ' for now.'
-    : r.kept_apart ? 'This Wi-Fi keeps your phone and this computer apart. Opening a router port doesn\'t help here. For full speed use the USB cable, join the phone\'s hotspot, or switch the phone to mobile data.'
+    : r.kept_apart ? 'This Wi-Fi keeps your devices apart. For full speed, use the USB cable or the phone\'s hotspot.'
     : r.udp_port && r.connected && r.path && r.path.startsWith('relayed') && !(pm && pm.mapped)
       ? 'The phone is on a relay. To let it come straight in from outside, forward UDP port ' + r.udp_port + ' on your router to this computer' + (lan ? ' (' + lan + ')' : '') + '. It can\'t help when your internet provider shares one public address among many homes (carrier NAT): then only IPv6 gets in.'
         + (r.outside_seen ? ' It did come straight in on ' + new Date(r.outside_seen).toLocaleDateString(undefined, {day: 'numeric', month: 'short'}) + '.' : '')
@@ -723,7 +723,7 @@ async function setRelay(url) {
   if (r.phone && !r.connected) {
     const ok = await confirmPrompt({
       title: 'Change relay while phone is away?',
-      message: 'The phone isn\'t connected now, so it can\'t be told. If it\'s away, it won\'t reach this computer until it connects at home or over the cable, or scans a new QR code.',
+      message: 'The phone isn\'t connected. If it\'s away, it can\'t reach this computer until it is home again, or scans a new QR code.',
       confirm: 'Change relay',
       cancel: 'Cancel',
     });

@@ -66,7 +66,7 @@ function draw() {
   const lib = st.library || {};
   if (!lib.tracks && !st.plays) {
     body.replaceChildren(stateBox('empty', 'Nothing here yet',
-      'Once your phone has synced its library with this computer, what you listen to shows up here.'));
+      'What you listen to shows here once your phone has synced.'));
     return;
   }
   if (!st.plays) {

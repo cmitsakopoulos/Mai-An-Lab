@@ -217,11 +217,11 @@ const uiHtml = r'''<!doctype html>
         </div>
         <div id="phoneMaintHost" class="stack">
           <div class="card flat" id="upkeepCard">
-            <div class="head"><div class="ico acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 12-8.5 8.5a2.1 2.1 0 0 1-3-3L12 9"/><path d="M17.6 6.4 20 4l-2-2-2.4 2.4"/><path d="m11 7 6 6 3-3-6-6z"/></svg></div><div><h2>Library upkeep</h2><div class="sub">Rescan folders, clean missing files, review duplicates, and run acoustic analysis on the phone.</div></div><div class="right" id="upkeepRight"></div></div>
+            <div class="head"><div class="ico acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 12-8.5 8.5a2.1 2.1 0 0 1-3-3L12 9"/><path d="M17.6 6.4 20 4l-2-2-2.4 2.4"/><path d="m11 7 6 6 3-3-6-6z"/></svg></div><div><h2>Library upkeep</h2><div class="sub">Rescan, tidy up and analyse the phone's songs.</div></div><div class="right" id="upkeepRight"></div></div>
             <div id="upkeepBody"></div>
           </div>
           <div class="card flat" id="sec-care">
-            <div class="head"><div class="ico blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></div><div><h2>Backup &amp; database</h2><div class="sub">Back up the phone to this computer, and clear its database tables and caches.</div></div><div class="right" id="careRight"></div></div>
+            <div class="head"><div class="ico blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></div><div><h2>Backup &amp; database</h2><div class="sub">Back up the phone here, or clear its library.</div></div><div class="right" id="careRight"></div></div>
             <div id="careBody"></div>
           </div>
         </div>
@@ -235,7 +235,7 @@ const uiHtml = r'''<!doctype html>
     <div class="tg-pane tg-jarvis" id="tgJarvis" hidden>
       <div class="tg-top">
         <span class="tg-av jarvis" id="jarvisAv"></span>
-        <div class="grow"><div class="tg-name">Jarvis</div><div class="tiny mute ell">Your phone's music assistant: plays, queues, searches and looks into your library.</div></div>
+        <div class="grow"><div class="tg-name">Jarvis</div><div class="tiny mute ell">Ask for music, or about your library.</div></div>
         <span class="pill" id="jarvisBadge">Connecting…</span>
         <button class="pill" id="jarvisTts" title="Toggle voice replies on the phone">Phone voice</button>
         <button class="ghost" id="jarvisClear" title="Clear conversation history">Clear</button>
@@ -257,15 +257,15 @@ const uiHtml = r'''<!doctype html>
     </div></div>
     <div class="hub-view" id="hubFriends" hidden>
       <div class="card">
-        <div class="head"><div><h2>Friends</h2><div class="sub">Other households you share song names and playlists with. Music never leaves your household.</div></div><div class="right" id="friRight"></div></div><div id="friBody"></div>
+        <div class="head"><div><h2>Friends</h2><div class="sub">Share song names and playlists. Your music files stay with you.</div></div><div class="right" id="friRight"></div></div><div id="friBody"></div>
       </div>
     </div>
     <div class="hub-view" id="hubParty" hidden>
       <div class="card">
-        <div class="head"><div><h2>Party</h2><div class="sub">Guests in the room add songs to the queue here from their phones. No app needed, and no music leaves this computer.</div></div><div class="right" id="partyRight"></div></div><div id="partyBody"></div>
+        <div class="head"><div><h2>Party</h2><div class="sub">Guests add songs to the queue from their phones. No app needed.</div></div><div class="right" id="partyRight"></div></div><div id="partyBody"></div>
       </div>
       <div class="card" id="partyWithCard" hidden>
-        <div class="head"><div><h2>With friends</h2><div class="sub">Listen along with what friends play, and what they share with you. Song names only: each of you plays your own copy.</div></div></div><div class="hub-side" id="partyWith"></div>
+        <div class="head"><div><h2>With friends</h2><div class="sub">Listen along with friends. Each of you plays your own copy.</div></div></div><div class="hub-side" id="partyWith"></div>
       </div>
     </div>
   </section>
@@ -286,11 +286,11 @@ const uiHtml = r'''<!doctype html>
       <div id="metaBody"></div>
     </div>
     <div id="libReview" hidden>
-      <div class="card"><div class="head"><div><div class="sub">Matches a scan wasn't sure of, and tags a file says differently from the library. Nothing changes until you choose.</div></div><div class="right" id="inboxRight"></div></div><div id="inboxList"></div></div>
+      <div class="card"><div class="head"><div><div class="sub">Where a file and your library disagree. Nothing changes until you choose.</div></div><div class="right" id="inboxRight"></div></div><div id="inboxList"></div></div>
     </div>
     <div class="dev-panel" data-tab="updates" role="tabpanel" hidden>
     <div class="sec" id="sec-updates">
-      <div class="sec-head"><div><h2>Updates</h2><p>New builds of the phone app and the Soulseek engine, offered to the phone. It asks before installing.</p></div><div class="right"></div></div>
+      <div class="sec-head"><div><h2>Updates</h2><p>New versions for the phone. It asks before installing.</p></div><div class="right"></div></div>
     <div id="cuNote"></div>
     <div class="upd-cols"><div class="upd-main">
       <div class="card"><div class="head"><div class="ico acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="3"/><path d="M11 18.5h2"/></svg></div><h2>Mai An app</h2><div class="right" id="updRight"></div></div>
@@ -366,15 +366,15 @@ const uiHtml = r'''<!doctype html>
     <!-- This Mac's own blocks; settings.js moves each into its group. -->
     <div hidden id="setMacBlocks">
       <div class="card" data-block="locations" data-group="library" data-keywords="folder folders drive drives disk volume location locations scan master music library files mac write tags fingerprint chromaprint">
-        <div class="head"><div><h2>Folders and drives</h2><div class="sub">Where the library's songs are. The same song in several places is one song, with a file in each.</div></div><div class="right"><button class="ghost" id="locAdd">Add a folder or drive…</button></div></div><div id="locList"></div><div id="locFoot"></div>
+        <div class="head"><div><h2>Folders and drives</h2><div class="sub">The folders and drives that hold your music.</div></div><div class="right"><button class="ghost" id="locAdd">Add a folder or drive…</button></div></div><div id="locList"></div><div id="locFoot"></div>
       </div>
       <div class="card" data-block="backup" data-group="advanced" data-keywords="backup back up restore snapshot schedule drive copy database catalogue safety">
-        <div class="head"><div><h2>Backup</h2><div class="sub">This computer's library in one folder, on a drive or anywhere you like, and back again.</div></div><div class="right" id="bkRight"></div></div>
+        <div class="head"><div><h2>Backup</h2><div class="sub">A copy of this computer's library, in a folder you choose.</div></div><div class="right" id="bkRight"></div></div>
         <div id="bkBody"></div>
       </div>
       <div class="card" data-block="mcp" data-group="jarvis" data-keywords="mcp claude other apps tools ai assistant model context protocol api automation">
-        <div class="head"><div><h2>Other apps</h2><div class="sub">Let Claude or another MCP client on this computer search your library and fix its details.</div></div><div class="right" id="mcpRight"></div></div>
-        <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Let other apps use the library</div><div class="x">Only apps on this computer you connect. Changes to several songs, or to the phone's, wait for you in Tools → To review.</div></div><span class="switch"><input type="checkbox" id="mcpOn"><span></span></span></label>
+        <div class="head"><div><h2>Other apps</h2><div class="sub">Let Claude or another app on this computer search your library and fix its details.</div></div><div class="right" id="mcpRight"></div></div>
+        <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Let other apps use the library</div><div class="x">Only apps you connect. Bigger changes wait for you in Library → Metadata → To review.</div></div><span class="switch"><input type="checkbox" id="mcpOn"><span></span></span></label>
         <div id="mcpBody"></div>
       </div>
       <div class="card" data-block="sound" data-group="playback" data-keywords="equaliser equalizer eq punch acoustic index dsp preset sound">
@@ -398,15 +398,15 @@ const uiHtml = r'''<!doctype html>
         <details class="fr" id="set-unpair"><summary><div class="thumb bad"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg></div><div class="t"><b>Unpair everything</b><small>Start again with a new PIN</small></div></summary><div class="fr-body" id="dangerCard"></div></details>
       </div>
       <div class="card" data-block="logins" data-group="online" data-keywords="soulseek login logins account accounts password username sign in credentials household">
-        <div class="head"><div><h2>Logins</h2><div class="sub">One Soulseek login for the whole household: set it here or on any phone or computer, and every one uses it. The server only passes it on, sealed.</div></div><div class="right" id="loginsRight"></div></div>
+        <div class="head"><div><h2>Logins</h2><div class="sub">One login for all your devices.</div></div><div class="right" id="loginsRight"></div></div>
         <div id="loginsCard"></div>
       </div>
       <div class="card" data-block="quality" data-group="online" data-keywords="default quality download flac mp3 hi-res hires cd bitrate tier format">
         <div class="head"><h2>Downloads</h2></div>
-        <div class="opt" style="border-top:0"><div><div class="t">Default quality</div><div class="x">Pick one to skip the question on every download. The same on all your devices.</div></div><select id="shQuality" aria-label="Default quality"></select></div>
+        <div class="opt" style="border-top:0"><div><div class="t">Default quality</div><div class="x">Used for every download, on all your devices.</div></div><select id="shQuality" aria-label="Default quality"></select></div>
       </div>
       <div class="card" data-block="sharing" data-group="online" data-keywords="soulseek share shared sharing folder files upload uploads rescan">
-        <div class="head"><div><h2>Soulseek sharing</h2><div class="sub">Everything in this folder is shared while this computer is online on Soulseek. Your phone has its own folder, in its Settings.</div></div></div>
+        <div class="head"><div><h2>Soulseek sharing</h2><div class="sub">Shared while this computer is online on Soulseek. Your phone has its own folder.</div></div></div>
         <div id="sharingCard"></div>
       </div>
       <div class="card" data-block="selfupdate" data-group="updates" data-keywords="update updates upgrade version github release new companion restart">
@@ -421,7 +421,7 @@ const uiHtml = r'''<!doctype html>
       </div>
       <div class="card" data-block="libopen" data-group="look" data-keywords="library sort order date added artist album title default">
         <div class="head"><h2>Library</h2></div>
-        <div class="opt" style="border-top:0"><div><div class="t">Library sort</div><div class="x">How the songs are sorted at first. The same on all your devices.</div></div><select id="shSort" aria-label="Library sort"></select></div>
+        <div class="opt" style="border-top:0"><div><div class="t">Library sort</div><div class="x">How songs are sorted, on all your devices.</div></div><select id="shSort" aria-label="Library sort"></select></div>
       </div>
       <div class="card" data-block="facts" data-group="metadata" data-keywords="metadata fill missing details year genre isrc cover covers musicbrainz lookup tags">
         <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Fill in missing details</div><div class="x" id="factsSay">Looks up what your songs lack, like the year, genre or cover.</div></div><span class="switch"><input type="checkbox" id="factsOn"><span></span></span></label>
@@ -436,7 +436,7 @@ const uiHtml = r'''<!doctype html>
         <div class="opt" style="border-top:0"><div><div class="t">Mai An on your phone</div><div class="x" id="phoneAppSay">This computer can send your phone a new version.</div></div><button class="ghost" id="setOpenUpdates">Open Updates</button></div>
       </div>
       <div class="card" data-block="page" data-group="mac" data-keywords="other devices browser remote page sign in code tablet laptop server web access signed in sessions">
-        <div class="head"><div><h2>Other devices</h2><div class="sub">Open this page in a browser on another computer, tablet or phone.</div></div><div class="right" id="pageRight"></div></div>
+        <div class="head"><div><h2>Other devices</h2><div class="sub">Open Mai An in a browser on another device.</div></div><div class="right" id="pageRight"></div></div>
         <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Open this page to other devices</div><div class="x">Each browser signs in once with a code from here, from the phone, or from <span class="mono">maian page-link</span>.</div></div><span class="switch"><input type="checkbox" id="pageOn"><span></span></span></label>
         <div id="pageBody"></div>
       </div>
@@ -444,7 +444,7 @@ const uiHtml = r'''<!doctype html>
         <div class="head"><div><h2>Background services</h2><div class="sub">Turn off what you don't need. Switches are remembered.</div></div><div class="right" id="svcRight"></div></div><div class="svcs" id="svcs"></div>
       </div>
       <div class="card" data-block="care" data-of="phone" data-group="advanced" data-keywords="database wipe clear index dsp features pca recompute cache artwork preview backup restore maintenance">
-        <div class="head"><div><h2>The phone's database</h2><div class="sub">Clear the phone's library index, DSP features or caches, wipe its database, or back it up to this computer. Your music files are never touched.</div></div><div class="right"><button class="ghost" id="setOpenCare">Open</button></div></div>
+        <div class="head"><div><h2>The phone's database</h2><div class="sub">Back up the phone's library, or clear parts of it. Your music files are never touched.</div></div><div class="right"><button class="ghost" id="setOpenCare">Open</button></div></div>
       </div>
       <div class="card" data-block="diag" data-group="advanced" data-keywords="diagnostics reports errors bugs crash log connections journal activity">
         <div class="head"><div><h2>Diagnostics <span class="count" id="tabDiag"></span></h2><div class="sub">Errors from the phone, past connections, and the log.</div></div><div class="right"><button class="ghost" id="setOpenDiag">Open</button></div></div>

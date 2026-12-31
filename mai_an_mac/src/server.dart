@@ -3732,7 +3732,38 @@ class CompanionServer {
   // ── The household as a graph (5.1 N4) ──
 
   /// Each device's vector as it last pulled from here, by catalogue id.
-  final _pulled = <String, (Map<String, int>, DateTime)>{};
+  /// Kept over a restart, or the sync line forgets when anyone last synced.
+  late final Map<String, (Map<String, int>, DateTime)> _pulled = _readPulled();
+  File get _pulledFile => File('${home.root.path}/last_pulls.json');
+  DateTime _pulledSaved = DateTime(0);
+
+  Map<String, (Map<String, int>, DateTime)> _readPulled() {
+    try {
+      final raw = jsonDecode(_pulledFile.readAsStringSync()) as Map;
+      return {
+        for (final e in raw.entries)
+          '${e.key}': (
+            Map<String, int>.from((e.value as Map)['v'] as Map),
+            DateTime.fromMillisecondsSinceEpoch(e.value['at'] as int),
+          ),
+      };
+    } catch (_) {
+      return {}; // none yet, or not readable: the next pull says it again
+    }
+  }
+
+  void _savePulled() {
+    _pulledSaved = DateTime.now();
+    try {
+      atomicWrite(
+        _pulledFile,
+        jsonEncode({
+          for (final e in _pulled.entries)
+            e.key: {'v': e.value.$1, 'at': e.value.$2.millisecondsSinceEpoch},
+        }),
+      );
+    } catch (_) {} // only what the page says of the last sync
+  }
 
   /// The sync rounds going on, as the graph shows them.
   late final rounds = SyncRounds(onChange: _changed);
@@ -3806,13 +3837,21 @@ class CompanionServer {
   void _notePull(String? uid, String name, Map vector) {
     uid ??= _phoneUid(name);
     if (uid == null) return;
-    _pulled[uid] = (
-      {
-        for (final e in vector.entries)
-          if (e.value is num) '${e.key}': (e.value as num).toInt(),
-      },
-      DateTime.now(),
-    );
+    final seen = {
+      for (final e in vector.entries)
+        if (e.value is num) '${e.key}': (e.value as num).toInt(),
+    };
+    final was = _pulled[uid]?.$1;
+    _pulled[uid] = (seen, DateTime.now());
+    // Pulls come often and mostly say the same.
+    final same =
+        was != null &&
+        was.length == seen.length &&
+        seen.entries.every((e) => was[e.key] == e.value);
+    if (!same ||
+        DateTime.now().difference(_pulledSaved) > const Duration(minutes: 1)) {
+      _savePulled();
+    }
   }
 
   /// The catalogue id of the phone called [name], from its record.
@@ -4729,7 +4768,7 @@ class CompanionServer {
     var any = keys.removeUid(uid);
     any = peers.remove(uid) || any;
     friends.forgetDevice(uid);
-    _pulled.remove(uid);
+    if (_pulled.remove(uid) != null) _savePulled();
     rounds.forget(uid);
     final ids = {'uid:$uid'};
     // A phone paired by QR code before its key said who it is: by its name,

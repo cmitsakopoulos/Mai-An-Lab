@@ -115,7 +115,7 @@ export function renderUpdates(s) {
     fill('updBody', upLine('', onPhone ? 'The phone runs ' + onPhone : 'Not seen on the phone yet', 'Nothing on offer. New builds in the watched folder are offered on their own.'));
     fill('updRight', buildButton(s), btn('Choose APK…', chooseApk, 'ghost'));
   } else {
-    let note = linked(s) ? 'The phone is live: it sees it right away and asks before installing.' : 'The phone sees it on its next check (every 15 s while Mai An is open) and asks before installing.';
+    let note = linked(s) ? 'The phone is live: it sees it right away and asks before installing.' : 'The phone sees it when Mai An is open, and asks before installing.';
     if (st === 'installed') note = ((u.phone && u.phone.device) || 'The phone') + ' runs this build.';
     else if (st === 'declined') note = 'Declined on the phone. Send again to ask once more.';
     else if (st === 'failed') note = 'Install failed: ' + (u.phone.error || 'unknown error');
