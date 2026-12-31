@@ -8,12 +8,14 @@ void main() {
     () async {
       final prefs = <String, Object?>{};
       final k = KeepHere((key) => prefs[key], (key, v) async => prefs[key] = v);
-      // Unset: Independent (What I mark); a set mode is kept.
+      // Unset: Automatic, which keeps what is downloaded, in the suggested
+      // quality; a set mode is kept, and the quality in use with it.
       expect(k.mode, KeepMode.picked);
-      expect(k.choice, SyncChoice.independent);
-      expect(k.format, FormatProfile.original);
+      expect(k.choice, SyncChoice.automatic);
+      expect(k.format, FormatProfile.opus192);
       expect(k.keep, isEmpty);
       await k.setMode(KeepMode.picked);
+      expect(k.format, FormatProfile.opus192);
       expect(prefs[KeepHere.modePref], 'picked');
       // The old Streamed (Only what I add) folds into Independent (5.3 H2).
       await k.setMode(KeepMode.own);
@@ -47,6 +49,42 @@ void main() {
       expect(k.keep, isEmpty);
     },
   );
+
+  test('Automatic: never makes a file here smaller, and forgets old picks', () {
+    final prefs = <String, Object?>{};
+    final k = KeepHere((key) => prefs[key], (key, v) async => prefs[key] = v);
+    // A song this phone downloads itself may be the only lossless one.
+    expect(k.ownFormat, FormatProfile.original);
+    expect(k.qualityPicked, isTrue);
+    return () async {
+      await k.setMode(KeepMode.all);
+      await k.setFormat(FormatProfile.opus256);
+      await k.setSwap(true);
+      expect(k.ownFormat, FormatProfile.opus256);
+      await k.setAutomatic();
+      expect(k.choice, SyncChoice.automatic);
+      expect(k.mode, KeepMode.picked);
+      expect(k.swap, isFalse);
+      expect(k.format, FormatProfile.opus192);
+      // A quality picked by hand ends it, and nothing old comes back with it.
+      await k.setFormat(FormatProfile.original);
+      expect(k.choice, SyncChoice.independent);
+      expect(k.swap, isFalse);
+      expect(k.format, FormatProfile.original);
+    }();
+  });
+
+  test('a phone that picked something keeps what it picked', () {
+    for (final (key, value, choice) in [
+      (KeepHere.modePref, 'picked', SyncChoice.independent),
+      (KeepHere.modePref, 'all', SyncChoice.mirror),
+      (KeepHere.qualityPref, 'original', SyncChoice.independent),
+    ]) {
+      final k = KeepHere.reading((q) => q == key ? value : null);
+      expect(k.choice, choice, reason: '$key $value');
+      expect(k.format, FormatProfile.original, reason: '$key $value');
+    }
+  });
 
   test('Mirror at lower res becomes Mirror in that quality', () {
     final prefs = <String, Object?>{

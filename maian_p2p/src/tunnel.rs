@@ -19,7 +19,7 @@
 //! crypto of our own here.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     net::{IpAddr, SocketAddr},
     sync::{
         Arc, Mutex,
@@ -84,11 +84,19 @@ pub struct Gate {
     /// keys (Friends plan, section 5). Adding a friend never opens the
     /// tunnel.
     pub deny: HashSet<EndpointId>,
+    /// Let in like `allow`, but never the connection [Tunnel::status] tells
+    /// of: the household's other computers, beside its phone (5.3).
+    pub aside: HashSet<EndpointId>,
 }
 
 impl Gate {
     fn admits(&self, id: &EndpointId) -> bool {
-        !self.deny.contains(id) && (self.any || self.allow.contains(id))
+        !self.deny.contains(id) && (self.any || self.allow.contains(id) || self.aside.contains(id))
+    }
+
+    /// Whether `id` is let in beside the phone.
+    fn beside(&self, id: &EndpointId) -> bool {
+        self.aside.contains(id) && !self.allow.contains(id)
     }
 
     /// Whether `id` may reach the pairing socket.
@@ -115,6 +123,8 @@ pub enum Role {
 struct Shared {
     gate: Mutex<Gate>,
     conn: Mutex<Option<Connection>>,
+    /// The connections let in beside it ([Gate::aside]), by their id.
+    beside: Mutex<HashMap<usize, Connection>>,
     connected_since: Mutex<Option<Instant>>,
     last_error: Mutex<Option<String>>,
     streams_total: AtomicU64,
@@ -357,6 +367,14 @@ impl Tunnel {
             *cur = None;
             *self.shared.connected_since.lock().unwrap() = None;
         }
+        drop(cur);
+        self.shared.beside.lock().unwrap().retain(|_, c| {
+            let stays = gate.admits(&c.remote_id());
+            if !stays {
+                c.close(1u32.into(), b"not paired");
+            }
+            stays
+        });
         *self.shared.gate.lock().unwrap() = gate;
         Ok(())
     }
@@ -386,6 +404,7 @@ impl Tunnel {
             "connected_secs": s.connected_since.lock().unwrap().map(|t| t.elapsed().as_secs()),
             "path": path,
             "peer_addrs": s.peer_addrs.lock().unwrap().clone(),
+            "beside": s.beside.lock().unwrap().values().map(|c| json!({ "peer": c.remote_id().to_string(), "path": path_summary(c) })).collect::<Vec<_>>(),
             "connects": s.connects.load(Ordering::Relaxed),
             "streams_open": s.streams_open.load(Ordering::Relaxed),
             "streams_total": s.streams_total.load(Ordering::Relaxed),
@@ -423,6 +442,9 @@ impl Tunnel {
             t.abort();
         }
         if let Some(c) = self.shared.conn.lock().unwrap().take() {
+            c.close(0u32.into(), b"stopped");
+        }
+        for (_, c) in self.shared.beside.lock().unwrap().drain() {
             c.close(0u32.into(), b"stopped");
         }
         self.endpoint.close().await;
@@ -785,9 +807,9 @@ async fn serve(endpoint: Endpoint, target: SocketAddr, s: Arc<Shared>) {
                 Err(e) => return s.error(format!("handshake: {e}")),
             };
             let peer = conn.remote_id();
-            let (admitted, pairing) = {
+            let (admitted, pairing, beside) = {
                 let g = s.gate.lock().unwrap();
-                (g.admits(&peer), g.may_pair(&peer))
+                (g.admits(&peer), g.may_pair(&peer), g.beside(&peer))
             };
             if !admitted && !pairing {
                 s.error(format!("refused unpaired key {}", peer.fmt_short()));
@@ -795,7 +817,9 @@ async fn serve(endpoint: Endpoint, target: SocketAddr, s: Arc<Shared>) {
                 return;
             }
             let mut learned = admitted;
-            if admitted {
+            if beside && admitted {
+                s.beside.lock().unwrap().insert(conn.stable_id(), conn.clone());
+            } else if admitted {
                 current_measured(&s, &conn);
                 tokio::spawn(learn_peer(ep.clone(), conn.clone(), s.clone()));
             } else {
@@ -816,7 +840,7 @@ async fn serve(endpoint: Endpoint, target: SocketAddr, s: Arc<Shared>) {
                             let g = s.gate.lock().unwrap();
                             (g.admits(&peer), if g.may_pair(&peer) { g.pairing } else { None })
                         };
-                        if admitted {
+                        if admitted && !beside {
                             current_measured(&s, &conn);
                             if !learned {
                                 learned = true;
@@ -851,13 +875,14 @@ async fn serve(endpoint: Endpoint, target: SocketAddr, s: Arc<Shared>) {
                         });
                     }
                     Err(e) => {
-                        if admitted || s.gate.lock().unwrap().admits(&peer) {
+                        if !beside && (admitted || s.gate.lock().unwrap().admits(&peer)) {
                             s.error(format!("connection closed: {e}"));
                         }
                         break;
                     }
                 }
             }
+            s.beside.lock().unwrap().remove(&conn.stable_id());
             let mut cur = s.conn.lock().unwrap();
             if cur.as_ref().map(|c| c.stable_id()) == Some(conn.stable_id()) {
                 *cur = None;
@@ -972,6 +997,7 @@ mod tests {
             any: true,
             pairing: Some("127.0.0.1:9".parse().unwrap()),
             deny: [friend].into_iter().collect(),
+            aside: [friend].into_iter().collect(),
         };
         assert!(!g.admits(&friend));
         assert!(!g.may_pair(&friend));
@@ -1070,6 +1096,47 @@ mod tests {
         let kinds: Vec<_> = ev["events"].as_array().unwrap().iter().map(|e| e["kind"].clone()).collect();
         assert!(kinds.contains(&json!("dial.done")), "{kinds:?}");
         assert!(kinds.contains(&json!("path.direct")), "{kinds:?}");
+        p.stop().await;
+        m.stop().await;
+    }
+
+    /// A computer let in beside the phone: both are served at once, the
+    /// status stays the phone's, and dropping the computer cuts only it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_computer_beside_the_phone() {
+        use tokio::io::AsyncReadExt;
+        async fn echoes(t: &Tunnel) -> bool {
+            let Ok(mut tcp) = TcpStream::connect(t.local.unwrap()).await else { return false };
+            if tcp.write_all(b"hello").await.is_err() {
+                return false;
+            }
+            let mut buf = [0u8; 5];
+            matches!(tokio::time::timeout(Duration::from_secs(3), tcp.read_exact(&mut buf)).await, Ok(Ok(_)))
+        }
+        let (pk, ck) = (SecretKey::generate(), SecretKey::generate());
+        let (m, at) = mac(pk.public()).await;
+        let gate = |aside: Vec<EndpointId>| Gate {
+            allow: [pk.public()].into_iter().collect(),
+            aside: aside.into_iter().collect(),
+            ..Gate::default()
+        };
+        m.set(gate(vec![ck.public()])).unwrap();
+        let p = phone(pk.clone(), m.id(), vec![at]).await;
+        assert!(wait_connected(&p, Duration::from_secs(10)).await, "{}", p.status());
+        let c = phone(ck.clone(), m.id(), vec![at]).await;
+        assert!(wait_connected(&c, Duration::from_secs(10)).await, "{}", c.status());
+        assert!(echoes(&c).await && echoes(&p).await && echoes(&c).await);
+        let s = m.status();
+        assert_eq!(s["peer"], pk.public().to_string(), "{s}");
+        assert_eq!(s["beside"][0]["peer"], ck.public().to_string(), "{s}");
+
+        m.set(gate(vec![])).unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!echoes(&c).await);
+        assert!(echoes(&p).await);
+        assert_eq!(m.status()["beside"], json!([]));
+        assert_eq!(m.status()["peer"], pk.public().to_string());
+        c.stop().await;
         p.stop().await;
         m.stop().await;
     }

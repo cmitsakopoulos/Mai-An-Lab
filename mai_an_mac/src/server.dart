@@ -97,6 +97,7 @@ import 'file_check.dart';
 import 'hasher.dart';
 import 'health.dart';
 import 'layout_here.dart';
+import 'db_check.dart';
 import 'device_keys.dart';
 import 'download_credentials.dart';
 import 'download_jobs_page.dart';
@@ -106,6 +107,7 @@ import 'joining.dart';
 import 'page_access.dart';
 import 'own_songs.dart';
 import 'peer_fetch.dart';
+import 'peer_link.dart';
 import 'peers.dart';
 import 'quick_copies.dart';
 import 'self_update.dart';
@@ -1136,6 +1138,15 @@ class CompanionServer {
     away: locations.away,
   );
 
+  /// Whether the library's database is sound, for the health card.
+  late final dbCheck = DbCheck(
+    () => '${home.root.path}/catalogue.db',
+    settings.get,
+    settings.set,
+    onChange: _changed,
+    log: _note,
+  );
+
   /// Backup in one step (4.1, step 3.2).
   late final Backups backups = Backups(
     home,
@@ -1731,6 +1742,7 @@ class CompanionServer {
     ffmpeg!.background,
     deviceName,
     turn: songs.turn,
+    locked: () => role == DeviceRole.server,
   );
 
   Map<String, Object?> convertLibrary(
@@ -2180,6 +2192,13 @@ class CompanionServer {
         if (_factsHere) DeviceCan.factsAble,
         if (_factsHere && facts.on) DeviceCan.facts,
         if (_factsHere && facts.refused) DeviceCan.factsOff,
+        // 5.3: how computers find the server from anywhere. Public keys.
+        if (p2p && role == DeviceRole.server && remote.available) ...{
+          DeviceCan.links,
+          if (remote.relay != null) '${DeviceCan.relayAt}${remote.relay}',
+        },
+        if (p2p && role != DeviceRole.server)
+          if (peerLink.id case final id?) '${DeviceCan.linkAs}$id',
       },
       addrs: addrs,
       remote: remote.available ? remote.id : null,
@@ -2335,7 +2354,36 @@ class CompanionServer {
     },
     libraryCandidates: p2pLibraries,
     deny: () => friends.deniedTunnelKeys,
+    computers: _linkedComputers,
   );
+
+  /// The household's computers this one lets in over the remote link (5.3):
+  /// only as the server, and only those that hold a device key here.
+  Set<String> _linkedComputers() {
+    if (role != DeviceRole.server || !home.catalogueOpen) return const {};
+    final paired = {
+      for (final k in keys.list())
+        if (k['kind'] == 'computer') k['uid'],
+    };
+    return {
+      for (final d in householdDevices(home.catalogue))
+        if (!d.isPhone && paired.contains(d.uid)) ?d.linkKey,
+    };
+  }
+
+  /// A Companion's own way to the server when it isn't on this network.
+  late final PeerLink peerLink = PeerLink(
+    settings: settings,
+    libraryCandidates: () => p2pLibraries ?? P2pHost.defaultCandidates(),
+    log: _note,
+  );
+
+  Future<int?> _linkTo(String uid, List<String> addrs) async {
+    if (!p2p || role == DeviceRole.server || !home.catalogueOpen) return null;
+    final d = deviceRecord(home.catalogue, uid);
+    if (d == null || !d.takesLinks) return null;
+    return peerLink.open(d.remote!, relay: d.relay, addrs: addrs);
+  }
 
   /// Friends (PLAN_FRIENDS F1): this computer's friend key and runtime.
   late final FriendsHost friends = FriendsHost(
@@ -2353,7 +2401,7 @@ class CompanionServer {
       // A message that came or went is on the phone now, not at the next
       // five-second look.
       _pokeOwnChanges();
-      unawaited(remote.refreshDeny());
+      unawaited(remote.refreshGate());
     },
     // Friend notices (Together T5/T6): the phone tells first; this
     // Companion tells only while no phone is in touch, and a server never
@@ -2873,6 +2921,7 @@ class CompanionServer {
     await live.closeAll(why);
     await _stopUsb();
     if (p2p) await remote.stop();
+    if (p2p) await peerLink.close();
     _beacon?.stop();
     _beacon = null;
     await _http?.close(force: true);
@@ -3057,6 +3106,7 @@ class CompanionServer {
     addrsOf: (uid) => home.catalogueOpen
         ? deviceRecord(home.catalogue, uid)?.addrs ?? const []
         : const [],
+    linkTo: _linkTo,
     onPulled: (uid) => _syncAccepted(peers.byUid(uid)?.name ?? '', peer: uid),
     onAdded: (uid) {
       _tookBack(uid, '');
@@ -4574,7 +4624,7 @@ class CompanionServer {
 
   /// Devices the household knows that have no key here and are no computer
   /// this one syncs with: paired with another of its computers, or gone
-  /// quiet. For Settings → Household, where each can be forgotten.
+  /// quiet. For Settings → Devices, where each can be forgotten.
   List<Map<String, Object?>> knownElsewhere() {
     if (!home.catalogueOpen) return const [];
     final paired = keys.list();
@@ -4813,7 +4863,9 @@ class CompanionServer {
     final peer = key?['kind'] == 'computer' ? key!['uid'] as String? : null;
     if (peer != null) {
       // Another computer timing its link here (5.0 C2.1): not a phone.
-      peers.seenAt(peer, req.connectionInfo?.remoteAddress.address ?? '');
+      peers
+        ..seenAt(peer, req.connectionInfo?.remoteAddress.address ?? '')
+        ..heardFrom(peer);
     } else if (ok) {
       _seen(_deviceOf(req), _from(req), req: req);
     }
@@ -6241,6 +6293,11 @@ class CompanionServer {
 
   void _peersWatch() {
     joining.tick();
+    if (p2p) unawaited(remote.refreshGate());
+    // Home again: the link has nothing left to carry.
+    if (peers.all.every((p) => p.via == null) && !joining.busy) {
+      unawaited(peerLink.closeIfIdle());
+    }
     if (peers.all.isEmpty) return;
     peers.tick();
     if (!home.catalogueOpen) return;

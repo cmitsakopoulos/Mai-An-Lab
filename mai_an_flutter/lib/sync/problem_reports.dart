@@ -7,9 +7,9 @@ import 'package:flutter/foundation.dart';
 
 import 'companion_client.dart';
 
-/// Problem reports for the Mac Companion: the user describes a bug, or the
-/// app catches an error on its own; either goes to the Mac with the app's
-/// recent log, where the Companion page lists it.
+/// Errors the app catches, for the Mac Companion: each goes to the Mac with
+/// the app's recent log, where the Companion page lists it. Nothing to do or
+/// see on the phone.
 ///
 /// The log is whatever went through [debugPrint] (the app's own logging),
 /// kept in memory. Caught errors wait in [file] until the Mac is reachable,
@@ -114,23 +114,6 @@ class ProblemReporter extends ChangeNotifier {
       CompanionClient.appHeaders['X-App-Version'] ?? '';
 
   // ── sending ───────────────────────────────────────────────────────────────
-
-  /// The user's own report, with the log. True: the Mac has it; false:
-  /// saved, and it goes when the Mac is next reachable.
-  Future<bool> report(String text) async {
-    pending.add({
-      'kind': 'bug',
-      'text': text.trim(),
-      'at': DateTime.now().millisecondsSinceEpoch,
-      'app_version': _appVersion,
-      'logs': _log.toList(),
-    });
-    _changed();
-    final c = connected?.call();
-    if (c == null) return false;
-    await flush(c);
-    return !pending.any((r) => r['kind'] == 'bug' && r['text'] == text.trim());
-  }
 
   /// Send what's waiting, oldest first; stops at the first failure.
   Future<void> flush(CompanionClient c) async {

@@ -65,6 +65,7 @@ class SettingsSection extends StatelessWidget {
     SettingsAnchor(:final child) => _indentOf(child),
     SettingsTile(leading: _?) => SettingsStyle.iconIndent,
     SettingsPickerTile(leading: _?) => SettingsStyle.iconIndent,
+    SettingsDisclosure(leading: _?) => SettingsStyle.iconIndent,
     SettingsSegmentedTile(leading: _?, inline: true) =>
       SettingsStyle.iconIndent,
     _ => SettingsStyle.hPad,
@@ -78,38 +79,7 @@ class SettingsSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (header != null || headerTrailing != null)
-          Padding(
-            // The ⓘ is taller than the header text; it takes the gap
-            // under the text so the card stays where it was.
-            padding: EdgeInsets.fromLTRB(4, 0, 4, info == null ? 8 : 1),
-            child: Row(
-              children: [
-                if (header != null)
-                  Expanded(
-                    child: Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            header!.toUpperCase(),
-                            style: TextStyle(
-                              color: Theme.of(context).colorScheme.primary,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.6,
-                            ),
-                          ),
-                        ),
-                        if (info != null)
-                          SettingsInfoButton(title: header!, info: info!),
-                      ],
-                    ),
-                  )
-                else
-                  const Spacer(),
-                ?headerTrailing,
-              ],
-            ),
-          ),
+          SettingsHeader(header, info: info, trailing: headerTrailing),
         GlassCard(
           padding: EdgeInsets.zero,
           child: ClipRRect(
@@ -139,6 +109,49 @@ class SettingsSection extends StatelessWidget {
       ],
     );
   }
+}
+
+/// The header over a card, or over several.
+class SettingsHeader extends StatelessWidget {
+  const SettingsHeader(this.header, {super.key, this.info, this.trailing});
+
+  final String? header;
+  final String? info;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    // The ⓘ is taller than the header text; it takes the gap under the text
+    // so the card stays where it was.
+    padding: EdgeInsets.fromLTRB(4, 0, 4, info == null ? 8 : 1),
+    child: Row(
+      children: [
+        if (header != null)
+          Expanded(
+            child: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    header!.toUpperCase(),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.primary,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.6,
+                    ),
+                  ),
+                ),
+                if (info != null)
+                  SettingsInfoButton(title: header!, info: info!),
+              ],
+            ),
+          )
+        else
+          const Spacer(),
+        ?trailing,
+      ],
+    ),
+  );
 }
 
 /// A rounded-square tinted icon, the leading badge of a row.
@@ -842,6 +855,22 @@ class SettingsCustomTile extends StatelessWidget {
   );
 }
 
+/// The rows something opened onto: a shade apart from those around them.
+class SettingsInset extends StatelessWidget {
+  const SettingsInset({super.key, required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => ColoredBox(
+    color: context.tones.bg.withValues(alpha: 0.35),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
+    ),
+  );
+}
+
 /// "More options": a row that opens inline onto rarely touched rows, so a
 /// page shows what most people need first (5.3 fixes W8). It opens on its
 /// own when Settings search lands on one of [anchorIds].
@@ -850,12 +879,20 @@ class SettingsDisclosure extends StatefulWidget {
     super.key,
     this.title = 'More options',
     this.subtitle,
+    this.leading,
+    this.info,
     required this.children,
     this.anchorIds = const [],
   });
 
   final String title;
+
+  /// What is set inside, so it reads without being opened.
   final String? subtitle;
+
+  /// With an icon it is a row like the others, not a quiet "more".
+  final Widget? leading;
+  final String? info;
   final List<Widget> children;
   final List<String> anchorIds;
 
@@ -891,7 +928,11 @@ class _SettingsDisclosureState extends State<SettingsDisclosure> {
             child: SettingsTile(
               title: widget.title,
               subtitle: widget.subtitle,
-              titleColor: context.tones.dim,
+              leading: widget.leading,
+              info: widget.info,
+              titleColor: widget.leading == null
+                  ? context.tones.dim
+                  : context.tones.text,
               trailing: ExpandChevron(
                 expanded: _open,
                 accent: accent,
@@ -904,8 +945,7 @@ class _SettingsDisclosureState extends State<SettingsDisclosure> {
         Reveal(
           child: !_open
               ? null
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+              : SettingsInset(
                   children: [
                     for (final row in widget.children) ...[
                       Divider(

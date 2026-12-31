@@ -1,4 +1,4 @@
-// iPhone wording in Settings → Devices & Sync (5.3): the Connection ⓘ
+// iPhone wording in Settings → Devices & Sync (5.3): the Devices ⓘ
 // names the controls as they are (Add a computer › Type its address) and says
 // how the link reaches the Mac away from home; the Streaming ⓘ says what
 // "metered" means in iOS's own words. Android keeps its texts: this host
@@ -13,6 +13,7 @@ import 'package:mai_an_core/catalogue.dart' show StreamCache;
 import 'package:mai_an_lab/core/progress_notify.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/player/queue_store.dart' show Prefs;
+import 'package:mai_an_lab/settings/keep_sections.dart' show iosMeteredWords;
 import 'package:mai_an_lab/settings/sync_hub.dart';
 import 'package:mai_an_lab/stream/streamer.dart';
 import 'package:mai_an_lab/sync/app_sync_host.dart';
@@ -403,7 +404,7 @@ void main() {
     await m.handleDiscoveredServer({'ip': mac.host, 'port': mac.port});
     await tester.pumpAndSettle();
 
-    // Add a computer › Type its address, as the iPhone's Connection ⓘ says.
+    // Add a computer › Type its address, as the iPhone's Devices ⓘ says.
     await tester.ensureVisible(find.text('Add a computer'));
     await tester.tap(find.text('Add a computer'));
     await tester.pumpAndSettle();
@@ -411,8 +412,8 @@ void main() {
     await tester.tapAt(const Offset(4, 4));
     await tester.pumpAndSettle();
 
-    // Not iOS here: Android's Connection ⓘ, as before.
-    final about = find.bySemanticsLabel('About Connection');
+    // Not iOS here: Android's Devices ⓘ, as before.
+    final about = find.bySemanticsLabel('About Devices');
     await tester.scrollUntilVisible(
       about,
       -200,

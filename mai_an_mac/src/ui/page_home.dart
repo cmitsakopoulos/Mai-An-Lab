@@ -16,6 +16,7 @@ import {coverArt, keptPicture, mosaic} from '/js/covers.js';
 import {renderListening} from '/js/pages/listening.js';
 import {morphKids, morphFill} from '/js/morph.js';
 import {addLocation} from '/js/library_files.js';
+import {renderHealth} from '/js/health.js';
 import {openEdit} from '/js/edit.js';
 import {openSong} from '/js/song.js';
 import {plMenu} from '/js/pages/playlists.js';
@@ -51,6 +52,7 @@ export function renderHome(s) {
   foldersCard(s);
   factsCard(s);
   renderMoving(s);
+  renderHealth(s);
   load(s);
   drawShelves(s);
 }

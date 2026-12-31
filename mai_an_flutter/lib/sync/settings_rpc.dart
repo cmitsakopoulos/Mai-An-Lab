@@ -11,7 +11,7 @@ import '../ui/tokens.dart';
 import 'package:mai_an_core/catalogue.dart' show FormatProfile;
 
 import '../stream/streamer.dart' show StreamMode;
-import 'keep_here.dart' show SyncChoice;
+import 'keep_here.dart' show KeepHere, SyncChoice;
 import 'reachability.dart';
 import 'rpc.dart';
 import 'settings_meta.dart';
@@ -242,7 +242,7 @@ class RemoteSettingsService {
               'type': 'enum',
               'label': 'Sync this phone',
               'help':
-                  'Mirror keeps every song here; Independent keeps what is added here and the songs you mark, and the rest streams.',
+                  'Automatic keeps the songs you download, in a quality that saves space, and streams the rest. Every song keeps the whole library here. Songs I choose lets you pick the quality.',
               'value': s.keepHere.choice.wire,
               'options': [
                 for (final c in SyncChoice.values)
@@ -256,6 +256,7 @@ class RemoteSettingsService {
               'help':
                   'Made from the lossless file as a song comes to the phone; an MP3 or AAC stays as it is.',
               'value': s.keepHere.format.wire,
+              'default': KeepHere.automaticFormat.wire,
               'options': [
                 for (final f in FormatProfile.keepable(iphone: Platform.isIOS))
                   {'value': f.wire, 'label': f.shortLabel},
@@ -278,10 +279,19 @@ class RemoteSettingsService {
               {
                 'key': 'companion.stream_originals_metered',
                 'type': 'bool',
-                'label': 'Stream originals on metered networks',
+                'label': 'Full quality on mobile data',
                 'help':
                     'Off: songs are Optimised on mobile data and metered Wi-Fi.',
                 'value': st.quality.originalsMetered,
+              },
+            if (s.streamer case final st?)
+              {
+                'key': 'companion.play_originals',
+                'type': 'bool',
+                'label': 'Play the original when connected',
+                'help':
+                    'Songs kept here as a small copy play from the lossless file on a computer or server, on Wi-Fi.',
+                'value': st.playOriginals,
               },
             if (!isIPhone && reach != null)
               {
@@ -1018,6 +1028,10 @@ class RemoteSettingsService {
     }
     if (key == 'companion.stream_originals_metered') {
       await sync!.streamer!.setOriginalsMetered(value == true);
+      return;
+    }
+    if (key == 'companion.play_originals') {
+      await sync!.streamer!.setPlayOriginals(value == true);
       return;
     }
     if (key == 'companion.reachable_timer') {

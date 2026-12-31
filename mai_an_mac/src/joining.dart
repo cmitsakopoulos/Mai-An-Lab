@@ -53,6 +53,9 @@ class Joining {
   Future<void>? _asking;
   bool _met = false;
 
+  /// It asks now, perhaps over the remote link.
+  bool get busy => _asking != null;
+
   /// Whether this computer waits for computer [uid] to let it in.
   bool waitsFor(String uid) => _waiting.all.containsKey(uid);
 
@@ -139,26 +142,40 @@ class Joining {
 
   Future<void> _askOne(DeviceRecord d, String key) async {
     for (final a in d.addrs) {
-      try {
-        final (host, port) = parseAddress(a);
-        final said = await peers.ask(host, port, key);
-        if (said['uid'] != d.uid || said['authorized'] != true) continue;
-        // Paired by hand, or forgotten, while it was asked.
-        if (_waiting.all[d.uid] != key) return;
-        _waiting.drop(d.uid);
-        final p = peers.joined(
-          uid: d.uid,
-          name: '${said['name'] ?? d.name}',
-          host: host,
-          port: port,
-          key: key,
-          role: DeviceRole.parse(said['role']),
-        );
-        unawaited(peers.syncOne(p));
-        return;
-      } on PeerError {
-        continue;
-      }
+      if (await _askAt(d, key, a)) return;
+    }
+    // Not on this network: over the remote link, if it takes computers (5.3).
+    // It knows this one's key from the household's records.
+    if (d.addrs.isEmpty) return;
+    final via = await peers.linkTo?.call(d.uid, const []);
+    if (via != null) await _askAt(d, key, d.addrs.first, via: via);
+  }
+
+  /// Asks [d] at [a], or over the link at local port [via]; whether that is
+  /// settled.
+  Future<bool> _askAt(DeviceRecord d, String key, String a, {int? via}) async {
+    try {
+      final (host, port) = parseAddress(a);
+      final said = via == null
+          ? await peers.ask(host, port, key)
+          : await peers.ask('127.0.0.1', via, key);
+      if (said['uid'] != d.uid || said['authorized'] != true) return false;
+      // Paired by hand, or forgotten, while it was asked.
+      if (_waiting.all[d.uid] != key) return true;
+      _waiting.drop(d.uid);
+      final p = peers.joined(
+        uid: d.uid,
+        name: '${said['name'] ?? d.name}',
+        host: host,
+        port: port,
+        key: key,
+        role: DeviceRole.parse(said['role']),
+        via: via,
+      );
+      unawaited(peers.syncOne(p));
+      return true;
+    } on PeerError {
+      return false;
     }
   }
 }

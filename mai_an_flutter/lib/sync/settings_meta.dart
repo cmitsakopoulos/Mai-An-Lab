@@ -25,7 +25,7 @@ const kSettingGroups = [
   'discovery', // Discovery & Metadata
   'jarvis', // Jarvis
   'look', // Look & feel
-  'sync', // Sync & Remote
+  'sync', // Devices & Sync
   'mac', // This Mac (Mac-only rows)
   'system', // Phone system (Android-only)
   'advanced', // Advanced
@@ -100,16 +100,16 @@ const kSettingMeta = <String, SettingMeta>{
     'downloads',
     keywords: ['account', 'sharing'],
   ),
-  // Sync & Remote
+  // Devices & Sync
   'companion.sync': SettingMeta(
     'sync',
-    keywords: ['mirror', 'independent', 'keep', 'storage'],
-    def: 'independent',
+    keywords: ['automatic', 'mirror', 'independent', 'keep', 'storage'],
+    def: 'automatic',
   ),
   'companion.sync_quality': SettingMeta(
     'sync',
     keywords: ['quality', 'format', 'opus', 'aac', 'cd', 'convert', 'smaller'],
-    def: 'original',
+    def: 'opus_192k',
   ),
   'companion.stream_songs': SettingMeta(
     'sync',
@@ -119,6 +119,11 @@ const kSettingMeta = <String, SettingMeta>{
   'companion.stream_originals_metered': SettingMeta(
     'sync',
     keywords: ['stream', 'quality', 'metered', 'mobile data', 'original'],
+    def: false,
+  ),
+  'companion.play_originals': SettingMeta(
+    'sync',
+    keywords: ['original', 'lossless', 'flac', 'quality', 'server', 'mirror'],
     def: false,
   ),
   'companion.reachable_timer': SettingMeta(

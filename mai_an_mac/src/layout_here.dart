@@ -54,7 +54,7 @@ class LibraryLayout {
   String get choice => mode == KeepMode.all ? 'mirror' : 'independent';
 
   static const choices = ['mirror', 'independent'];
-  static const pickOne = 'Pick Mirror or Independent';
+  static const pickOne = 'Pick Every song or Songs I choose';
   static const pickQuality = 'Pick a quality this computer can keep';
 
   /// The quality songs are kept in here (5.2 C7); Original leaves every
@@ -162,6 +162,10 @@ class LibraryLayout {
   /// What the choice comes to (songs, room, a size for each quality), as
   /// of the last round.
   KeepLook look = const KeepLook();
+
+  /// Whether [look] was worked out since the start: until then it says
+  /// nothing, not that there is no music.
+  bool _looked = false;
   bool _filling = false;
   DateTime _last = DateTime(0);
 
@@ -199,8 +203,11 @@ class LibraryLayout {
           ? 0
           : keptAbove(cat, device: dev, kept: area, target: format);
       final (bytes, coming) = (look.bytes, look.coming);
+      final first = !_looked;
+      _looked = true;
       look = keepLook(cat, device: dev, mode: mode, keep: keep, target: format);
-      if ((missing, better, above) != was ||
+      if (first ||
+          (missing, better, above) != was ||
           (look.bytes, look.coming) != (bytes, coming)) {
         onChange?.call();
       }
@@ -235,7 +242,10 @@ class LibraryLayout {
     'missing': missing,
     'better': better,
     'above': above,
-    'look': {...look.toJson()}..remove('swap'),
+    'look': {
+      ...look.toJson(),
+      if (!_looked && mode != KeepMode.own) 'counting': true,
+    }..remove('swap'),
     'waiting': ?fetches.waitingNow,
     'rev': _rev,
   };

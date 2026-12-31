@@ -95,7 +95,9 @@ class _FriendInvitePreviewState extends State<FriendInvitePreview> {
               x['identity']! as String: x,
         };
         final existing = listed[inv.roster.identity];
-        final existingState = existing == null ? null : '${existing['state'] ?? ''}';
+        final existingState = existing == null
+            ? null
+            : '${existing['state'] ?? ''}';
         final existingFailed =
             existingState == 'pendingOut' &&
             existing?['pending_status'] == 'failed';
@@ -184,7 +186,10 @@ class _FriendInvitePreviewState extends State<FriendInvitePreview> {
               'deliver it automatically.',
         );
       } else {
-        notify('Friends', 'Request delivered to $who. Waiting for them to accept.');
+        notify(
+          'Friends',
+          'Request delivered to $who. Waiting for them to accept.',
+        );
       }
     } on FriendActionRefused catch (e) {
       if (mounted) setState(() => _problem = e.message);

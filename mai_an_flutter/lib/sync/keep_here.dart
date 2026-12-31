@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'package:mai_an_core/catalogue.dart'
     show FormatProfile, KeepMode, parseDeviceKeepFormat;
@@ -7,12 +8,22 @@ import 'package:mai_an_core/catalogue.dart'
 /// ([KeepHere.format]). Whether the rest streams, and on mobile data, is
 /// Stream songs alone.
 enum SyncChoice {
-  mirror('mirror', 'Mirror', 'Every song in the library is kept here.'),
+  /// What most phones want, with nothing to pick: the songs downloaded
+  /// here, in the suggested quality; the rest streams.
+  automatic(
+    'automatic',
+    'Automatic',
+    'The songs you download, in a quality that saves space. The rest streams.',
+  ),
+  mirror('mirror', 'Every song', 'The whole library is kept here.'),
   independent(
     'independent',
-    'Independent',
-    'What you add here and the songs you mark. The rest streams.',
+    'Songs I choose',
+    'The songs you download. The rest streams.',
   );
+
+  /// The choices of a computer or a server, which has no Automatic.
+  static const ofComputers = [mirror, independent];
 
   const SyncChoice(this.wire, this.label, this.line);
 
@@ -28,8 +39,8 @@ enum SyncChoice {
 }
 
 /// What this phone keeps of the shared library (5.0 D.3, 5.3 H2): its
-/// [SyncChoice], stored as a keep mode (`all` for Mirror, `picked` for
-/// Independent), the quality songs that come are kept in, and the songs
+/// [SyncChoice], stored as a keep mode (`all` for Every song, `picked` for
+/// Songs I choose) or Automatic, the quality songs that come are kept in, and the songs
 /// marked "Keep on this phone". The quality syncs through the phone's
 /// device record.
 class KeepHere {
@@ -45,31 +56,64 @@ class KeepHere {
   final Future<void> Function(String key, Object? value) _write;
 
   static const modePref = 'library_keep_mode';
+  static const autoPref = 'library_auto';
   static const keepPref = 'library_keep';
   static const qualityPref = 'library_quality';
 
   /// The quality of Mirror at lower res, which is Mirror with a quality now.
   static const _oldFormatPref = 'library_keep_format';
 
-  /// Unset reads as What I mark: Independent is the default. The old Only
-  /// what I add (Streamed) folds into it (5.3 H2): with nothing marked the
-  /// two hold the same.
+  /// Whether what is kept, and in which quality, is left to the app. So it
+  /// is on a phone where neither was ever picked; one that picked keeps what
+  /// it picked. Deletes nothing and swaps nothing.
+  bool get automatic => switch (_read(autoPref)) {
+    'on' => true,
+    'off' => false,
+    _ =>
+      _read(modePref) == null &&
+          _read(qualityPref) == null &&
+          _read(_oldFormatPref) == null,
+  };
+
+  /// Leaves it to the app. What was picked before goes with it: a later
+  /// pick must not bring back Every song, or a swap that was on.
+  Future<void> setAutomatic() async {
+    await _write(swapPref, 'off');
+    await _write(modePref, KeepMode.picked.name);
+    await _write(autoPref, 'on');
+  }
+
+  /// The quality Automatic takes.
+  static FormatProfile get automaticFormat =>
+      FormatProfile.suggested(iphone: Platform.isIOS);
+
+  /// Unset reads as What I mark. The old Only what I add (Streamed) folds
+  /// into it (5.3 H2): with nothing marked the two hold the same.
   KeepMode get mode {
+    if (automatic) return KeepMode.picked;
     final v = _read(modePref);
     final m = v == null ? KeepMode.picked : KeepMode.parse(v);
     return m == KeepMode.own ? KeepMode.picked : m;
   }
 
-  Future<void> setMode(KeepMode m) => _write(modePref, m.name);
+  Future<void> setMode(KeepMode m) async {
+    // The quality in use stays in use.
+    if (automatic) await setFormat(format);
+    await _write(modePref, m.name);
+  }
 
   /// What this device holds (5.3 H2).
-  SyncChoice get choice =>
-      mode == KeepMode.all ? SyncChoice.mirror : SyncChoice.independent;
+  SyncChoice get choice => automatic
+      ? SyncChoice.automatic
+      : mode == KeepMode.all
+      ? SyncChoice.mirror
+      : SyncChoice.independent;
 
   /// The quality the songs that come here are kept in, from their lossless
   /// files; an MP3 or AAC stays as it is. Files here already aren't touched
   /// ([swapPref] does that, when asked).
   FormatProfile get format {
+    if (automatic) return automaticFormat;
     final v = _read(qualityPref);
     if (v is String && v.isNotEmpty) return parseDeviceKeepFormat(v);
     return mode == KeepMode.all
@@ -77,21 +121,32 @@ class KeepHere {
         : FormatProfile.original;
   }
 
-  /// Whether a quality was ever picked here. Until then the first download
-  /// asks: a library of lossless files is ten times the size of its copies.
-  bool get qualityPicked => switch (_read(qualityPref)) {
-    final String v => v.isNotEmpty,
-    _ => false,
-  };
+  /// The quality for a song this phone downloads itself, from Soulseek or a
+  /// shop: under Automatic the file as it is. It may be the only lossless
+  /// one there is, and making it smaller would lose that.
+  FormatProfile get ownFormat => automatic ? FormatProfile.original : format;
 
-  Future<void> setFormat(FormatProfile f) =>
-      _write(qualityPref, parseDeviceKeepFormat(f).wire);
+  /// Whether the quality is settled, by a pick or by Automatic. Until then
+  /// the first download asks: a library of lossless files is ten times the
+  /// size of its copies.
+  bool get qualityPicked =>
+      automatic ||
+      switch (_read(qualityPref)) {
+        final String v => v.isNotEmpty,
+        _ => false,
+      };
+
+  /// Picks a quality; that ends Automatic.
+  Future<void> setFormat(FormatProfile f) async {
+    await _write(qualityPref, parseDeviceKeepFormat(f).wire);
+    await _write(autoPref, 'off');
+  }
 
   static const swapPref = 'library_swap';
 
   /// Whether larger files here give way to copies in [format]. Off until
   /// it is turned on.
-  bool get swap => _read(swapPref) == 'on';
+  bool get swap => !automatic && _read(swapPref) == 'on';
 
   Future<void> setSwap(bool on) => _write(swapPref, on ? 'on' : 'off');
 

@@ -18,6 +18,7 @@ class LibraryConversion {
     this.ffmpeg,
     this.deviceName, {
     this.turn,
+    this.locked,
   });
   final Catalogue catalogue;
   final MacLocations locations;
@@ -26,6 +27,13 @@ class LibraryConversion {
 
   /// Waited for before each song: songs being heard go first (5.3).
   final Future<void> Function()? turn;
+
+  /// Whether this computer keeps its files as they came: the server does.
+  /// Smaller copies are for the devices that play them.
+  final bool Function()? locked;
+  static const lockedSaid =
+      'The server keeps its files as they are. Pick a smaller quality on the '
+      'device that plays them.';
   final _approved = <String, Map<String, _ApprovedCopy>>{};
 
   void clear(String uid) => _approved.remove(uid);
@@ -37,6 +45,7 @@ class LibraryConversion {
     bool confirm = false,
     Set<String> allowLast = const {},
   }) {
+    if (locked?.call() ?? false) throw StateError(lockedSaid);
     final format = FormatProfile.tryParse(quality);
     if (format == null || !FormatProfile.conversionProfiles.contains(format)) {
       throw ArgumentError('Choose a conversion format.');
@@ -110,6 +119,8 @@ class LibraryConversion {
         'confirmation',
         'Confirm the conversion again on this device.',
       );
+    if (locked?.call() ?? false)
+      throw const DownloadFailure('locked', lockedSaid);
     final profile = FormatProfile.tryParse(job.tier)!;
     for (final (i, item) in job.items.indexed) {
       if (turn?.call() case final wait?) {

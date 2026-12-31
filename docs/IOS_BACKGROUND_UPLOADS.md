@@ -29,7 +29,7 @@ path commands for songs they can identify.
 For a personal server, build the matching headless Linux Companion and
 follow the [container guide](../mai_an_mac/docker/README.md). Persist both
 `/data` and `/music`. Pair the iPhone using the server PIN. On the Mac,
-open Settings → Household → Add a computer and enter the server address
+open Settings → Devices & Sync → Add a device and enter the server address
 and PIN. Once the song is in the server library and catalogues have synced,
 the Mac can fetch it from that peer while the phone is asleep. Select the
 Mac again for playback. The server stores files and serves audio ranges.

@@ -905,9 +905,9 @@ function convertCopies(button, paths) {
       if (!check._ok) return;
       const ok = await confirmPrompt({
         title:'Convert ' + nTracks(check.count) + ' to ' + label + '?',
-        message:'Replace the files on this computer after checking each conversion.' +
-          (check.last ? ' This removes the only lossless copy of ' + nTracks(check.last) + '.' : ''),
-        danger:!!check.last, confirm:'Convert',cancel:'Cancel',
+        message:'Each file on this computer is deleted once its smaller copy is made and checked. This can’t be undone.' +
+          (check.last ? '\n\nFor ' + nTracks(check.last) + ' it is the only lossless file: no other device has one.' : ''),
+        danger:true, confirm:'Convert and delete originals',cancel:'Cancel',
       });
       if (!ok) return;
       const result = await post('/api/library/convert',{paths,format,confirm:true,allowLast:check.lastSongs});
@@ -941,6 +941,8 @@ function rowMenu(b, i) {
   const rowsOf = ps => ps.map(p => LB.rows.find(x => x.p === p)).filter(Boolean);
   const hasMac = rowsOf(paths).some(macHas);
   const L = (app.S && app.S.layout) || {};
+  // The server's files stay as they are (LibraryConversion.locked).
+  const converts = (app.S || {}).role !== 'server';
   const mainGenre = !many && t.g ? t.g.split(/[,;/]/)[0].trim() : '';
 
   return [
@@ -979,9 +981,9 @@ function rowMenu(b, i) {
         keepItem(paths, many),
         !many && t.al && L.mode !== 'all' ? {label: 'Download album “' + t.al + '” to this computer', icon: 'folder', title: 'Its songs come here from a device that has them, over Wi-Fi or the cable', run: () => keepAlbumHere(t.al, t.a)} : null,
         '-',
-        hasMac ? {label: 'Convert…', icon: 'file', run: () => convertCopies(b, paths)} : null,
-        !many && t.al ? {label: 'Convert album…', icon: 'disc', run: () => convertGroup(b, {album: t.al, artist: t.aa || t.a})} : null,
-        !many && t.a ? {label: 'Convert artist…', icon: 'user', run: () => convertGroup(b, {artist: (t.by || [t.a])[0]})} : null,
+        hasMac && converts ? {label: 'Convert…', icon: 'file', run: () => convertCopies(b, paths)} : null,
+        !many && t.al && converts ? {label: 'Convert album…', icon: 'disc', run: () => convertGroup(b, {album: t.al, artist: t.aa || t.a})} : null,
+        !many && t.a && converts ? {label: 'Convert artist…', icon: 'user', run: () => convertGroup(b, {artist: (t.by || [t.a])[0]})} : null,
       ],
     },
     '-',

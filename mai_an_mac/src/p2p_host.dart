@@ -37,6 +37,7 @@ class P2pHost {
     this.onRelayChanging,
     this.libraryCandidates,
     this.deny,
+    this.computers,
   });
 
   final Settings settings;
@@ -62,14 +63,26 @@ class P2pHost {
   /// Keys the tunnel refuses even while pairing is open: every friend
   /// device key the household holds (PLAN_FRIENDS section 5).
   final Set<String> Function()? deny;
-  String? _denySent;
 
-  /// The deny list changed: tell a running tunnel.
-  Future<void> refreshDeny() async {
-    final d = _denyList();
-    if (jsonEncode(d) == _denySent || _tunnel == null) return;
+  /// The household's other computers let in beside the phone (5.3), by the
+  /// key each dials with ([PeerLink]). They need their own device key for
+  /// every request, as at home.
+  final Set<String> Function()? computers;
+  String? _gateSent;
+
+  /// Who is refused, or which computers are let in, may have changed: tell
+  /// the tunnel, starting or stopping it when that is what it takes.
+  Future<void> refreshGate() async {
+    if (_lib == null || _http == null || _lists() == _gateSent) return;
     await _serial(_applyGate);
   }
+
+  String _lists() => jsonEncode([_denyList(), _computerList()]);
+
+  List<String> _computerList() => [
+    for (final k in computers?.call() ?? const <String>{})
+      if (RegExp(r'^[0-9a-f]{64}$').hasMatch(k)) k,
+  ]..sort();
 
   List<String> _denyList() =>
       (deny?.call() ?? const <String>{}).toList()..sort();
@@ -454,13 +467,17 @@ class P2pHost {
   Future<void> _applyGate() async {
     final lib = _lib, p = phone, port = _http?.port;
     final pairingPort = _pairingSocket?.port;
+    final aside = _computerList();
     final gate = <String, Object?>{
       'allow': [?p],
       'pairing': pairingPort == null ? null : '127.0.0.1:$pairingPort',
       'deny': _denyList(),
+      'aside': aside,
     };
-    _denySent = jsonEncode(gate['deny']);
-    if (lib == null || port == null || (p == null && pairingPort == null)) {
+    _gateSent = _lists();
+    if (lib == null ||
+        port == null ||
+        (p == null && pairingPort == null && aside.isEmpty)) {
       await _tunnel?.stop();
       _tunnel = null;
       onChange?.call();

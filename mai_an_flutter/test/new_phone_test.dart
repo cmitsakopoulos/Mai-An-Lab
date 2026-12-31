@@ -22,6 +22,7 @@ import 'package:mai_an_lab/stream/streamer.dart';
 import 'package:mai_an_lab/sync/coming.dart';
 import 'package:mai_an_lab/sync/library_sync.dart';
 import 'package:mai_an_lab/sync/link_cost.dart';
+import 'package:mai_an_lab/sync/keep_here.dart';
 import 'package:mai_an_lab/sync/sync_manager.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 
@@ -291,6 +292,15 @@ void main() {
     await t.runAsync(lib.load);
     await settle();
     expect(find.text('Download your library'), findsOneWidget);
+    // Automatic: the quality is settled, so it says how large they come.
+    expect(
+      find.textContaining(RegExp(r'^12 songs · .+ · Opus 192$')),
+      findsOne,
+    );
+    // A phone that chose its songs and no quality is asked, once.
+    await sync.host.savePref(KeepHere.modePref, 'picked');
+    sync.notifyListeners();
+    await settle();
     expect(find.text('12 songs'), findsOneWidget);
     expect(find.text('On this phone'), findsNothing);
     await shot(t, 'new-2-arrived');

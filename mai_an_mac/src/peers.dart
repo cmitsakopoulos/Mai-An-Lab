@@ -24,14 +24,20 @@ class Peer {
     this.role = DeviceRole.companion,
   });
 
-  factory Peer.fromJson(Map<String, Object?> j) => Peer(
-    uid: '${j['uid']}',
-    name: '${j['name'] ?? 'Computer'}',
-    host: '${j['host']}',
-    port: (j['port'] as num?)?.toInt() ?? 8945,
-    key: '${j['key']}',
-    role: DeviceRole.parse(j['role']),
-  );
+  factory Peer.fromJson(Map<String, Object?> j) =>
+      Peer(
+          uid: '${j['uid']}',
+          name: '${j['name'] ?? 'Computer'}',
+          host: '${j['host']}',
+          port: (j['port'] as num?)?.toInt() ?? 8945,
+          key: '${j['key']}',
+          role: DeviceRole.parse(j['role']),
+        )
+        ..linkAddrs = [
+          if (j['link_addrs'] case final List<Object?> l)
+            for (final a in l)
+              if (a is String) a,
+        ];
 
   final String uid;
   String name, host;
@@ -51,6 +57,24 @@ class Peer {
   DateTime? lastSync;
   String? lastError;
 
+  /// The local port of the remote link to it (5.3), while it is reached that
+  /// way and not on this network (not saved).
+  int? via;
+
+  /// Where requests to it go now.
+  (String, int) get at => via == null ? (host, port) : ('127.0.0.1', via!);
+
+  /// Its addresses for the remote link, as it last said them: a dial can go
+  /// straight there.
+  List<String> linkAddrs = const [];
+
+  /// When it last reached this computer. It may be away, where this one
+  /// can't start a round with it; its own rounds go both ways.
+  DateTime? heard;
+  bool get heardNow =>
+      heard != null && DateTime.now().difference(heard!) < Peers.every + _grace;
+  static const _grace = Duration(minutes: 2);
+
   /// It answered that this computer's key is no good there (any more).
   bool refused = false;
   SyncReport? last;
@@ -64,6 +88,7 @@ class Peer {
     'port': port,
     'key': key,
     'role': role.name,
+    if (linkAddrs.isNotEmpty) 'link_addrs': linkAddrs,
   };
 
   /// What the page shows: never the key.
@@ -72,8 +97,16 @@ class Peer {
     'name': name,
     'address': '$host:$port',
     'role': role.name,
-    'synced': lastSync?.millisecondsSinceEpoch,
-    'error': lastError,
+    'synced':
+        (heardNow && (lastSync == null || heard!.isAfter(lastSync!))
+                ? heard
+                : lastSync)
+            ?.millisecondsSinceEpoch,
+    // Its own rounds reach here: that this computer can't call it is no
+    // trouble.
+    'error': heardNow ? null : lastError,
+    if (refused && !heardNow) 'refused': true,
+    if (via != null || (heardNow && lastError != null)) 'away': true,
     'running': running,
     'rtt': rtt,
     'songs': songs,
@@ -103,6 +136,7 @@ class Peers {
     required this.linkProtocol,
     this.myRole,
     this.addrsOf,
+    this.linkTo,
     this.onPulled,
     this.onAdded,
     this.onRefused,
@@ -126,6 +160,11 @@ class Peers {
   /// in the catalogue, 5.0 D2.2): tried when its last address doesn't
   /// answer.
   final List<String> Function(String uid)? addrsOf;
+
+  /// Opens the remote link to computer [uid] (5.3): the local port that leads
+  /// there, or null when it has none or can't be reached.
+  Future<int?> Function(String uid, List<String> addrs)? linkTo;
+
   final Future<void> Function(String uid)? onPulled;
 
   /// A computer was paired from here, before the first round with it.
@@ -262,6 +301,7 @@ class Peers {
     required int port,
     required String key,
     DeviceRole role = DeviceRole.companion,
+    int? via,
   }) {
     log?.call('Household: connected to $name, no PIN needed');
     return _put(
@@ -271,7 +311,7 @@ class Peers {
       port: port,
       key: key,
       role: role,
-    );
+    )..via = via;
   }
 
   /// What the computer at [host]:[port] says of itself to the holder of
@@ -335,6 +375,9 @@ class Peers {
     p.host = host;
     _save();
   }
+
+  /// Computer [uid] just reached this one, from wherever it is.
+  void heardFrom(String uid) => byUid(uid)?.heard = DateTime.now();
 
   // ── rounds ──
 
@@ -401,11 +444,48 @@ class Peers {
     }
   }
 
-  /// [_ping] at [p]'s last address, else at each other address its record
-  /// says (5.0 D2.2): the one that answers becomes its address.
+  /// Finds [p]: on this network, else over the remote link (5.3). At home
+  /// again, requests go straight to it at once.
   Future<void> _pingAnywhere(Peer p) async {
     try {
-      return await _ping(p);
+      await _pingHere(p);
+      p.via = null;
+    } on PeerError {
+      // Another network may have some other computer at that address, so a
+      // refusal there counts only when the link says it too.
+      final port = await linkTo?.call(p.uid, p.linkAddrs);
+      if (port == null) {
+        p.via = null;
+        rethrow;
+      }
+      p.via = port;
+      await _ping(p, '127.0.0.1', port);
+    }
+  }
+
+  final Map<String, Future<bool>> _reaching = {};
+
+  /// [p] stopped answering between two rounds: looks for it once, for
+  /// everything that waits on it. Whether it is somewhere else now.
+  Future<bool> _reach(Peer p) => _reaching[p.uid] ??=
+      () async {
+        final was = p.at;
+        try {
+          await _pingAnywhere(p);
+          return p.at != was;
+        } on PeerError {
+          return false;
+        }
+      }().whenComplete(() {
+        // Not returned: it would wait for itself.
+        _reaching.remove(p.uid);
+      });
+
+  /// [_ping] at [p]'s last address, else at each other address its record
+  /// says (5.0 D2.2): the one that answers becomes its address.
+  Future<void> _pingHere(Peer p) async {
+    try {
+      return await _ping(p, p.host, p.port);
     } on PeerError catch (e) {
       if (e.message == _refused) rethrow;
       final (host, port) = (p.host, p.port);
@@ -421,7 +501,7 @@ class Peers {
           ..host = at.$1
           ..port = at.$2;
         try {
-          await _ping(p);
+          await _ping(p, p.host, p.port);
           log?.call('Household: ${p.name} is at ${at.$1}:${at.$2} now');
           _save();
           return;
@@ -439,9 +519,13 @@ class Peers {
   /// Sets [p]'s role from here (5.0 D2.2). Throws [PeerError] when it
   /// can't be reached or refuses.
   Future<void> setRole(Peer p, DeviceRole role) async {
-    final (status, json) = await _post(p.host, p.port, '/api/v1/role', p.key, {
-      'role': role.name,
-    });
+    final (status, json) = await _post(
+      p.at.$1,
+      p.at.$2,
+      '/api/v1/role',
+      p.key,
+      {'role': role.name},
+    );
     if (status == 401) {
       throw const PeerError(_refused);
     }
@@ -454,9 +538,9 @@ class Peers {
   }
 
   /// Times a ping to [p] and keeps what it says (5.0 C2.1).
-  Future<void> _ping(Peer p) async {
+  Future<void> _ping(Peer p, String host, int port) async {
     final t = Stopwatch()..start();
-    final json = await ask(p.host, p.port, p.key);
+    final json = await ask(host, port, p.key);
     if (json['authorized'] != true) {
       throw const PeerError(_refused);
     }
@@ -468,13 +552,24 @@ class Peers {
       ..os = json['device'] as String?;
     final name = json['name'];
     final role = DeviceRole.parse(json['role']);
+    final links = [
+      if (json['p2p'] case {'addrs': final List<Object?> l})
+        for (final a in l)
+          if (a is String) a,
+    ];
     if ((name is String && name.isNotEmpty && name != p.name) ||
-        role != p.role) {
+        role != p.role ||
+        !_same(p.linkAddrs, links)) {
       if (name is String && name.isNotEmpty) p.name = name;
-      p.role = role;
+      p
+        ..role = role
+        ..linkAddrs = links;
       _save();
     }
   }
+
+  static bool _same(List<String> a, List<String> b) =>
+      a.length == b.length && a.toSet().containsAll(b);
 
   Future<Map<String, Object?>> _syncCall(
     Peer p,
@@ -482,8 +577,8 @@ class Peers {
     Map<String, Object?> body,
   ) async {
     final (status, json) = await _post(
-      p.host,
-      p.port,
+      p.at.$1,
+      p.at.$2,
       '/api/v1/sync/$op',
       p.key,
       body,
@@ -505,7 +600,39 @@ class Peers {
   /// the bytes, the file's whole size and its hash when [p] says it.
   /// Throws [PeerError] when it has no such file or can't be reached.
   /// [onBytes] hears how much is here, first with 0 when [p] starts to send.
+  /// When [p] doesn't answer any more, it is looked for once ([_reach]): a
+  /// laptop that left home goes on over the remote link.
   Future<({List<int> bytes, int total, String? sha})> fetchRange(
+    Peer p, {
+    String? sha,
+    String? loc,
+    String? path,
+    required int start,
+    required int end,
+    String? as,
+    bool background = false,
+    void Function(int got, int of)? onBytes,
+  }) async {
+    Future<({List<int> bytes, int total, String? sha})> get() => _fetchRange(
+      p,
+      sha: sha,
+      loc: loc,
+      path: path,
+      start: start,
+      end: end,
+      as: as,
+      background: background,
+      onBytes: onBytes,
+    );
+    try {
+      return await get();
+    } on PeerError catch (e) {
+      if (!e.linkLost || linkTo == null || !await _reach(p)) rethrow;
+      return get();
+    }
+  }
+
+  Future<({List<int> bytes, int total, String? sha})> _fetchRange(
     Peer p, {
     String? sha,
     String? loc,
@@ -522,8 +649,8 @@ class Peers {
           .getUrl(
             Uri(
               scheme: 'http',
-              host: p.host,
-              port: p.port,
+              host: p.at.$1,
+              port: p.at.$2,
               path: '/api/v1/file',
               queryParameters: {
                 'sha': ?sha,
@@ -616,8 +743,8 @@ class Peers {
           .getUrl(
             Uri(
               scheme: 'http',
-              host: p.host,
-              port: p.port,
+              host: p.at.$1,
+              port: p.at.$2,
               path: '/api/v1/song/file',
               queryParameters: {
                 'uid': songUid,
@@ -747,7 +874,7 @@ class Peers {
     String path,
     Map<String, Object?> body,
   ) async {
-    final (status, json) = await _post(p.host, p.port, path, p.key, body);
+    final (status, json) = await _post(p.at.$1, p.at.$2, path, p.key, body);
     return status == 200 ? json : null;
   }
 
@@ -806,6 +933,8 @@ class Peers {
       return (resp.statusCode, json);
     } on SocketException {
       throw PeerError('Not reachable at $host:$port');
+    } on HttpException {
+      throw PeerError('$host:$port hung up');
     } on TimeoutException {
       throw PeerError('No answer from $host:$port');
     } finally {

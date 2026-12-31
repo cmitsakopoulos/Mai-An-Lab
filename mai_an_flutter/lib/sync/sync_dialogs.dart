@@ -150,7 +150,7 @@ class _PinDialogState extends State<PinDialog> {
                   ? 'Found ${p.name} (${p.via}). Enter its 4-digit PIN; '
                         '“maian pin” on the server shows it.'
                   : 'Found ${p.name} (${p.via}). Enter the 4-digit PIN shown '
-                        'in Settings on your computer (Phone connection).',
+                        'in Settings on your computer (Add a device).',
               style: TextStyle(color: context.tones.dim, fontSize: 13),
             ),
             const SizedBox(height: 12),

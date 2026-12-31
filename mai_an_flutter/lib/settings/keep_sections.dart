@@ -2,19 +2,34 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:mai_an_core/catalogue.dart' show FormatProfile, KeepLook;
+import 'package:mai_an_core/catalogue.dart'
+    show FormatProfile, KeepLook, KeepMode;
 
 import '../convert/transcoder.dart';
 import '../library/free_up.dart';
 import '../library/grey_actions.dart' show sizeLabel;
-import '../sync/keep_here.dart' show SyncChoice;
+import '../library/library_dialogs.dart' show confirmDelete;
+import '../stream/streamer.dart';
+import '../sync/keep_here.dart' show KeepHere, SyncChoice;
 import '../sync/sync_manager.dart';
+import '../ui/reveal.dart';
 import '../ui/tokens.dart';
 import 'settings_kit.dart';
 
-/// What this phone keeps of the library (5.3): how far it is, which songs,
-/// and in which quality. Stream songs, below it on the page, decides alone
-/// whether the rest streams, and on mobile data.
+/// What "metered" covers on iPhone (5.3 stream quality), in the words of
+/// iOS's own settings: what `NWPath` reports as expensive or constrained.
+const iosMeteredWords =
+    'A metered network is mobile data, a Personal Hotspot, or a Wi-Fi in '
+    'Low Data Mode.';
+
+/// The same on Android, as it was.
+const _meteredWords =
+    'A metered network is mobile data, or a Wi-Fi the phone marks '
+    'as metered (a hotspot, a capped plan).';
+
+/// Music on this phone (5.3): how much is here, what it keeps, how the rest
+/// streams. Both are the app's to decide until somebody opens them. Stream
+/// songs alone decides whether the rest streams, and on mobile data.
 class KeepSections extends StatefulWidget {
   const KeepSections({
     super.key,
@@ -69,6 +84,13 @@ class _KeepSectionsState extends State<KeepSections> {
     return '${line[0].toUpperCase()}${line.substring(1)}';
   }
 
+  Future<void> _setQuality(FormatProfile? f) async {
+    if (f == null) return m.setSyncChoice(SyncChoice.automatic);
+    // Picked by name, the one Automatic takes is a pick too.
+    if (m.keepHere.automatic) await m.setSyncChoice(SyncChoice.independent);
+    await m.setKeepFormat(f);
+  }
+
   Future<void> _setSwap(bool on) async {
     final f = m.keepHere.format, look = m.keepLook;
     final n = look?.swap.length ?? 0;
@@ -106,8 +128,8 @@ class _KeepSectionsState extends State<KeepSections> {
     final n = look.swap.length;
     if (n == 0) {
       return look.stays == 0
-          ? 'None here is larger than the quality above'
-          : 'No computer has a lossless file of the larger ones here';
+          ? 'All are small already'
+          : 'The larger ones have no lossless file elsewhere';
     }
     return m.keepHere.swap
         ? '${_songs(n)} to go. On Wi-Fi or the cable, while the battery is '
@@ -115,9 +137,11 @@ class _KeepSectionsState extends State<KeepSections> {
         : '${_songs(n)}, about ${sizeLabel(look.saves)} less';
   }
 
+  /// Every song or not. Automatic is a quality here: it keeps the songs
+  /// downloaded, as Songs I choose does.
   Widget _choice(SyncChoice c) {
-    final keep = m.keepHere, on = c == keep.choice;
-    final marked = keep.keep.length;
+    final all = m.keepHere.choice == SyncChoice.mirror;
+    final on = all == (c == SyncChoice.mirror);
     return Semantics(
       inMutuallyExclusiveGroup: true,
       checked: on,
@@ -131,98 +155,254 @@ class _KeepSectionsState extends State<KeepSections> {
         titleColor: on
             ? Theme.of(context).colorScheme.primary
             : context.tones.text,
-        subtitle: on && c == SyncChoice.independent
-            ? '${c.line} ${marked == 0 ? 'None marked yet.' : '${_songs(marked)} marked.'}'
-            : c.line,
+        subtitle: c.line,
         onTap: on ? null : () => unawaited(m.setSyncChoice(c)),
       ),
     );
   }
 
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: m,
-    builder: (context, _) {
-      final keep = m.keepHere, look = m.keepLook;
-      final format = keep.format;
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (look != null && look.songs > 0) ...[
-            SettingsSection(
-              header: 'On this phone',
-              children: [KeepBar(look, format: format, swap: keep.swap)],
-            ),
-            const SizedBox(height: 26),
-          ],
-          SettingsSection(
-            header: 'What it keeps',
-            info:
-                'Every device sees every song; this is which files this phone '
-                'holds. Mirror holds every song. Independent holds what you '
-                'add here and the songs you download from your other '
-                'devices; the rest streams. Songs come on Wi-Fi or '
-                '${_iphone ? 'with the computer on your Personal Hotspot' : 'the cable'} '
-                'only, never over mobile data.\n\n'
-                'Changing this never deletes a song. Under Independent, Free '
-                'up space does that, and never removes a song you downloaded '
-                'from another device or marked Always keep. '
-                'Whether songs stream, and over mobile data, is Stream songs '
-                'alone. Each device chooses for itself.',
-            children: [
-              for (final c in SyncChoice.values) _choice(c),
-              if (widget.freeUp case final lib?
-                  when keep.choice == SyncChoice.independent)
-                SettingsTile(
-                  leading: const SettingsIcon(Icons.cleaning_services_rounded),
-                  title: 'Free up space',
+  Widget _rule() => Divider(
+    height: 0.5,
+    thickness: 0.5,
+    indent: SettingsStyle.hPad,
+    color: context.tones.borderSubtle,
+  );
+
+  /// [row], and under it what it brings: no line is left where it is gone.
+  Widget _with(Widget row, Widget? more) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      row,
+      Reveal(
+        child: more == null
+            ? null
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [_rule(), more],
+              ),
+      ),
+    ],
+  );
+
+  /// What it keeps, without opening it.
+  String _keepsLine(SyncChoice c, FormatProfile f) => c == SyncChoice.automatic
+      ? 'Automatic: the songs you download'
+      : '${c.label}, ${f.transcodes ? f.shortLabel : 'original files'}';
+
+  Widget _keeps() {
+    final keep = m.keepHere, look = m.keepLook;
+    final format = keep.format;
+    return SettingsDisclosure(
+      key: const ValueKey('keeps'),
+      leading: const SettingsIcon(Icons.download_done_rounded),
+      title: 'What it keeps',
+      subtitle: _keepsLine(keep.choice, format),
+      info:
+          'Every device sees every song; this is which files this phone '
+          'holds. Songs come on Wi-Fi or '
+          '${_iphone ? 'with the computer on your Personal Hotspot' : 'the cable'} '
+          'only, never over mobile data. Changing this never deletes a '
+          'song.\n\n'
+          'Automatic keeps the songs you download from your other devices as '
+          '${KeepHere.automaticFormat.shortLabel}, made from the lossless file '
+          'by the computer that holds it. The computer\'s own file is not '
+          'touched. A song this phone downloads itself stays as it is, and so '
+          'does an MP3 or AAC: converted again it would lose a second time.',
+      children: [
+        _choice(SyncChoice.independent),
+        _choice(SyncChoice.mirror),
+        _with(
+          // Null: Automatic, which goes with the songs one chooses.
+          SettingsPickerTile<FormatProfile?>(
+            leading: const SettingsIcon(Icons.high_quality_rounded),
+            title: 'Quality',
+            subtitle: keep.automatic
+                ? '${format.shortLabel}, to save space'
+                : _qualityLine(format, look),
+            value: keep.automatic ? null : format,
+            options: [
+              if (keep.choice != SyncChoice.mirror)
+                SettingsOption(
+                  null,
+                  'Automatic',
                   subtitle:
-                      'Removes music another device holds the very same file '
-                      'of, the longest unplayed first. Marked songs stay.',
-                  onTap: () => freeUpSpace(
-                    context,
-                    lib,
-                    keep: keep.keep,
-                    release: widget.releasePath,
-                  ),
+                      '${KeepHere.automaticFormat.shortLabel} for what comes '
+                      'from your devices',
+                ),
+              for (final f in FormatProfile.keepable(iphone: _iphone))
+                SettingsOption(
+                  f,
+                  f.shortLabel,
+                  subtitle: _qualityLine(f, look),
                 ),
             ],
+            onChanged: (f) => unawaited(_setQuality(f)),
           ),
-          const SizedBox(height: 26),
-          SettingsSection(
-            header: 'In which quality',
-            info:
-                'A song comes to this phone in this quality, made from its '
-                'lossless file by the computer that holds it. An MP3 or AAC '
-                'comes as it is: converted again it would lose a second '
-                'time.${_iphone ? '' : ' Opus 192 sounds about like AAC 256 and takes a quarter less.'}'
-                '${_iphone ? '' : '\n\nSongs already here stay as they are until you turn on Swap the songs already here. Then each one whose lossless file a computer or your server holds gets a smaller copy, and the larger file goes only once that copy is here whole. The others keep their file.'}',
-            children: [
-              SettingsPickerTile<FormatProfile>(
-                leading: const SettingsIcon(Icons.high_quality_rounded),
-                title: 'Quality',
-                subtitle: _qualityLine(format, look),
-                value: format,
-                options: [
-                  for (final f in FormatProfile.keepable(iphone: _iphone))
-                    SettingsOption(
-                      f,
-                      f.shortLabel,
-                      subtitle: _qualityLine(f, look),
-                    ),
-                ],
-                onChanged: (f) => unawaited(m.setKeepFormat(f)),
-              ),
-              if (format.transcodes && !_iphone)
-                SettingsTile.toggle(
-                  leading: const SettingsIcon(Icons.swap_horiz_rounded),
-                  title: 'Swap the songs already here',
+          keep.automatic || !format.transcodes || _iphone
+              ? null
+              : SettingsTile.toggle(
+                  leading: const SettingsIcon(Icons.compress_rounded),
+                  title: 'Shrink songs already here',
                   subtitle: _swapLine(look),
+                  info:
+                      'Each song here whose lossless file a computer or '
+                      'your server holds gets a smaller copy, and the '
+                      'larger file on this phone goes only once that '
+                      'copy is here whole. The others keep their file.',
                   value: keep.swap,
                   onChanged: (on) => unawaited(_setSwap(on)),
                 ),
-            ],
-          ),
+        ),
+      ],
+    );
+  }
+
+  /// How the rest streams, without opening it.
+  static String _streamLine(SongStreamer st) => switch (st.mode) {
+    StreamMode.off => 'Off: songs must be downloaded first',
+    StreamMode.wifi => 'Automatic: full quality, on Wi-Fi',
+    StreamMode.always when st.quality.originalsMetered =>
+      'Mobile data too, as the original files',
+    StreamMode.always => 'Mobile data too, made smaller there',
+  };
+
+  /// Streaming (5.0 D2.5): whether songs this phone hasn't got play from
+  /// the device that has them, and the cache of what streamed.
+  Widget _streaming(SongStreamer st) => SettingsDisclosure(
+    key: const ValueKey('streaming'),
+    leading: const SettingsIcon(Icons.cloud_queue_rounded),
+    title: 'Streaming',
+    subtitle: _streamLine(st),
+    info:
+        'Songs this phone hasn\'t got play from the computer that has them: '
+        'those have a cloud, and a tap plays them. What streamed is kept for '
+        'a while, so the next play needs no network.\n\n'
+        '${Platform.isIOS ? iosMeteredWords : _meteredWords} On other networks songs '
+        'stream as the original. On a metered one, or when only the relay '
+        'connects the two, they stream Optimised: made smaller by the '
+        'computer, so they start sooner and don\'t pause.\n\n'
+        'Stream songs alone decides whether songs stream over mobile '
+        'data, to this phone and from it to a computer. A song kept whole '
+        'plays even when streaming is off.',
+    children: [
+      _with(
+        SettingsPickerTile<StreamMode>(
+          leading: const SettingsIcon(Icons.wifi_rounded),
+          title: 'Stream songs',
+          subtitle: st.mode.line,
+          value: st.mode,
+          options: [
+            for (final x in StreamMode.values)
+              SettingsOption(x, x.label, subtitle: x.line),
+          ],
+          onChanged: (x) => unawaited(st.setMode(x)),
+        ),
+        // Only then does anything stream there.
+        st.mode != StreamMode.always
+            ? null
+            : SettingsTile.toggle(
+                leading: const SettingsIcon(Icons.signal_cellular_alt_rounded),
+                title: 'Full quality on mobile data',
+                subtitle: st.quality.originalsMetered
+                    ? 'The original files, there too'
+                    : 'Songs are made smaller there',
+                value: st.quality.originalsMetered,
+                onChanged: (on) => unawaited(st.setOriginalsMetered(on)),
+              ),
+      ),
+      if (st.mode != StreamMode.off)
+        SettingsTile.toggle(
+          leading: const SettingsIcon(Icons.graphic_eq_rounded),
+          title: 'Play the original when connected',
+          subtitle: 'In place of the small copy kept here',
+          info:
+              'On, a song this phone keeps as a small copy plays from the '
+              'lossless file your computer or server holds, on Wi-Fi with a '
+              'direct link. Without one, or when it doesn\'t answer at once, '
+              'the copy here plays, so nothing stops working away from home. '
+              'A drive at rest wakes up for it.\n\n'
+              'It starts with the next list you play.',
+          value: st.playOriginals,
+          onChanged: (on) => unawaited(st.setPlayOriginals(on)),
+        ),
+      SettingsPickerTile<int>(
+        leading: const SettingsIcon(Icons.sd_storage_rounded),
+        title: 'Keep at most',
+        subtitle: 'What played longest ago goes first',
+        value: st.limit,
+        options: [
+          for (final b in streamCacheLimits) SettingsOption(b, sizeLabel(b)),
+        ],
+        onChanged: (b) => unawaited(st.setLimit(b)),
+      ),
+      // Asked for once the section is open, not at every redraw.
+      Builder(
+        builder: (context) => FutureBuilder<int>(
+          future: st.usage(),
+          builder: (context, snap) {
+            final used = snap.data;
+            return SettingsTile(
+              leading: const SettingsIcon(Icons.delete_sweep_rounded),
+              title: 'Clear streamed songs',
+              subtitle: switch (used) {
+                null when snap.hasError => 'Usage unavailable',
+                null => 'Checking cache usage…',
+                0 => 'Nothing kept',
+                _ => '${sizeLabel(used)} kept on this phone',
+              },
+              onTap: used == null || used == 0
+                  ? null
+                  : () async {
+                      final ok = await confirmDelete(
+                        context,
+                        title: 'Clear streamed songs?',
+                        message:
+                            'They play from the computer again next time. '
+                            'Your library is not touched.',
+                        confirmLabel: 'Clear',
+                      );
+                      if (ok) await st.clear();
+                    },
+            );
+          },
+        ),
+      ),
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([m, m.streamer]),
+    builder: (context, _) {
+      final keep = m.keepHere, look = m.keepLook;
+      return SettingsSection(
+        header: 'Music on this phone',
+        children: [
+          if (look != null && look.songs > 0)
+            KeepBar(
+              look,
+              format: keep.format,
+              swap: keep.swap,
+              automatic: keep.automatic,
+            ),
+          _keeps(),
+          if (m.streamer case final st?) _streaming(st),
+          // Under Every song, what went would come back.
+          if (widget.freeUp case final lib? when keep.mode == KeepMode.picked)
+            SettingsTile.nav(
+              leading: const SettingsIcon(Icons.cleaning_services_rounded),
+              title: 'Free up space',
+              info:
+                  'Removes music another device holds the very same file of, '
+                  'the longest unplayed first. Songs you downloaded from '
+                  'another device or marked Always keep stay.',
+              onTap: () => freeUpSpace(
+                context,
+                lib,
+                keep: keep.keep,
+                release: widget.releasePath,
+              ),
+            ),
         ],
       );
     },
@@ -236,6 +416,7 @@ class KeepBar extends StatelessWidget {
     super.key,
     required this.format,
     this.swap = false,
+    this.automatic = false,
   });
   final KeepLook look;
   final FormatProfile format;
@@ -243,23 +424,35 @@ class KeepBar extends StatelessWidget {
   /// Whether the larger files here are being swapped.
   final bool swap;
 
+  /// Under Automatic a larger file is nothing to put right: here is here.
+  final bool automatic;
+
   @override
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
     final dim = context.tones.dim, text = context.tones.text;
+    final here = automatic
+        ? look.done + look.swap.length + look.stays
+        : look.done;
     final parts = [
-      (accent, format.transcodes ? 'Here, as chosen' : 'Here', look.done),
+      (
+        accent,
+        format.transcodes && !automatic ? 'Here, as chosen' : 'Here',
+        here,
+      ),
       (accent.withValues(alpha: .35), 'Still to come', look.coming),
-      (
-        context.warning.withValues(alpha: .7),
-        swap ? 'Still to make smaller' : 'Larger than chosen',
-        look.swap.length,
-      ),
-      (
-        dim.withValues(alpha: .5),
-        'No lossless file: stays as it is',
-        look.stays,
-      ),
+      if (!automatic)
+        (
+          context.warning.withValues(alpha: .7),
+          swap ? 'Still to make smaller' : 'Larger than chosen',
+          look.swap.length,
+        ),
+      if (!automatic)
+        (
+          dim.withValues(alpha: .5),
+          'No lossless file: stays as it is',
+          look.stays,
+        ),
     ].where((p) => p.$3 > 0).toList();
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
@@ -281,9 +474,9 @@ class KeepBar extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  look.done == look.songs
-                      ? 'All ${_songs(look.songs)}'
-                      : '${_count(look.done)} of ${_songs(look.songs)}',
+                  here >= look.songs
+                      ? _songs(look.songs)
+                      : '${_count(here)} of ${_songs(look.songs)}',
                   style: TextStyle(
                     color: accent,
                     fontSize: 14,
@@ -310,8 +503,15 @@ class KeepBar extends StatelessWidget {
                 ),
               ),
             ),
-            if (parts.length > 1) const SizedBox(height: 4),
-            if (parts.length > 1)
+            if (automatic && look.coming > 0) ...[
+              const SizedBox(height: 8),
+              Text(
+                '${_songs(look.coming)} still to come',
+                style: SettingsStyle.subtitle(context),
+              ),
+            ],
+            if (parts.length > 1 && !automatic) const SizedBox(height: 4),
+            if (parts.length > 1 && !automatic)
               for (final (color, label, n) in parts)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),

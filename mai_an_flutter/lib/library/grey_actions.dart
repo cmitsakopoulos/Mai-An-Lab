@@ -343,8 +343,15 @@ Future<void> playCopy(
   required void Function(String) say,
 }) async {
   if (c.copy.here && c.copy.path == player.currentPath) {
-    sync?.streamer?.unpin();
-    player.playCurrentFrom(null);
+    final st = sync?.streamer, own = c.copy.path;
+    final other = st?.playsOriginal(own) ?? false;
+    st?.unpin();
+    if (other) {
+      st!
+        ..askOwn(own)
+        ..endOriginal(own);
+    }
+    player.playCurrentFrom(null, again: other);
     return;
   }
   final streamer = sync?.streamer;

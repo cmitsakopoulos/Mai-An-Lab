@@ -37,6 +37,17 @@ abstract final class DeviceCan {
   /// H2, `Introductions`), without its own PIN. Computers only.
   static const joins = 'joins';
 
+  /// It lets the household's computers in over the remote link (5.3): said by
+  /// the server, whose [DeviceRecord.remote] is the key to dial.
+  static const links = 'links';
+
+  /// `link:<key>`: the public key a computer dials with. Here and not in a
+  /// column of its own, so that every version passes it on.
+  static const linkAs = 'link:';
+
+  /// `relay:<url>`: the server's own relay, when it doesn't use n0's.
+  static const relayAt = 'relay:';
+
   /// The covers its music files have are in the library (5.3): what is still
   /// missing may be looked up online. [sayWhoIAm] says it by itself.
   static const covers = 'covers';
@@ -113,6 +124,23 @@ class DeviceRecord {
   final FormatProfile keepFormat;
 
   bool get isPhone => role == DeviceRole.phone;
+
+  /// Whether another computer may reach it over the remote link.
+  bool get takesLinks => remote != null && can.contains(DeviceCan.links);
+
+  /// The public key it dials the server with, and the server's own relay.
+  String? get linkKey => _after(DeviceCan.linkAs);
+  String? get relay => _after(DeviceCan.relayAt);
+
+  String? _after(String word) {
+    for (final c in can) {
+      if (c.startsWith(word) && c.length > word.length) {
+        return c.substring(word.length);
+      }
+    }
+    return null;
+  }
+
   bool get plays => role.plays && can.contains(DeviceCan.play);
 
   Map<String, Object?> toJson() => {

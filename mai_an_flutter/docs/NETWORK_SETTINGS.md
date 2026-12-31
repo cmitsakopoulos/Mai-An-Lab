@@ -38,7 +38,7 @@ while nothing happens. No phone build is made for this alone.
    quality; Free up space.
 4. **Streaming**: Stream songs first, then mobile data, then what is kept.
 5. **When Mai An is closed**: Stay reachable; its limits only while it is on.
-6. **Analysis on the computer** and **Report a problem** last.
+6. **Analysis on the computer** last.
 
 ## Stages
 

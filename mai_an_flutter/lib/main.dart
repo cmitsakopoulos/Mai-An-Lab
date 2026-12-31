@@ -176,7 +176,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   SoulseekLegal.register();
   P2pLegal.register();
   final dataDir = await resolveDataDir();
-  // The app's log and caught errors, for "Report a problem" (to the Mac).
+  // The app's log and caught errors, for the Companion page's Diagnostics.
   final reporter = ProblemReporter(
     file: File('$dataDir${Platform.pathSeparator}problem_reports.json'),
   )..install();
@@ -270,9 +270,9 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   // the Mac side is ported (phase 8).
   final syncPrefs = Prefs(dataDir);
   await syncPrefs.load();
-  // The quality this phone keeps songs in (5.3).
+  // The quality for what this phone downloads itself (5.3).
   FormatProfile currentDeviceFormat() =>
-      KeepHere.reading((k) => syncPrefs[k]).format;
+      KeepHere.reading((k) => syncPrefs[k]).ownFormat;
   final iphoneSharingReady = Completer<IPhoneSharing?>();
   Future<void> recordDownloadBeforeFile(List<String> paths) async {
     final sharing = await iphoneSharingReady.future;
@@ -867,6 +867,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     ..onRelayOnly = ((m) =>
         notify('Streaming', m, kind: NoticeKind.done, key: 'streaming:relay'))
     ..route = (() => sync.routeWords)
+    ..songAt = ((path) async => library.repository?.songUidAt(path))
     ..waitLink = sync.whenConnected
     ..onLinkWait = _snackAs('Sync');
   // Keep on this phone from the cache (5.0 D2.8).
@@ -1514,6 +1515,13 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
 void joinStreams(PlayerController p, SongStreamer streamer, {bool? iphone}) {
   if (p.backend case final AudioPlayerHandler h) {
     h.streamSource = (uid, item) => SongAudioSource(streamer, uid, tag: item);
+    h.fileSource = (path, item) {
+      if (streamer.playOriginals && OriginalFirstSource.suits(path)) {
+        return OriginalFirstSource(streamer, path, tag: item);
+      }
+      streamer.endOriginal(path);
+      return null;
+    };
     h.streamAhead = (uid) => unawaited(streamer.prefetch(uid));
     if (iphone ?? Platform.isIOS) h.sought = p.sought;
     p.liveBitrate = h.currentBitrate;

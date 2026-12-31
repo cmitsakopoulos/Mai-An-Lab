@@ -13,6 +13,17 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Added
 
+- **Your Companion reaches your server from anywhere.** Away from home it goes on
+  syncing and streaming over an encrypted link, as the phone does, and goes
+  straight to the server again when it is back. Nothing to set up: a computer
+  that was never on the server's network only has to be paired with your phone,
+  which introduces them. Both computers need this version.
+  *(Untested between two networks.)*
+- **Play the original when connected** (phone, off by default). A song the phone
+  holds a smaller copy of plays the server's file instead, on Wi-Fi, and goes on
+  with the phone's own when the connection drops. *(Untested on devices.)*
+- **Library health** (Companion): whether every device is up to date, the
+  database is sound and backed up, and what needs a look.
 - **Hold and swipe to pick many songs** (phone). Hold a song and keep moving up
   or down: every song you pass is ticked, and moving back lets go of it. At the
   edge the list goes on by itself. Held and let go, a song still opens its menu.
@@ -515,6 +526,12 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Changed
 
+- **Devices & Sync is one simple page**, the same on the phone and the computer:
+  your devices, with a green icon when connected and a red cross when the server
+  is lost; the music kept here; and the rest under More. Each row opens to its
+  settings. What a device keeps is **Every song** or **Songs I choose**, and the
+  phone can pick the quality by itself. A server is optional and nothing is
+  switched off without one.
 - **Songs on your computer are songs like any other** (phone). They are no
   longer grey: they have a cloud where the format was, and a tap plays them,
   with the rest of the list after them. Shuffle, Play on an album, and playlists
@@ -1064,6 +1081,8 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Removed
 
+- **Report a problem** (phone). It only ever reached a page on your own computer.
+  Errors the phone catches still land there by themselves, under Diagnostics.
 - **The older ways of looking artists up**, now that missing details fill
   themselves in: *Sync* with MusicBrainz, AI research (also Jarvis's), the
   pass at every start with its setting, the phone's own artist picture

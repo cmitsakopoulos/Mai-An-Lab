@@ -166,15 +166,17 @@ class PlayerController extends ChangeNotifier {
   /// (shuffled or not) and what the computer shows. Only where the sound
   /// comes from changes: [streamUid] streams the song (the streamer's pin
   /// says which copy), null plays the row's own file again. A streamed row
-  /// always streams; its source is made again, for the new pin. False when
-  /// nothing is playing.
-  bool playCurrentFrom(String? streamUid) {
+  /// always streams; its source is made again, for the new pin. [again]: so
+  /// is that of the row's own file. False when nothing is playing.
+  bool playCurrentFrom(String? streamUid, {bool again = false}) {
     final cur = queue.current;
     if (cur == null) return false;
     final i = queue.currentIndex;
     final streamed = streamedSong(cur.path) != null;
     final from = streamed ? null : streamUid;
-    if (!streamed && from == null && cur.playFrom == null) return true;
+    if (!again && !streamed && from == null && cur.playFrom == null) {
+      return true;
+    }
     final row = from == cur.playFrom
         ? cur
         : QueueEntry({

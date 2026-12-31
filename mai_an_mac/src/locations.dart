@@ -139,6 +139,12 @@ class MacLocations {
   /// listed, and nothing is written or deleted there.
   bool away(int id) => folderAway(_cat.db, id, mount: _mountOf(id));
 
+  /// Whether a drive with music of this computer is away.
+  bool get anyAway => [
+    for (final l in _cat.locations())
+      if (l['kind'] != 'phone' && l['root'] != null) l['id'] as int,
+  ].any(away);
+
   /// Whether nothing may be saved or deleted in the folder [path] now: the
   /// drive with the library's folder that holds it is away.
   bool awayAt(String path) {

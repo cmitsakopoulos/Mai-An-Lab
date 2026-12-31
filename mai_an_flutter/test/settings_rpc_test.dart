@@ -389,10 +389,10 @@ research_mode = "hybrid"
         for (final f in (sec as Map)['fields'] as List) f as Map,
     ];
     final choice = fields.firstWhere((f) => f['key'] == 'companion.sync');
-    expect(choice['value'], 'independent');
+    expect(choice['value'], 'automatic');
     expect(
       [for (final o in choice['options'] as List) (o as Map)['value']],
-      ['mirror', 'independent'],
+      ['automatic', 'mirror', 'independent'],
     );
     var rev = data['rev'] as int;
 
@@ -408,6 +408,9 @@ research_mode = "hybrid"
 
     await set('companion.sync', 'mirror');
     expect(sync.keepHere.choice, SyncChoice.mirror);
+    // The quality in use stays in use.
+    expect(sync.keepHere.format, FormatProfile.opus192);
+    await set('companion.sync_quality', 'original');
     expect(sync.keepHere.format, FormatProfile.original);
     await set('companion.sync_quality', 'opus_192k');
     expect(sync.keepHere.format, FormatProfile.opus192);
@@ -510,6 +513,7 @@ research_mode = "hybrid"
         // Only with a streamer, which this test doesn't build.
         'companion.stream_songs',
         'companion.stream_originals_metered',
+        'companion.play_originals',
       });
 
       // A fresh install's values are the advertised defaults.

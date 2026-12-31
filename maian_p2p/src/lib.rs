@@ -42,6 +42,8 @@
 //!
 //! A serving tunnel's gate may also list `"deny": [ids]`: keys refused even
 //! while pairing is open (friends' device keys).
+//! `"aside": [ids]`: the household's other computers, let in beside the phone;
+//! the status stays the phone's and lists them under `beside`.
 //!
 //! `config` for the phone: `{"secret": hex, "dial": "<mac id>", "listen":
 //! "127.0.0.1:0", "addrs": ["ip:port", …]}`: `addrs` are the Mac's own
@@ -258,12 +260,11 @@ pub fn parse_gate(v: &Value) -> Result<Gate, String> {
             Some(a)
         }
     };
-    let deny = v["deny"]
-        .as_array()
-        .map(|a| a.iter().filter_map(|x| x.as_str()).map(parse_id).collect::<Result<_, _>>())
-        .transpose()?
-        .unwrap_or_default();
-    Ok(Gate { allow, any, pairing, deny })
+    let keys = |k: &str| -> Result<_, String> {
+        let list = v[k].as_array().into_iter().flatten();
+        list.filter_map(|x| x.as_str()).map(parse_id).collect()
+    };
+    Ok(Gate { allow, any, pairing, deny: keys("deny")?, aside: keys("aside")? })
 }
 
 /// The friend endpoint's gate: `{"allow": [ids], "open": bool}`.

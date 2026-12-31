@@ -1,11 +1,9 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show DeviceRecord, DeviceRole, StreamQuality, SyncStep;
+    show DeviceRecord, DeviceRole, SyncStep;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/notify.dart';
@@ -16,20 +14,19 @@ import '../sync/known_computers.dart';
 import '../sync/link_cost.dart';
 import '../sync/offload_library.dart';
 import '../sync/p2p_link.dart' show P2pLib;
-import '../sync/problem_reports.dart';
 import '../sync/qr_scan_page.dart';
 import '../sync/reachability.dart';
 import '../sync/server_setup.dart' show NearbyComputer;
 import '../sync/server_setup_sheet.dart';
 import '../sync/state_bundles.dart';
-import '../stream/streamer.dart';
 import '../sync/sync_manager.dart';
 import '../library/free_up.dart';
-import '../library/grey_actions.dart' show sizeLabel;
 import '../library/library_dialogs.dart' show confirmDelete;
 import '../network/forget_device.dart';
 import '../ui/anchored_menu.dart';
+import '../ui/reveal.dart';
 import '../ui/tokens.dart';
+import 'device_card.dart';
 import 'keep_sections.dart';
 import 'settings_kit.dart';
 import 'settings_page.dart';
@@ -45,20 +42,9 @@ const iosConnectionInfo =
     'background the link stays while music plays; opening Mai An brings it '
     'back.';
 
-/// What "metered" covers on iPhone (5.3 stream quality), in the words of
-/// iOS's own settings: what `NWPath` reports as expensive or constrained.
-const iosMeteredWords =
-    'A metered network is mobile data, a Personal Hotspot, or a Wi-Fi in '
-    'Low Data Mode.';
-
-/// The same on Android, as it was.
-const _meteredWords =
-    'A metered network is mobile data, or a Wi-Fi the phone marks '
-    'as metered (a hotspot, a capped plan).';
-
-/// Settings → Devices & Sync: the computer in use and its switch, the
-/// household's devices with a menu each, what this phone holds, streaming,
-/// Stay reachable, analysis on the computer, and reporting a problem
+/// Settings → Devices & Sync, in three parts: the household's devices, a
+/// card each with its options inside; the music on this phone, which looks
+/// after itself until it is opened; and what is rarely needed
 /// (docs/NETWORK_SETTINGS.md).
 class SyncHubGroup extends StatefulWidget {
   const SyncHubGroup({
@@ -198,22 +184,6 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     } finally {
       if (mounted) setState(() => _openingPage = false);
     }
-  }
-
-  Future<void> _reportProblem(ProblemReporter reporter) async {
-    final text = await showDialog<String>(
-      context: context,
-      builder: (context) => const _ReportDialog(),
-    );
-    if (text == null || text.trim().isEmpty || !mounted) return;
-    final sent = await reporter.report(text);
-    if (!mounted) return;
-    _snack(
-      sent
-          ? 'Sent to your computer'
-          : 'Saved: it goes to your computer when it connects',
-      icon: sent ? SyncIcon.check : SyncIcon.upload,
-    );
   }
 
   /// `_refresh_pending_transfers`: the manager keeps the count.
@@ -459,218 +429,123 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final accent = Theme.of(context).colorScheme.primary;
-    final connection = SettingsSection(
-      header: 'Connection',
-      info: Platform.isIOS
-          ? iosConnectionInfo
-          : 'Finds your computer by itself: over USB, Wi-Fi or a hotspot at '
-                'home, and from anywhere when you are away. While Mai '
-                'An is open the link stays. In the background it stays while '
-                'something moves, a song streams or Stay reachable is on, '
-                'and at home while music plays. Otherwise it pauses to save '
-                'battery; opening Mai An, or the Companion, brings it back.',
-      children: [
-        SettingsAnchor(id: 'companion.sync', child: _statusTile()),
-        ?_awayTile(),
-        ?_setupTile(),
-        ?_relayTile(),
-        ?_waitingTile(),
-        if (widget.openSoulseekLab != null)
-          SettingsTile(
-            leading: const SettingsIcon(Icons.library_music),
-            title: 'Soulseek via Companion',
-            onTap: widget.openSoulseekLab,
-          ),
-      ],
-    );
+  Widget build(BuildContext context) => GroupBody(
+    spacing: 26,
+    children: [
+      _devicesSection(),
+      if (_hasComputer)
+        KeepSections(
+          manager: m,
+          freeUp: widget.freeUp,
+          releasePath: widget.releasePath,
+        ),
+      ?_moreSection(),
+    ],
+  );
 
-    final offload = SettingsAnchor(
-      id: 'companion.offload',
-      child: SettingsSection(
-        header: 'Analysis on the computer',
-        info:
-            'Auto-Play, mixes and the roadmap need each song’s tempo, key and '
-            'sound. Your computer works them out many times faster than this '
-            'phone, and spares its battery.',
-        children: [
-          SettingsTile.action(
-            key: const ValueKey('offload'),
-            leading: SettingsIcon(Icons.bolt_rounded, color: context.warning),
-            title: 'Analyse now',
-            subtitle: _dspText,
-            // Never while one runs (a second would race it), nor once the
-            // count says every track is analysed.
-            onTap: _live && !_offloading && _missing != 0 ? startOffload : null,
-          ),
-          if (_offload case final o?)
-            SettingsAnchor(
-              id: 'companion.auto_offload',
-              child: SettingsTile.toggle(
-                switchKey: const ValueKey('auto-offload-switch'),
-                title: 'Analyse on the computer automatically',
-                subtitle:
-                    'While charging, with Mai An open or playing and the computer '
-                    'connected',
-                value: o.autoEnabled,
-                onChanged: (v) => unawaited(o.setAuto(v)),
-              ),
-            ),
-          if (_offloading) ...[
-            SettingsCustomTile(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(2),
-                    child: LinearProgressIndicator(
-                      value: _offload?.progress ?? 0,
-                      minHeight: 4,
-                      color: accent,
-                      backgroundColor: context.tones.surface2,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    _offload?.detail ?? '',
-                    style: SettingsStyle.subtitle(context),
-                  ),
-                ],
-              ),
-            ),
-            SettingsTile.action(
-              title: 'Cancel',
-              destructive: true,
-              onTap: _cancelOffloadTap,
-            ),
-          ],
-        ],
-      ),
-    );
+  /// Whether there is another device to share with. Without one, what is
+  /// only about sharing isn't shown; the app does all the rest.
+  bool get _hasComputer =>
+      m.isPaired || m.isConnected || m.known.all.isNotEmpty;
 
+  /// What is rarely needed, or looks after itself.
+  Widget? _moreSection() {
     final reach = m.reachability;
-    final reachable = reach == null
+    final rows = [
+      if (reach != null && (_hasComputer || reach.on))
+        ListenableBuilder(
+          listenable: reach,
+          builder: (context, _) => _reachable(reach),
+        ),
+      if (widget.library != null && _hasComputer) _analysis(),
+      if (widget.openSoulseekLab != null)
+        SettingsTile.nav(
+          leading: const SettingsIcon(Icons.library_music),
+          title: 'Soulseek via Companion',
+          onTap: widget.openSoulseekLab,
+        ),
+    ];
+    return rows.isEmpty
         ? null
-        : ListenableBuilder(
-            listenable: reach,
-            builder: (context, _) => _reachableSection(reach),
-          );
-
-    final reporter = m.reporter;
-    final problems = reporter == null
-        ? null
-        : ListenableBuilder(
-            listenable: reporter,
-            builder: (context, _) {
-              final waiting = reporter.pending.length;
-              return SettingsSection(
-                header: 'Support',
-                footer:
-                    'Describe what went wrong; the app\'s recent log goes '
-                    'with it to the Companion page on your computer. Errors the '
-                    'app catches are sent there on their own.',
-                children: [
-                  SettingsAnchor(
-                    id: 'companion.report',
-                    child: SettingsTile.nav(
-                      leading: SettingsIcon(
-                        Icons.bug_report_rounded,
-                        color: context.tones.dim,
-                      ),
-                      title: 'Report a problem',
-                      value: waiting == 0 ? null : '$waiting waiting',
-                      onTap: () => _reportProblem(reporter),
-                    ),
-                  ),
-                ],
-              );
-            },
-          );
-
-    return GroupBody(
-      spacing: 26,
-      children: [
-        connection,
-        _devicesSection(),
-        ?reachable,
-        if (m.known.all.isNotEmpty || m.isConnected)
-          KeepSections(
-            manager: m,
-            freeUp: widget.freeUp,
-            releasePath: widget.releasePath,
-          ),
-        ?_streamSection(),
-        if (widget.library != null) offload,
-        ?problems,
-      ],
-    );
+        : SettingsSection(header: 'More', children: rows);
   }
 
-  /// The computer in use, how it is reached, when the library last synced,
-  /// and the switch for all of it.
-  Widget _statusTile() {
-    final (tone, line) = _status();
-    final paired = m.isPaired || m.isConnected;
-    final server = m.computerRole == DeviceRole.server;
-    final sync = m.librarySync;
-    return SettingsCustomTile(
-      child: Row(
-        children: [
-          Container(
-            width: 46,
-            height: 46,
-            decoration: BoxDecoration(
-              color: tone.withValues(alpha: 0.16),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: tone.withValues(alpha: 0.45)),
-            ),
-            child: Icon(
-              server ? Icons.dns_rounded : Icons.computer_rounded,
-              color: tone,
-              size: 24,
-            ),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  paired ? m.macName() : 'No computer yet',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: SettingsStyle.title(
-                    context,
-                  ).copyWith(fontWeight: FontWeight.w600),
+  /// Analysis on the computer: by itself, or now.
+  Widget _analysis() => SettingsAnchor(
+    id: 'companion.offload',
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingsDisclosure(
+          key: const ValueKey('analysis'),
+          anchorIds: const ['companion.offload', 'companion.auto_offload'],
+          leading: const SettingsIcon(Icons.graphic_eq_rounded),
+          title: 'Analysis on the computer',
+          subtitle: _offloading ? _offload?.detail : _dspText,
+          info:
+              'Auto-Play, mixes and the roadmap need each song’s tempo, key and '
+              'sound. Your computer works them out many times faster than this '
+              'phone, and spares its battery.',
+          children: [
+            if (_offload case final o?)
+              SettingsAnchor(
+                id: 'companion.auto_offload',
+                child: SettingsTile.toggle(
+                  switchKey: const ValueKey('auto-offload-switch'),
+                  title: 'Analyse on the computer automatically',
+                  subtitle:
+                      'While charging, with Mai An open or playing and the computer '
+                      'connected',
+                  value: o.autoEnabled,
+                  onChanged: (v) => unawaited(o.setAuto(v)),
                 ),
-                const SizedBox(height: 2),
-                Text(line, style: SettingsStyle.subtitle(context)),
-                if (sync != null && _live)
-                  ValueListenableBuilder(
-                    valueListenable: sync.step,
-                    builder: (context, step, _) => switch (_syncLine(step)) {
-                      null => const SizedBox.shrink(),
-                      final l => Text(
-                        l,
-                        style: SettingsStyle.subtitle(context),
-                      ),
-                    },
-                  ),
-              ],
-            ),
+              ),
+            if (_offloading)
+              SettingsTile.action(
+                title: 'Cancel',
+                destructive: true,
+                onTap: _cancelOffloadTap,
+              )
+            else
+              SettingsTile.action(
+                key: const ValueKey('offload'),
+                title: 'Analyse now',
+                // Not once the count says every track is analysed.
+                onTap: _live && _missing != 0 ? startOffload : null,
+              ),
+          ],
+        ),
+        // Seen without opening it.
+        if (_offloading)
+          LinearProgressIndicator(
+            value: _offload?.progress ?? 0,
+            minHeight: 3,
+            backgroundColor: context.tones.surface2,
           ),
-          const SizedBox(width: 12),
-          Semantics(
-            label: 'Companion sync',
-            child: AppSwitch(
-              key: const ValueKey('sync-switch'),
-              value: m.enabled,
-              onChanged: _toggle,
-            ),
-          ),
-        ],
-      ),
+      ],
+    ),
+  );
+
+  /// The switch for reaching any computer at all.
+  Widget _switch() => Semantics(
+    label: 'Companion sync',
+    child: AppSwitch(
+      key: const ValueKey('sync-switch'),
+      value: m.enabled,
+      onChanged: _toggle,
+    ),
+  );
+
+  /// When the library last synced, while the computer is connected.
+  Widget? _syncText() {
+    final sync = m.librarySync;
+    if (sync == null || !_live) return null;
+    return ValueListenableBuilder(
+      valueListenable: sync.step,
+      builder: (context, step, _) => switch (_syncLine(step)) {
+        null => const SizedBox.shrink(),
+        final l => Text(l, style: SettingsStyle.subtitle(context)),
+      },
     );
   }
 
@@ -684,21 +559,22 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     return at == null ? null : 'Library synced ${_when(at)}';
   }
 
-  /// How the link is, as a colour and in words.
-  (Color, String) _status() {
-    final dim = context.tones.dim;
+  /// How the computer in use is reached, for its icon and in words.
+  (DeviceLink, String) _status() {
+    // Without a computer there is nothing to have lost.
+    final away = m.isPaired ? DeviceLink.lost : DeviceLink.idle;
     if (!m.enabled) {
       return (
-        dim,
-        m.isPaired
-            ? 'Off · turn it on to reach your computer'
-            : 'Off · turn it on, then add your computer below',
+        DeviceLink.idle,
+        m.isPaired ? 'Off · turn it on to reach your computer' : _alone,
       );
     }
-    if (m.isAsleep) return (dim, 'Paused · comes back when Mai An opens');
+    if (m.isAsleep) {
+      return (DeviceLink.idle, 'Paused · comes back when Mai An opens');
+    }
     if (m.isConnected) {
       if (m.linkProblem case final p?) {
-        return (context.warning, 'Paired, not syncing: $p');
+        return (DeviceLink.trouble, 'Paired, not syncing: $p');
       }
       final s = m.discoveredServer;
       final ip = '${s?['ip'] ?? ''}';
@@ -713,17 +589,14 @@ class SyncHubGroupState extends State<SyncHubGroup> {
             ? 'Connecting…'
             : 'Connected\n$dial${ms == null ? '' : ' · $ms'}';
       } else {
-        how = [
-          'Connected',
-          if (m.computerRole == DeviceRole.server) 'the server',
-          ?m.computerOs,
-          ip == '127.0.0.1' || ip == '::1' ? 'USB' : ip,
-        ].join(' · ');
+        how = ip == '127.0.0.1' || ip == '::1'
+            ? 'Connected over the cable'
+            : 'Connected on this network';
       }
       final v = s?['features_version'];
       final old = v != null && v != 0 && v != kFeaturesVersion;
       return (
-        context.success,
+        DeviceLink.on,
         old
             ? '$how\nIt is on analysis v$v, this phone v$kFeaturesVersion: '
                   'update both'
@@ -731,7 +604,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       );
     }
     if (m.computerSlept case final t?) {
-      return (dim, 'Asleep since ${_clockTime(t)} · connects when it wakes');
+      return (away, 'Asleep since ${_clockTime(t)} · connects when it wakes');
     }
     if (m.isSearching) {
       // What was actually tried and what each path said, not a bare
@@ -742,12 +615,12 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           (m.trying != null
               ? 'Trying ${m.trying}…'
               : 'Looking for your computer…');
-      return (
-        context.warning,
-        m.lastError.isEmpty ? now : '${m.lastError} · $now',
-      );
+      return (away, m.lastError.isEmpty ? now : '${m.lastError} · $now');
     }
-    return (dim, 'Not connected · looks for your computer when Mai An is open');
+    return (
+      away,
+      'Not connected · looks for your computer when Mai An is open',
+    );
   }
 
   /// The server still asks what it keeps, and where.
@@ -804,160 +677,153 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     );
   }
 
-  /// Streaming (5.0 D2.5): whether songs this phone hasn't got play from
-  /// the device that has them, and the cache of what streamed.
-  Widget? _streamSection() {
-    final st = m.streamer;
-    if (st == null || (m.known.all.isEmpty && !m.isConnected)) return null;
-    return ListenableBuilder(
-      listenable: st,
-      builder: (context, _) => _streamSettings(st, st.quality),
-    );
-  }
-
-  Widget _streamSettings(SongStreamer st, StreamQuality q) => SettingsSection(
-    header: 'Streaming',
-    info:
-        'Songs this phone hasn\'t got can play from the computer that '
-        'has it: those have a cloud, and a tap plays them. They play as they '
-        'arrive and '
-        'are kept here so the next play needs no network. The '
-        'household\'s server is asked first when it has the song, else '
-        'the device with the best copy; set one to always be used under Devices '
-        'to prefer it.\n\n'
-        '${Platform.isIOS ? iosMeteredWords : _meteredWords} On other networks songs '
-        'stream as the original. On a metered one, or when only the relay '
-        'connects the two, they stream Optimised: made smaller by the '
-        'computer, so they start sooner and don\'t pause. A file already '
-        'that small plays as it is. The quality on the player changes it '
-        'for the songs after, until the network changes.\n\n'
-        'Stream songs alone decides whether songs stream over mobile '
-        'data, to this phone and from it to a computer: Always streams '
-        'there without asking, Wi-Fi only never does. A song kept whole '
-        'plays even when streaming is off.',
-    children: [
-      SettingsPickerTile<StreamMode>(
-        leading: const SettingsIcon(Icons.wifi_rounded),
-        title: 'Stream songs',
-        subtitle: st.mode.line,
-        value: st.mode,
-        options: [
-          for (final x in StreamMode.values)
-            SettingsOption(x, x.label, subtitle: x.line),
-        ],
-        onChanged: (x) => unawaited(st.setMode(x)),
-      ),
-      SettingsTile.toggle(
-        leading: const SettingsIcon(Icons.signal_cellular_alt_rounded),
-        title: 'Stream originals on metered networks',
-        subtitle: q.originalsMetered
-            ? 'Files as they are, on mobile data too'
-            : 'Optimised on mobile data and metered Wi-Fi',
-        value: q.originalsMetered,
-        onChanged: (on) => unawaited(st.setOriginalsMetered(on)),
-      ),
-      SettingsPickerTile<int>(
-        leading: const SettingsIcon(Icons.sd_storage_rounded),
-        title: 'Keep at most',
-        subtitle: 'What played longest ago goes first',
-        value: st.limit,
-        options: [
-          for (final b in streamCacheLimits) SettingsOption(b, sizeLabel(b)),
-        ],
-        onChanged: (b) => unawaited(st.setLimit(b)),
-      ),
-      FutureBuilder<int>(
-        future: st.usage(),
-        builder: (context, snap) {
-          final used = snap.data;
-          return SettingsTile(
-            leading: const SettingsIcon(Icons.delete_sweep_rounded),
-            title: 'Clear streamed songs',
-            subtitle: switch (used) {
-              null when snap.hasError => 'Usage unavailable',
-              null => 'Checking cache usage…',
-              0 => 'Nothing kept',
-              _ => '${sizeLabel(used)} kept on this phone',
-            },
-            onTap: used == null || used == 0
-                ? null
-                : () async {
-                    final ok = await confirmDelete(
-                      context,
-                      title: 'Clear streamed songs?',
-                      message:
-                          'They play from the computer again next time. '
-                          'Your library is not touched.',
-                      confirmLabel: 'Clear',
-                    );
-                    if (ok) await st.clear();
-                  },
-          );
-        },
-      ),
-    ],
-  );
-
-  /// Every device of the household but this phone, computers first: which
-  /// one this phone uses, and letting go of one.
+  /// Every device of the household but this phone: the computer in use, the
+  /// other computers, then the rest. Each is a card with its options inside.
   Widget _devicesSection() {
-    final known = m.known.all;
-    final rows = <(KnownComputer?, DeviceRecord?)>[
-      for (final k in known) (k, _recordOf(k)),
-    ];
-    final listed = {for (final (_, d) in rows) ?d?.uid};
+    final cur = m.currentComputer?.token;
+    final known = [...m.known.all]
+      ..sort((a, b) => (a.token == cur ? 0 : 1) - (b.token == cur ? 0 : 1));
+    final listed = {for (final k in known) ?_recordOf(k)?.uid};
     final rest = [
       for (final d in m.household)
         if (d.uid != m.selfUid && !listed.contains(d.uid)) d,
     ]..sort((a, b) => (a.isPhone ? 1 : 0) - (b.isPhone ? 1 : 0));
-    rows.addAll([for (final d in rest) (null, d)]);
+    // Its key isn't written down yet, or there is none: the card is there
+    // all the same, for it has the switch.
+    final bare = known.isEmpty || known.first.token != cur;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingsHeader(
+          'Devices',
+          info: Platform.isIOS
+              ? '$iosConnectionInfo\n\n$_whichComputer'
+              : 'Finds your computer by itself: over USB, Wi-Fi or a hotspot '
+                    'at home, and from anywhere when you are away. While Mai '
+                    'An is open the link stays. In the background it stays '
+                    'while something moves, a song streams or Stay reachable '
+                    'is on, and at home while music plays. Otherwise it '
+                    'pauses to save battery; opening Mai An, or the '
+                    'Companion, brings it back.\n\n$_whichComputer',
+        ),
+        if (bare) _mainCard(null, null),
+        for (final (i, k) in known.indexed) ...[
+          if (i > 0 || bare) const SizedBox(height: 10),
+          if (k.token == cur)
+            _mainCard(k, _recordOf(k))
+          else
+            _otherCard(k, _recordOf(k)),
+        ],
+        const SizedBox(height: 10),
+        _addCard(known),
+        if (rest.isNotEmpty) ...[const SizedBox(height: 10), _restCard(rest)],
+      ],
+    );
+  }
+
+  static const _whichComputer =
+      'A server is optional. With one, this phone uses it whenever it can '
+      'reach it. Without one, it uses the computer it was on last.';
+
+  static IconData _iconOf(KnownComputer? k, DeviceRecord? d, {bool? server}) =>
+      server ?? k?.isServer ?? d?.role == DeviceRole.server
+      ? Icons.dns_rounded
+      : k == null && d?.isPhone == true
+      ? Icons.smartphone_rounded
+      : Icons.computer_rounded;
+
+  /// The computer in use, with the switch and what it wants of the user.
+  Widget _mainCard(KnownComputer? k, DeviceRecord? d) {
+    final (link, line) = _status();
+    final paired = k != null || m.isPaired || m.isConnected;
+    return SettingsAnchor(
+      id: 'companion.sync',
+      child: DeviceCard(
+        key: ValueKey('device-${d?.uid ?? k?.token ?? 'none'}'),
+        icon: !paired
+            ? Icons.smartphone_rounded
+            : _iconOf(
+                k,
+                d,
+                server: m.isConnected
+                    ? m.computerRole == DeviceRole.server
+                    : null,
+              ),
+        link: link,
+        name: !paired
+            ? 'Just this phone'
+            : m.isConnected
+            ? m.macName()
+            : _deviceName(k, d),
+        line: paired || m.enabled ? line : _alone,
+        extra: [?_syncText(), ?_awayText()],
+        pinned: k != null && k.token == m.pinnedToken,
+        control: _switch(),
+        notes: [?_setupTile(), ?_relayTile(), ?_waitingTile()],
+        options: _options(k, d, live: m.isConnected),
+      ),
+    );
+  }
+
+  /// Without any computer: nothing is missing.
+  static const _alone =
+      'Mai An works fully on its own. Add a computer to share this library '
+      'with it.';
+
+  /// A device beside the one in use.
+  Widget _otherCard(KnownComputer? k, DeviceRecord? d) => DeviceCard(
+    key: ValueKey('device-${d?.uid ?? k!.token}'),
+    icon: _iconOf(k, d),
+    // The server is the one the others lean on; a laptop may be shut.
+    link: k == null || !m.enabled
+        ? DeviceLink.idle
+        : k.isServer
+        ? DeviceLink.lost
+        : DeviceLink.away,
+    name: _deviceName(k, d),
+    line: k != null ? _computerLine(k) : _recordLine(d!),
+    pinned: k != null && k.token == m.pinnedToken,
+    options: _options(k, d, live: false),
+  );
+
+  /// The devices this phone never connects to itself, in one row.
+  Widget _restCard(List<DeviceRecord> rest) => SettingsSection(
+    children: [
+      SettingsDisclosure(
+        key: const ValueKey('rest'),
+        title: 'Other devices',
+        subtitle: [for (final d in rest) _deviceName(null, d)].join(', '),
+        children: [
+          for (final d in rest)
+            SettingsTile(
+              key: ValueKey('device-${d.uid}'),
+              leading: SettingsIcon(_iconOf(null, d), color: context.tones.dim),
+              title: _deviceName(null, d),
+              subtitle: _recordLine(d),
+              trailing: !canForget(m, d.uid)
+                  ? null
+                  : IconButton(
+                      tooltip: 'Forget ${_deviceName(null, d)}',
+                      icon: const Icon(Icons.delete_outline_rounded, size: 20),
+                      color: context.tones.dim,
+                      onPressed: () => askForgetDevice(
+                        context,
+                        m,
+                        uid: d.uid,
+                        name: _deviceName(null, d),
+                      ),
+                    ),
+            ),
+        ],
+      ),
+    ],
+  );
+
+  /// The ways to add a computer, and what they found.
+  Widget _addCard(List<KnownComputer> known) {
     final accent = Theme.of(context).colorScheme.primary;
     return SettingsSection(
-      header: 'Devices',
-      info:
-          'The devices that share your library; tap one for what you can do '
-          'with it. The phone goes to the server when it reaches it, else to '
-          'the computer it used last, unless you set one to always be used.',
       children: [
-        for (final (k, d) in rows)
-          Builder(
-            builder: (row) {
-              final inUse = k != null && k.token == m.currentComputer?.token;
-              return SettingsTile(
-                key: ValueKey('device-${d?.uid ?? k!.token}'),
-                leading: SettingsIcon(
-                  k == null && d!.isPhone
-                      ? Icons.smartphone_rounded
-                      : Icons.computer_rounded,
-                  color: inUse && m.isConnected
-                      ? context.success
-                      : context.tones.dim,
-                ),
-                title: _deviceName(k, d),
-                subtitle: k != null ? _computerLine(k, inUse) : _recordLine(d!),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (k != null && k.token == m.pinnedToken)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: Icon(
-                          Icons.push_pin_rounded,
-                          size: 18,
-                          color: accent,
-                        ),
-                      ),
-                    Icon(
-                      Icons.more_horiz_rounded,
-                      size: 20,
-                      color: context.tones.dim,
-                    ),
-                  ],
-                ),
-                onTap: () => _deviceMenu(row, k, d, inUse),
-              );
-            },
-          ),
         SettingsAnchor(
           id: 'companion.manual_ip',
           child: Builder(
@@ -1051,89 +917,84 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     return d?.isPhone == true ? 'Phone' : 'Mai An Companion';
   }
 
-  Future<void> _deviceMenu(
-    BuildContext row,
+  /// What can be done with a device, inside its card.
+  List<Widget> _options(
     KnownComputer? k,
-    DeviceRecord? d,
-    bool inUse,
-  ) async {
+    DeviceRecord? d, {
+    required bool live,
+  }) {
     final pinned = k != null && k.token == m.pinnedToken;
-    final live = inUse && m.isConnected;
     final uid = d?.uid;
-    final pick = await showAnchoredMenu<String>(
-      row,
-      alignRight: true,
-      width: 280,
-      items: [
-        if (live) ...[
-          const AnchoredMenuItem(
-            value: 'sync',
-            label: 'Sync now',
-            leading: Icon(Icons.sync_rounded, size: 20),
+    final s = m.discoveredServer;
+    return [
+      if (live)
+        QuickActions([
+          QuickAction(
+            Icons.sync_rounded,
+            'Sync now',
+            () async => _snack(await m.syncNow(), icon: SyncIcon.sync),
           ),
-          const AnchoredMenuItem(
-            value: 'page',
-            label: 'Open its page',
-            subtitle: 'In this phone’s browser, signed in',
-            leading: Icon(Icons.open_in_browser_rounded, size: 20),
+          QuickAction(
+            Icons.open_in_browser_rounded,
+            'Open its page',
+            _openingPage ? null : _openPage,
           ),
-          const AnchoredMenuItem(
-            value: 'test',
-            label: 'Test the connection',
-            leading: Icon(Icons.network_check_rounded, size: 20),
+          QuickAction(
+            Icons.network_check_rounded,
+            'Test the link',
+            _finding ? null : _find,
           ),
-        ],
-        if (k != null && !live)
-          const AnchoredMenuItem(
-            value: 'use',
-            label: 'Use this computer',
-            leading: Icon(Icons.swap_horiz_rounded, size: 20),
+        ]),
+      if (k != null && !live && k.token != m.currentComputer?.token)
+        SettingsTile.action(
+          leading: const SettingsIcon(Icons.swap_horiz_rounded),
+          title: 'Use this computer',
+          onTap: () => unawaited(m.useComputer(k)),
+        ),
+      // With a server there is nothing to choose between.
+      if (k != null &&
+          (pinned ||
+              m.known.all.length > 1 && !m.known.all.any((c) => c.isServer)))
+        SettingsTile.toggle(
+          leading: const SettingsIcon(Icons.push_pin_rounded),
+          title: 'Always use this one',
+          subtitle: 'Whenever it answers',
+          value: pinned,
+          onChanged: (on) => unawaited(m.pinComputer(on ? k : null)),
+        ),
+      if (k != null)
+        SettingsTile.action(
+          leading: SettingsIcon(Icons.link_off_rounded, color: context.danger),
+          title: 'Unpair from this phone',
+          destructive: true,
+          onTap: () => _confirmUnpair(k, k.token == m.currentComputer?.token),
+        ),
+      if (uid != null && canForget(m, uid))
+        SettingsTile.action(
+          leading: SettingsIcon(
+            Icons.delete_outline_rounded,
+            color: context.danger,
           ),
-        if (k != null && (pinned || m.known.all.length > 1))
-          AnchoredMenuItem(
-            value: 'pin',
-            label: 'Always use this one',
-            subtitle: 'Whenever it answers',
-            checked: pinned,
-            leading: const Icon(Icons.push_pin_outlined, size: 20),
+          title: 'Forget this device',
+          subtitle: 'On all your devices',
+          destructive: true,
+          onTap: () =>
+              askForgetDevice(context, m, uid: uid, name: _deviceName(k, d)),
+        ),
+      // For whoever sets up a router; the card itself says it in words.
+      if (live)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+          child: Text(
+            [
+              if (m.computerRole == DeviceRole.server) 'Server' else 'Computer',
+              ?m.computerOs,
+              if (!m.viaRemote()) '${s?['ip'] ?? ''}',
+            ].where((x) => x.isNotEmpty).join(' · '),
+            style: SettingsStyle.subtitle(context),
           ),
-        if (k != null)
-          AnchoredMenuItem(
-            value: 'unpair',
-            label: 'Unpair from this phone',
-            dividerBefore: true,
-            leading: const Icon(Icons.link_off_rounded, size: 20),
-          ),
-        if (uid != null && canForget(m, uid))
-          AnchoredMenuItem(
-            value: 'forget',
-            label: 'Forget this device',
-            subtitle: 'On all your devices',
-            leading: Icon(
-              Icons.delete_outline_rounded,
-              size: 20,
-              color: context.danger,
-            ),
-          ),
-      ],
-    );
-    if (!mounted) return;
-    switch (pick) {
-      case 'sync':
-        _snack(await m.syncNow(), icon: SyncIcon.sync);
-      case 'page' when !_openingPage:
-        await _openPage();
-      case 'test':
-        await _find();
-      case 'use':
-        unawaited(m.useComputer(k!));
-      case 'pin':
-        unawaited(m.pinComputer(pinned ? null : k));
-      case 'unpair':
-        await _confirmUnpair(k!, inUse);
-      case 'forget':
-        await askForgetDevice(context, m, uid: uid!, name: _deviceName(k, d));
-    }
+        ),
+    ];
   }
 
   String _recordLine(DeviceRecord d) => [
@@ -1153,41 +1014,29 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         final n => '$n days ago',
       };
 
-  String _computerLine(KnownComputer k, bool inUse) {
-    final where = [
-      if (k.isServer) ' · the server',
-      if (k.host.isNotEmpty && !(inUse && m.isConnected)) ' · ${k.host}',
-    ].join();
-    if (!(inUse && m.isConnected) &&
-        k.p2pMac.isNotEmpty &&
-        (m.remote?.refusedBy(k.p2pMac) ?? false)) {
+  /// A computer this phone is paired with and doesn't use now.
+  String _computerLine(KnownComputer k) {
+    if (k.p2pMac.isNotEmpty && (m.remote?.refusedBy(k.p2pMac) ?? false)) {
       return "Doesn't know this phone any more · pair it again";
     }
-    if (inUse) {
-      return (m.isConnected ? 'In use' : 'Chosen, not reached yet') + where;
-    }
-    if (k.last == 0) return 'Paired$where';
-    return 'Last used '
-        '${_daysAgo(DateTime.fromMillisecondsSinceEpoch(k.last))}$where';
+    if (k.last == 0) return 'Not connected';
+    return 'Not connected · last used '
+        '${_daysAgo(DateTime.fromMillisecondsSinceEpoch(k.last))}';
   }
 
   /// While the Mac can't be reached (A7): why, when it last was, and what
   /// waits for it.
-  Widget? _awayTile() {
+  Widget? _awayText() {
     if (m.isConnected || !m.enabled || m.isAsleep || !m.isPaired) return null;
     final lines = <String>[
       ?m.remoteTrouble,
       if (m.lastConnectedAt case final t?) 'Last connected ${_when(t)}',
-      if (m.reporter?.pending.length case final n? when n > 0)
-        'Waiting for the computer: $n problem ${n == 1 ? 'report' : 'reports'}',
     ];
     if (lines.isEmpty) return null;
-    return SettingsCustomTile(
+    return Text(
+      lines.join('\n'),
       key: const ValueKey('sync-away'),
-      child: Padding(
-        padding: const EdgeInsets.only(left: 60),
-        child: Text(lines.join('\n'), style: SettingsStyle.subtitle(context)),
-      ),
+      style: SettingsStyle.subtitle(context),
     );
   }
 
@@ -1206,76 +1055,85 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   }
 
   /// Stay reachable (A4): the same switch as the Quick Settings tile.
-  Widget _reachableSection(Reachability r) {
+  Widget _reachable(Reachability r) {
     final can = m.canStayReachable;
     final until = r.until;
     final String sub;
     if (!can) {
-      sub =
-          'Pair by QR code first: the computer reaches this phone over the '
-          'remote link';
+      sub = 'Pair by QR code first';
     } else if (r.on) {
       sub = until == null
           ? 'On until you turn it off'
           : 'On until ${TimeOfDay.fromDateTime(until).format(context)}';
     } else {
-      sub =
-          r.offReasonText ??
-          'Your computer reaches this phone only while Mai An is open or playing';
+      sub = r.offReasonText ?? 'Only while Mai An is open or playing';
     }
     return SettingsAnchor(
       id: 'companion.reachable',
-      child: SettingsSection(
-        header: 'When Mai An is closed',
-        info:
-            'While on, your computer can reach this phone from anywhere with Mai An '
-            'closed: playlist edits, tracks and updates arrive at once. A '
-            'notification shows while it runs.\n\n'
-            'The quickest switch is the "Mai An Remote" tile in Quick '
-            'Settings: edit the tiles (the pencil) and drag it up. Long-press '
-            'the tile to come here.\n\n'
-            'It turns itself off after the timer, when Battery Saver comes '
-            'on, or when the battery runs low, whichever comes first.',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SettingsTile.toggle(
             switchKey: const ValueKey('reachable-switch'),
             leading: const SettingsIcon(Icons.wifi_tethering_rounded),
             title: 'Stay reachable',
             subtitle: sub,
+            info:
+                'While on, your computer can reach this phone from anywhere with Mai An '
+                'closed: playlist edits, tracks and updates arrive at once. A '
+                'notification shows while it runs.\n\n'
+                'The quickest switch is the "Mai An Remote" tile in Quick '
+                'Settings: edit the tiles (the pencil) and drag it up. Long-press '
+                'the tile to come here.\n\n'
+                'It turns itself off after the timer, when Battery Saver comes '
+                'on, or when the battery runs low, whichever comes first.',
             value: r.on,
             onChanged: can || r.on
                 ? (v) => unawaited(_setReachable(r, v))
                 : null,
           ),
-          if (r.on && until != null)
-            SettingsTile.action(
-              leading: const SettingsIcon(Icons.more_time_rounded),
-              title: '+1 hour',
-              onTap: () => unawaited(r.extend()),
-            ),
           // Its limits, while there is something to limit.
-          if (r.on) ...[
-            SettingsPickerTile<int>(
-              leading: const SettingsIcon(Icons.timer_outlined),
-              title: 'Turn off after',
-              value: r.timerMinutes,
-              options: [
-                for (final t in Reachability.timerChoices)
-                  SettingsOption(t, Reachability.timerLabel(t)),
-              ],
-              onChanged: (t) => unawaited(r.configure(timerMinutes: t)),
-            ),
-            SettingsPickerTile<int>(
-              leading: const SettingsIcon(Icons.battery_alert_rounded),
-              title: 'Turn off when the battery is',
-              value: r.batteryFloor,
-              options: [
-                for (final f in Reachability.floorChoices)
-                  SettingsOption(f, Reachability.floorLabel(f)),
-              ],
-              onChanged: (f) => unawaited(r.configure(batteryFloor: f)),
-            ),
-          ],
+          Reveal(
+            child: !r.on
+                ? null
+                : SettingsDisclosure(
+                    title: 'When it turns off',
+                    subtitle: [
+                      if (r.timerMinutes > 0)
+                        'After ${Reachability.timerLabel(r.timerMinutes)}',
+                      if (r.batteryFloor > 0)
+                        'Battery ${Reachability.floorLabel(r.batteryFloor).toLowerCase()}',
+                      'Battery Saver',
+                    ].join(' · '),
+                    children: [
+                      if (until != null)
+                        SettingsTile.action(
+                          title: '+1 hour',
+                          onTap: () => unawaited(r.extend()),
+                        ),
+                      SettingsPickerTile<int>(
+                        title: 'Turn off after',
+                        value: r.timerMinutes,
+                        options: [
+                          for (final t in Reachability.timerChoices)
+                            SettingsOption(t, Reachability.timerLabel(t)),
+                        ],
+                        onChanged: (t) =>
+                            unawaited(r.configure(timerMinutes: t)),
+                      ),
+                      SettingsPickerTile<int>(
+                        title: 'Turn off when the battery is',
+                        value: r.batteryFloor,
+                        options: [
+                          for (final f in Reachability.floorChoices)
+                            SettingsOption(f, Reachability.floorLabel(f)),
+                        ],
+                        onChanged: (f) =>
+                            unawaited(r.configure(batteryFloor: f)),
+                      ),
+                    ],
+                  ),
+          ),
         ],
       ),
     );
@@ -1312,64 +1170,5 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       confirmLabel: 'Unpair',
     );
     if (ok && mounted) unawaited(m.unpairFrom(k));
-  }
-}
-
-/// What went wrong, in the user's words.
-class _ReportDialog extends StatefulWidget {
-  const _ReportDialog();
-
-  @override
-  State<_ReportDialog> createState() => _ReportDialogState();
-}
-
-class _ReportDialogState extends State<_ReportDialog> {
-  final _text = TextEditingController();
-
-  @override
-  void dispose() {
-    _text.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text(
-        'Report a Problem',
-        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-      ),
-      content: SizedBox(
-        width: math.min(380.0, MediaQuery.sizeOf(context).width - 48),
-        child: TextField(
-          key: const ValueKey('report-text'),
-          controller: _text,
-          autofocus: true,
-          minLines: 4,
-          maxLines: 8,
-          textCapitalization: TextCapitalization.sentences,
-          onChanged: (_) => setState(() {}),
-          decoration: const InputDecoration(
-            hintText: 'What happened, and what were you doing?',
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          style: FilledButton.styleFrom(
-            backgroundColor: Theme.of(context).colorScheme.primary,
-            foregroundColor: context.tones.bg,
-          ),
-          onPressed: _text.text.trim().isEmpty
-              ? null
-              : () => Navigator.pop(context, _text.text),
-          child: const Text('Send'),
-        ),
-      ],
-    );
   }
 }

@@ -11,6 +11,7 @@ import {renderLibraryFiles, initLibraryFiles} from '/js/library_files.js';
 import {renderMcp, initMcp} from '/js/mcp.js';
 import {renderPageAccess, initPageAccess} from '/js/page_access.js';
 import {renderHousehold} from '/js/household.js';
+import {renderHealth} from '/js/health.js';
 import {renderBackup} from '/js/backup.js';
 import {app} from '/js/state.js';
 import {
@@ -27,7 +28,7 @@ const GROUPS = [
   ['online', 'Online', 'Soulseek, download quality, what Search shows first, and artist details.'],
   ['jarvis', 'Jarvis', 'The assistant: provider, model and personality.'],
   ['look', 'Look & feel', 'The phone app\'s glass, accent and category colours.'],
-  ['sync', 'Sync & Remote', 'Pairing, transfers, and reaching this computer away from home.'],
+  ['sync', 'Devices & Sync', 'Your devices, and the music each one keeps.'],
   ['mac', 'This computer', 'Notifications, login, and what runs in the background.'],
   ['system', 'Phone system', 'System permissions and supported haptics.'],
   ['advanced', 'Advanced', 'The phone\'s database, caches and config.toml.'],
@@ -42,8 +43,9 @@ const SECTION_GROUP = {
   accounts: 'online', assistant: 'jarvis', metadata: 'online', permissions: 'system',
 };
 // Within a group, rows sit in cards named for what they hold.
+const ON_PHONE = 'On your phone';
 const FAMILIES = [
-  [/^companion\./, 'Transfers and reachability'],
+  [/^companion\./, ON_PHONE],
   [/^(general\.default_quality|storage\.downloads_folder)$/, 'Downloads'],
   [/^(storage\.library_folder|general\.startup_page|general\.library_sort)$/, 'Library'],
   [/^appearance\.show_(playlists|genres|artists|albums|tracks)$/, 'Library tabs'],
@@ -185,6 +187,7 @@ export function renderSettings(s) {
   renderMcp(s);
   renderPageAccess(s);
   renderHousehold(s);
+  renderHealth(s);
   renderBackup(s);
   if (app.sub !== lastSub) { lastSub = app.sub; pendingSub = app.sub || ''; }
   draw();
@@ -272,7 +275,7 @@ function draw(force = false) {
       rows += fields.length;
       parts.push({order: 50, node: renderManifestForm([{
         title: famTitle,
-        right: badge(DEV_SAYS[dev], 'dev'),
+        right: famTitle === ON_PHONE ? null : badge(DEV_SAYS[dev], 'dev'),
         fields: shown,
         footer: hidden ? el('button', {class: 'set-more', onclick: () => { showAdvanced = true; draw(); }}, 'Show ' + hidden + ' advanced') :
           adv && showAdvanced && !ts.length ? el('button', {class: 'set-more', onclick: () => { showAdvanced = false; draw(); }}, 'Hide advanced') : null,
@@ -290,13 +293,14 @@ function draw(force = false) {
       if (!ok) { $('setMacBlocks').append(b); continue; }
       const h2 = b.querySelector('.head h2');
       if (h2) { h2.dataset.t = h2.dataset.t || h2.textContent; h2.replaceChildren(...hl(h2.dataset.t, ts)); }
-      if (!b.querySelector('.head .dev')) {
+      // Devices & Sync says it in its titles.
+      if (g !== 'sync' && !b.querySelector('.head .dev')) {
         const head = b.querySelector('.head');
         let right = head.querySelector('.right');
         if (!right) head.append(right = el('div', {class: 'right'}));
         right.prepend(badge(DEV_SAYS[b.dataset.device] || 'Phone', 'dev'));
       }
-      parts.push({order: {logins: 5, locations: 10, sound: 10, pair: 10, general: 10, services: 20, remote: 60, unpair: 90, rawcfg: 90}[b.dataset.block] || 70, node: b});
+      parts.push({order: {logins: 5, household: 5, layout: 10, locations: 10, sound: 10, general: 10, services: 20, more: 80, rawcfg: 90}[b.dataset.block] || 70, node: b});
       rows++;
     }
     parts.sort((a, b) => a.order - b.order);
@@ -382,6 +386,9 @@ function resolvePending() {
   }
   pendingSub = '';
   if (t.closest('[hidden]')) return;
+  // A row that opens: what was asked for is in it.
+  const row = t.closest('details');
+  if (row) row.open = true;
   setTimeout(() => {
     t.scrollIntoView({behavior: 'smooth', block: t.classList.contains('set-group') ? 'start' : 'center'});
     t.classList.add('flash');
@@ -455,7 +462,6 @@ function renderCompanionUpdate(s) {
 }
 
 function renderMacBlocks(s) {
-  const live = app.live;
   const box = $('svcs'); let on = 0;
   SVCS.forEach(([id, title, desc, status]) => {
     const v = !!s.services[id]; if (v) on++;
@@ -483,14 +489,14 @@ function renderMacBlocks(s) {
   sw('notify', s.notify); sw('login', s.login_item);
   renderCompanionUpdate(s);
   const addr = s.ips.length ? s.ips.map(i => i + ':' + s.port).join('  ·  ') : 'no network';
-  fill('pairRight', !s.services.phone ? badge('Off', 'warn') : linked(s) ? badge('Live', 'ok') : live ? badge('Connected', 'ok') : null);
-  fill('pairCard', el('div', {class: 'small mute'}, 'A new phone pairs with this PIN (' + PAIR_BY_PIN + '):'),
+  fill('pairCard', !s.services.phone ? el('div', {class: 'notice warn', style: 'margin-bottom:10px'}, 'Phone connection is off, so nothing can pair. Turn it on under This computer.') : null,
+    el('div', {class: 'small mute'}, 'On the phone: ' + PAIR_BY_PIN + ', then this PIN:'),
     el('div', {class: 'pinbox'}, String(s.pin).split('').map(d => el('span', {}, d))),
-    el('dl', {class: 'kv', style: 'margin:10px 0 14px'}, el('dt', {}, 'Address'), el('dd', {class: 'mono'}, addr), el('dt', {}, 'Phone'), el('dd', {}, live ? live.name + ' · ' + viaOf(live) : s.last_client ? s.last_client + (s.away ? ' · ' + s.away.title.toLowerCase() : ' (last seen)') : '—')),
+    el('div', {class: 'small mute', style: 'margin:8px 0 12px'}, 'By hand: ', el('span', {class: 'mono'}, addr)),
     el('div', {class: 'btns'}, btn('New PIN', () => post('/api/rotate-pin'), '', 'undo')), qrPair(s));
   renderRemote(s);
   if (!$('dangerCard').childElementCount) fill('dangerCard', el('div', {class: 'opt', style: 'border-top:0;padding-top:0'},
-    el('div', {}, el('div', {class: 't'}, 'Unpair everything'), el('div', {class: 'x'}, 'Nothing connects here until one device is paired again with the new PIN; your other devices then come back by themselves. To shut one out, use Forget in Household or on the Hub.')),
+    el('div', {}, el('div', {class: 'x'}, 'Nothing connects here until one device is paired again with the new PIN; your other devices then come back by themselves. To shut one out, use Forget under Devices or on the Hub.')),
     btn('Unpair…', async () => {
       const ok = await confirmPrompt({
         title: 'Unpair every phone and computer?',

@@ -376,8 +376,6 @@ void main() {
         StackTrace.current,
       );
       expect(reporter.pending, hasLength(2), reason: 'two frames differ');
-      expect(await reporter.report('Queue jumped to the start'), isFalse);
-      expect(reporter.pending, hasLength(3));
 
       final c = CompanionClient(
         '127.0.0.1',
@@ -388,7 +386,6 @@ void main() {
       reporter.connected = () => c;
       await reporter.flush(c);
       expect(reporter.pending, isEmpty);
-      expect(await reporter.report('Art missing on the lock screen'), isTrue);
 
       final h = HttpClient();
       final req = await h.getUrl(
@@ -399,14 +396,11 @@ void main() {
               as Map<String, Object?>;
       h.close();
       final reports = state['reports'] as Map;
-      expect(reports['total'], 4);
+      expect(reports['total'], 2);
       final items = (reports['items'] as List).cast<Map<String, Object?>>();
-      expect(items.first['title'], 'Art missing on the lock screen');
+      expect(items.first['kind'], 'error');
       expect(items.first['device'], 'Pixel 8');
-      final bug = items.firstWhere(
-        (r) => r['title'] == 'Queue jumped to the start',
-      );
-      final text = await uiPost('/api/report/text', {'id': bug['id']});
+      final text = await uiPost('/api/report/text', {'id': items.first['id']});
       expect(
         text['text'],
         allOf(contains('queue: reset to 0'), contains('player: skip')),

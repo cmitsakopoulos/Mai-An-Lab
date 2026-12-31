@@ -30,12 +30,10 @@ void main() {
     expect(r.pending, hasLength(1));
     expect(r.pending.single['count'], 2);
     expect(r.pending.single['logs'], [endsWith('before the crash')]);
-    expect(await r.report('It froze'), isFalse); // no Mac
     await Future<void>.delayed(const Duration(milliseconds: 50));
     final again = ProblemReporter(file: f);
-    expect(again.pending, hasLength(2));
+    expect(again.pending.single['error'], contains('boom'));
     expect(again.pendingErrors, 1);
-    expect(again.pending.last['text'], 'It froze');
   });
 
   test('install: debugPrint and Flutter errors are captured', () {

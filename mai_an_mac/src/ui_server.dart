@@ -8,6 +8,7 @@ import 'package:mai_an_core/catalogue.dart'
         DeviceRole,
         StreamQuality,
         KeepMode,
+        LibraryHealth,
         LyricsLookupError,
         freeUpOrder,
         isInside,
@@ -275,6 +276,17 @@ class UiServer {
               200,
               'application/json',
               jsonEncode(await _household()),
+            );
+          case '/api/library/health':
+            if (!server.home.catalogueOpen) {
+              return await _bad(req, 'The library is not open yet', 503);
+            }
+            server.dbCheck.checkIfDue();
+            return await _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode(_libraryHealth()),
             );
           case '/api/page':
             return await _send(
@@ -672,8 +684,43 @@ class UiServer {
     await r.close();
   }
 
-  /// What Settings → Household shows (5.0 C): this computer, the other
+  /// What Settings → Devices shows (5.0 C): this computer, the other
   /// computers it syncs with, and every paired device.
+  /// The health card: the shared database, and what each device holds and
+  /// has not heard of yet.
+  Map<String, Object?> _libraryHealth() {
+    final health = LibraryHealth.of(server.home.catalogue);
+    final graph = server.networkGraph();
+    final last = server.backups.last;
+    return {
+      'library': health.toJson()..remove('devices'),
+      'devices': [
+        for (final n in (graph?['nodes'] as List? ?? const []))
+          if (n is Map)
+            {
+              for (final k in const [
+                'uid',
+                'name',
+                'role',
+                'here',
+                'state',
+                'behind',
+                'synced_at',
+              ])
+                k: n[k],
+              'holds': health.devices[n['uid']]?.toJson(),
+            },
+      ],
+      'db': server.dbCheck.toPage(),
+      'backup': {
+        'at': last?['ok'] == true ? last!['at'] : null,
+        if (last != null && last['ok'] != true) 'failed': '${last['error']}',
+      },
+      'drive_away': server.locations.anyAway,
+      'damaged': server.fileCheck.toPage()?['lost'] ?? 0,
+    };
+  }
+
   Future<Map<String, Object?>> _household() async => {
     'me': {
       'name': server.deviceName,
@@ -977,7 +1024,7 @@ class UiServer {
     if (action == 'start' && !server.lanOpen) {
       return _bad(
         req,
-        'Switch on Phone connection in Settings → Other devices first: '
+        'Switch on Phone connection in Settings → This computer first: '
         'guests reach the party through it',
         409,
       );
@@ -1317,7 +1364,7 @@ class UiServer {
           return _bad(
             req,
             'This computer mirrors the library, so what goes would come '
-            'back. Choose Independent under Sync this computer first.',
+            'back. Choose Songs I choose under What it keeps first.',
           );
         }
         final me = server.home.sync.deviceUid;
@@ -1771,6 +1818,12 @@ class UiServer {
           'application/json',
           jsonEncode(server.backups.status()),
         );
+      case '/api/library/health/check':
+        if (!server.home.catalogueOpen) {
+          return _bad(req, 'The library is not open yet', 503);
+        }
+        await server.dbCheck.check();
+        return _ok(req, _libraryHealth());
       case '/api/backup/now':
         final Map<String, Object?> backup;
         try {

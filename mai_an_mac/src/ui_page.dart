@@ -93,6 +93,7 @@ const uiHtml = r'''<!doctype html>
       <div class="card" id="foldersCard" hidden style="margin-top:16px"></div>
       <div class="card" id="factsCard" hidden style="margin-top:16px"></div>
       <div class="card" id="nowCard" hidden style="margin-top:16px"><div class="head"><div class="ico acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l3-7 4 14 3-7h5"/></svg></div><h2>Right now</h2></div><div id="now"></div></div>
+      <div class="card" id="healthCard" hidden style="margin-top:16px"><div class="head"><div><h2>Your library</h2></div><div class="right" id="healthRight"></div></div><div id="healthBody"></div></div>
       <section class="sec" id="sec-releases" hidden></section>
       <section class="sec" id="sec-mine" hidden></section>
       <section class="sec" id="sec-added" hidden></section>
@@ -328,9 +329,9 @@ const uiHtml = r'''<!doctype html>
     </div>
     <div class="dev-panel" data-tab="diagnostics" role="tabpanel" hidden>
     <div class="sec" id="sec-diagnostics">
-      <div class="sec-head"><div><h2>Diagnostics</h2><p>Problem reports from the phone, connection history, and the live link log.</p></div><div class="right"></div></div>
+      <div class="sec-head"><div><h2>Diagnostics</h2><p>Errors the phone caught, connection history, and the live link log.</p></div><div class="right"></div></div>
       <div class="diag-cols"><div class="diag-main">
-      <div class="card" id="repCard"><div class="head"><h2>Problem reports</h2><div class="right"><span id="repRight"></span></div></div><div class="list" id="reports"></div></div>
+      <div class="card" id="repCard"><div class="head"><h2>Errors from the phone</h2><div class="right"><span id="repRight"></span></div></div><div class="list" id="reports"></div></div>
       <div class="card" id="connCard"><div class="head"><div class="ico blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></div><h2>Connections</h2><div class="right"><span class="sub" id="connWeek"></span></div></div><div class="diag-scroll" id="sessions"></div></div>
       </div>
       <div class="card" id="logCard"><div class="head"><h2>Link &amp; activity log</h2><div class="right"><select id="logType" aria-label="Which kind"><option value="all">Everything</option><option value="app">Activity</option><option value="link">Link logs</option></select><select id="logDev" aria-label="Which device"><option value="all">All devices</option></select><button class="ghost" id="logCopy">Copy</button><button class="ghost" id="logClear">Clear</button></div></div><div class="log" id="log"></div></div>
@@ -399,20 +400,19 @@ const uiHtml = r'''<!doctype html>
       <div class="card" data-block="sound" data-group="playback" data-device="phone" data-keywords="equaliser equalizer eq punch acoustic index dsp preset sound">
         <div class="head"><div><h2>Equaliser, Punch and the acoustic index</h2><div class="sub">They have their own page, with the curve and a live preview.</div></div><div class="right"><button class="ghost" id="setOpenSound">Open Sound</button></div></div>
       </div>
-      <div class="card" data-block="pair" data-group="sync" data-device="both" data-keywords="pin qr pair pairing address ip connect">
-        <div class="head"><div><h2>Phone connection</h2><div class="sub">How a new phone pairs with this computer.</div></div><div class="right" id="pairRight"></div></div><div id="pairCard"></div>
+      <div class="card" data-block="household" data-group="sync" data-device="both" data-keywords="household devices computers computer phone server role companion nas peer peers pair pairing pin qr address ip connect add sync keys forget remove other mac linux">
+        <div class="head"><div><h2>Devices</h2><div class="sub">They all share one library.</div></div></div><div id="hhBody"></div>
+        <details class="fr" id="set-add"><summary><div class="thumb acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg></div><div class="t"><b>Add a device</b><small>A phone, or another computer</small></div></summary>
+          <div class="fr-body"><div class="notice warn" id="pinPaused" hidden></div><div class="add-two"><div><h3>A phone</h3><div id="pairCard"></div></div><div><h3>Another computer</h3><div id="hhAdd"></div></div></div></div></details>
       </div>
-      <div class="card" data-block="household" data-group="sync" data-device="mac" data-keywords="household computers computer server nas peer peers pair sync devices keys remove other mac linux">
-        <div class="head"><div><h2>Household</h2><div class="sub">Other computers share one library with this one. Each device paired here has its own key.</div></div><div class="right" id="hhRight"></div></div><div id="hhBody"></div>
+      <div class="card" data-block="layout" data-group="sync" data-device="mac" data-keywords="layout music files keep keeps every song choose quality original opus where music lives library copies storage space mark pin stream streaming cache clear limit quick copies drive free">
+        <div class="head"><div><h2>Music on this computer</h2><div class="sub">Every device sees every song. This is about the files; changing it deletes nothing.</div></div><div class="right" id="layRight"></div></div><div id="layBody"></div>
       </div>
-      <div class="card" data-block="layout" data-group="sync" data-device="mac" data-keywords="layout role companion player keep everything server where music lives library files copies storage space mark pin stream streaming cache clear limit">
-        <div class="head"><div><h2>Sync this computer</h2><div class="sub">Every device sees every song. This is what this computer is, and which files it holds.</div></div><div class="right" id="layRight"></div></div><div id="layBody"></div>
-      </div>
-      <div class="card" data-block="remote" data-group="sync" data-device="both" data-keywords="remote relay iroh away internet p2p">
-        <div class="head"><div><h2>Remote access</h2><div class="sub">How the phone reaches this computer away from home.</div></div><div class="right" id="remoteRight"></div></div><div id="remoteCard"></div>
-      </div>
-      <div class="card danger-zone" data-block="unpair" data-group="sync" data-device="both" data-keywords="unpair forget reset danger">
-        <div class="head"><h2>Unpair</h2></div><div id="dangerCard"></div>
+      <div class="card" data-block="more" data-group="sync" data-device="both" data-keywords="health database sql sqlite library songs synced behind backup damaged check remote relay iroh away internet p2p port router unpair forget reset danger">
+        <div class="head"><h2>More</h2></div>
+        <details class="fr" id="set-health"><summary><div class="thumb acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l3-7 4 14 3-7h5"/></svg></div><div class="t"><b>Library health</b><small>Whether every device is up to date</small></div><div class="end" id="healthSetRight"></div></summary><div class="fr-body" id="healthSetBody"></div></details>
+        <details class="fr" id="set-remote"><summary><div class="thumb acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20z"/></svg></div><div class="t"><b>Away from home</b><small>How your phone reaches this computer from outside</small></div><div class="end" id="remoteRight"></div></summary><div class="fr-body" id="remoteCard"></div></details>
+        <details class="fr" id="set-unpair"><summary><div class="thumb bad"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg></div><div class="t"><b>Unpair everything</b><small>Start again with a new PIN</small></div></summary><div class="fr-body" id="dangerCard"></div></details>
       </div>
       <div class="card" data-block="logins" data-group="online" data-device="both" data-keywords="soulseek login logins account accounts password username sign in credentials household">
         <div class="head"><div><h2>Logins</h2><div class="sub">One Soulseek login for the whole household: set it here or on any phone or computer, and every one uses it. The server only passes it on, sealed.</div></div><div class="right" id="loginsRight"></div></div>

@@ -680,11 +680,15 @@ class CompanionSyncManager extends ChangeNotifier {
   /// here stay until Free up space removes those not marked. The missing
   /// ones come on Wi-Fi or the cable.
   Future<void> setSyncChoice(SyncChoice choice) async {
-    // Read first: it may still follow from the mode, as it did before.
-    await keepHere.setFormat(keepHere.format);
-    await keepHere.setMode(
-      choice == SyncChoice.independent ? KeepMode.picked : KeepMode.all,
-    );
+    if (choice == SyncChoice.automatic) {
+      await keepHere.setAutomatic();
+    } else {
+      // Read first: it may still follow from the mode, as it did before.
+      await keepHere.setFormat(keepHere.format);
+      await keepHere.setMode(
+        choice == SyncChoice.independent ? KeepMode.picked : KeepMode.all,
+      );
+    }
     coming.pause(on: false);
     await _publishKeepFormat(keepHere.format);
     unawaited(lookAgain());
@@ -737,6 +741,8 @@ class CompanionSyncManager extends ChangeNotifier {
   /// here already stay as they are.
   Future<void> setKeepFormat(FormatProfile format) async {
     final clean = parseDeviceKeepFormat(format);
+    // The one Automatic takes anyway: it stays Automatic.
+    if (keepHere.automatic && clean == keepHere.format) return;
     await keepHere.setFormat(clean);
     await _publishKeepFormat(clean);
     unawaited(lookAgain());

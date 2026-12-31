@@ -1,17 +1,45 @@
-/// Settings → Household (`/js/household.js`, 5.0 C.2–C.5): the other
-/// computers this one shares its library with, pairing with one more by
-/// its address and PIN, and every device of the household. Each can be
-/// forgotten, whether it is paired here, with another computer, or gone.
+/// Settings → Devices, and Music on this computer (`/js/household.js`, 5.0
+/// C.2–C.5): laid out as the phone's Devices & Sync page (5.3). Every device
+/// is a row that opens to what can be done with it; adding one, by PIN, QR
+/// code or address, is the last row. Below: what this computer keeps.
 const uiHouseholdJs = r'''
-import {$, el, fill, badge, btn, post, get, notify, agoMs, size, fieldError} from '/js/core.js';
+import {$, el, fill, icon, btn, post, get, notify, agoMs, size, fieldError, viaOf} from '/js/core.js';
+import {app} from '/js/state.js';
 import {confirmPrompt, openSheet} from '/js/components.js';
 
-let rev = null, info = null, loading = false, adding = false, open = false;
+let rev = null, info = null, loading = false, adding = false, devSig = null;
+
+// ── Rows that open in place, as on the phone ──
+
+const opened = new Set();
+
+/// A row with an icon that opens to [body]. [id] keeps it open while the
+/// page redraws, and is where `#settings/<id>` lands.
+function fold(id, {ic, lead, title, sub, right}, ...body) {
+  const d = el('details', {class: 'fr', id: 'set-' + id, open: opened.has(id)},
+    el('summary', {}, lead || el('div', {class: 'thumb acc'}, icon(ic)),
+      el('div', {class: 't'}, el('b', {}, title), sub ? el('small', {}, sub) : null),
+      right ? el('div', {class: 'end small mute'}, right) : null),
+    el('div', {class: 'fr-body'}, ...body));
+  d.addEventListener('toggle', () => { if (d.isConnected) d.open ? opened.add(id) : opened.delete(id); });
+  return d;
+}
+
+const opt = (title, text, ...right) => el('div', {class: 'opt'},
+  el('div', {}, el('div', {class: 't'}, title), text ? el('div', {class: 'x'}, text) : null),
+  right.length ? el('div', {class: 'btns'}, ...right) : null);
+
+/// A device's icon and how it is reached: green when connected; a cross when
+/// not, red only for the server, since the others come and go.
+const LINKS = {on: 'Connected', trouble: 'Connected, with a problem', lost: 'Not connected', away: 'Not connected'};
+const devIcon = (ic, link) => el('div', {class: 'dv ' + link, role: 'img', 'aria-label': LINKS[link]}, icon(ic),
+  link === 'on' ? null : el('span', {class: 'dv-m'}, link === 'trouble' ? '!' : icon('x')));
 
 /// Called with every state: fetches again when the household changed or
 /// a round started or ended.
 export function renderHousehold(s) {
   renderLayout(s);
+  drawDevices(s);
   const h = s.household || {rev: 0, busy: false};
   const key = h.rev + ':' + h.busy;
   if (key !== rev && !loading) load(key);
@@ -22,28 +50,46 @@ async function load(key) {
   try { info = await get('/api/household'); rev = key; } catch (_) { /* next state tries again */ } finally { loading = false; draw(); }
 }
 
-const kinds = {phone: 'Phone', computer: 'Computer'};
 const seen = iso => { const t = Date.parse(iso); return isNaN(t) ? '' : 'last seen ' + agoMs(t); };
+const roleOf = (s, uid) => ((s.household || {}).devices || []).find(d => d.uid === uid)?.role;
 
-function computerRow(c) {
-  const status = c.running ? 'Syncing…'
-    : c.error ? c.error
-    : c.synced ? 'Synced ' + agoMs(c.synced) + (c.in || c.out ? ' · ' + (c.in || 0) + ' in, ' + (c.out || 0) + ' out' : '')
-    : 'Not synced yet';
-  return el('div', {class: 'row', style: 'gap:8px;padding:8px 0'},
-    el('div', {class: 'grow'},
-      el('div', {}, c.name, ' ', c.error ? badge('Trouble', 'warn') : null),
-      el('div', {class: 'tiny mute'}, c.address + ' · ' + status)),
-    btn('Forget', () => forgetComputer(c), 'ghost small'));
+/// This computer: its role is what the other devices go by.
+function meRow(s, me) {
+  const server = s.role === 'server';
+  // 5.2 D17: Linux without a desktop is always the server; the switch is
+  // shown, not offered.
+  const seg = s.server_only ? null : el('div', {class: 'seg', role: 'group', 'aria-label': 'This computer is'},
+    ...ROLES.map(([k, label]) => el('button', {class: s.role === k ? 'on' : '', 'aria-pressed': String(s.role === k), onclick: () => setRole(k, (s.layout || {}).choice)}, label)));
+  const text = (ROLES.find(r => r[0] === s.role) || ROLES[0])[2] + (s.server_only ? ' It has no desktop, so it is always the server.' : '');
+  return fold('me', {lead: devIcon(server ? 'server' : 'mac', 'on'), title: me.name || s.name, sub: 'This computer' + (server ? ' · the server' : '')},
+    opt('This computer is', text, seg),
+    opt('Address', me.addresses && me.addresses.length ? me.addresses.join(' or ') : 'No network address'));
 }
 
-function deviceRow(d) {
-  return el('div', {class: 'row', style: 'gap:8px;padding:6px 0'},
-    el('div', {class: 'grow'},
-      el('div', {}, d.name || 'Device'),
-      el('div', {class: 'tiny mute'}, (kinds[d.kind] || 'Device') + ' · ' + seen(d.seen))),
-    btn('Forget', () => forgetHere({id: d.id, uid: d.uid, name: d.name || 'this device'}), 'ghost small'));
+function phoneRow(s, d) {
+  const c = (s.clients || []).find(c => c.device_id === 'uid:' + d.uid) || (s.clients || []).find(c => c.name === d.name);
+  const up = c && app.live && app.live.name === c.name;
+  const away = !up && s.away && s.away.device === d.name ? s.away : null;
+  return fold('dev-' + d.uid, {lead: devIcon('phone', up ? 'on' : 'away'), title: d.name || 'Phone',
+    sub: up ? 'Connected · ' + viaOf(c) : 'Not connected · ' + seen(d.seen)},
+    away ? opt(away.title, away.detail) : null,
+    c && c.app_version ? opt('Mai An', 'Version ' + c.app_version.replace('+', ' (') + (c.app_version.includes('+') ? ')' : '')) : null,
+    forgetOpt(() => forgetHere({id: d.id, uid: d.uid, name: d.name || 'this device'})));
 }
+
+function computerRow(s, c) {
+  const server = (roleOf(s, c.uid) || c.role) === 'server';
+  const link = !c.error ? 'on' : c.refused ? 'trouble' : server ? 'lost' : 'away';
+  const synced = c.synced ? 'Synced ' + agoMs(c.synced) : 'Not synced yet';
+  return fold('dev-' + c.uid, {lead: devIcon(server ? 'server' : 'mac', link), title: c.name,
+    sub: (server ? 'The server · ' : '') + (c.running ? 'Syncing…' : c.error ? (c.refused ? 'Needs pairing again' : 'Not connected') + (c.synced ? ' · synced ' + agoMs(c.synced) : '') : (c.away ? 'Away from home · ' : '') + synced)},
+    c.error ? opt(c.refused ? 'It no longer knows this computer' : 'Could not reach it', c.error) : null,
+    opt('Library', synced + (c.in || c.out ? ' · ' + (c.in || 0) + ' in, ' + (c.out || 0) + ' out' : ''), btn('Sync now', syncNow, 'ghost', 'refresh')),
+    c.away ? opt('Encrypted link', 'It is on another network. Songs and changes go over the internet, readable only by your devices.') : opt('Address', c.address),
+    forgetOpt(() => forgetComputer(c)));
+}
+
+const forgetOpt = run => opt('Forget this device', 'It can’t connect until it is paired again. Your library stays.', btn('Forget…', run, 'danger'));
 
 /// How a device this computer has no link with gets one (5.3 H2).
 const waitsOn = d => d.kind === 'phone' ? 'connects by itself when it is next on your network'
@@ -52,56 +98,54 @@ const waitsOn = d => d.kind === 'phone' ? 'connects by itself when it is next on
   : 'has an older version: update it, or add it with its PIN';
 
 /// A device paired with another computer, or gone quiet.
-function otherRow(d) {
-  return el('div', {class: 'row', style: 'gap:8px;padding:6px 0'},
-    el('div', {class: 'grow'},
-      el('div', {}, d.name || 'Device'),
-      el('div', {class: 'tiny mute'}, (d.kind === 'phone' ? 'Phone' : 'Computer') + ' · ' + waitsOn(d) + (d.seen ? ' · last heard of ' + agoMs(d.seen) : ''))),
-    btn('Forget', () => forgetHere({uid: d.uid, name: d.name || 'this device'}), 'ghost small'));
-}
+const otherRow = d => opt(d.name || 'Device', (d.kind === 'phone' ? 'Phone' : 'Computer') + ' · ' + waitsOn(d) + (d.seen ? ' · last heard of ' + agoMs(d.seen) : ''),
+  btn('Forget…', () => forgetHere({uid: d.uid, name: d.name || 'this device'}), 'ghost'));
 
 function addForm() {
   const address = el('input', {type: 'text', placeholder: 'Address, like 192.168.1.20', 'aria-label': 'Address of the other computer', autocomplete: 'off', style: 'flex:1;min-width:180px'});
   const pin = el('input', {type: 'text', placeholder: 'PIN', 'aria-label': 'Its PIN', inputmode: 'numeric', autocomplete: 'off', maxlength: '12', style: 'width:90px'});
   let row;
-  const go = btn(adding ? 'Pairing…' : 'Pair', async () => {
+  const go = btn('Pair', async () => {
     if (adding) return;
     const missing = [address, pin].filter(i => !i.value.trim());
     if (missing.length) { fieldError(missing, 'Type its address and PIN', row); return; }
     adding = true; go.disabled = true; go.lastChild.textContent = 'Pairing…';
     try {
       const r = await post('/api/household/add', {address: address.value, pin: pin.value});
-      if (r._ok) { info = r; open = false; notify('Paired: the library syncs now'); }
-    } finally { adding = false; draw(); }
+      if (r._ok) { info = r; address.value = pin.value = ''; notify('Paired: the library syncs now'); }
+    } finally { adding = false; go.disabled = false; go.lastChild.textContent = 'Pair'; draw(); }
   }, '', 'plus');
   pin.addEventListener('keydown', e => { if (e.key === 'Enter') go.click(); });
-  row = el('div', {class: 'row', style: 'gap:8px;flex-wrap:wrap'}, address, pin, go,
-    btn('Cancel', () => { open = false; draw(); }, 'ghost'));
-  return el('div', {style: 'padding:10px 0'},
-    el('div', {class: 'small mute', style: 'padding-bottom:8px'}, 'On the other computer, open Settings → Household to see its address and PIN. Once is enough: your other devices then know it too, without its PIN.'),
-    row);
+  row = el('div', {class: 'row', style: 'gap:8px;flex-wrap:wrap'}, address, pin, go);
+  return [el('div', {class: 'small mute', style: 'padding-bottom:10px'}, 'On the other computer, open Settings → Devices & Sync → Add a device for its address and PIN. Once is enough: your other devices then know it too.'), row,
+    el('div', {class: 'tiny mute', style: 'padding-top:10px'}, 'Is it somewhere else? Pair it with your phone there. The phone introduces it to your server, and they connect over an encrypted link.')];
 }
 
 function draw() {
-  if (!info) return;
-  const cs = info.computers || [], ds = (info.devices || []).filter(d => d.kind !== 'computer');
-  const trouble = cs.some(c => c.error);
-  fill('hhRight', cs.length ? badge(cs.length === 1 ? '1 computer' : cs.length + ' computers', trouble ? 'warn' : 'ok') : null);
-  const me = info.me || {};
+  devSig = null;
+  if (app.S) drawDevices(app.S);
+}
+
+/// Redrawn only when something it shows changed, and once a minute for the
+/// times in it.
+function drawDevices(s) {
+  if (!info || !$('hhBody')) return;
+  if (!$('hhAdd').childElementCount) fill('hhAdd', ...addForm());
+  const me = info.me || {}, cs = info.computers || [], ds = (info.devices || []).filter(d => d.kind !== 'computer'), others = info.others || [];
+  const live = app.live;
+  const sig = JSON.stringify([info, s.role, s.server_only, live && [live.name, live.ip, live.app_version], s.remote && s.remote.path, s.away && s.away.at, (s.layout || {}).choice,
+    ((s.household || {}).devices || []).map(d => d.uid + d.role), Math.floor(Date.now() / 60000)]);
+  if (sig === devSig) return;
+  devSig = sig;
+  fill('pinPaused', me.pin_paused || null);
+  $('pinPaused').hidden = !me.pin_paused;
+  const servers = cs.filter(c => (roleOf(s, c.uid) || c.role) === 'server');
   fill('hhBody',
-    el('div', {class: 'small', style: 'font-weight:600;padding-top:4px'}, 'Other computers'),
-    cs.length ? cs.map(computerRow) : el('div', {class: 'small mute', style: 'padding:6px 0'}, 'None yet. A computer added here keeps the same library as this one, both ways.'),
-    open ? addForm() : el('div', {class: 'row', style: 'gap:8px;padding:8px 0'},
-      btn('Add a computer', () => { open = true; draw(); }, cs.length ? 'ghost' : '', 'plus'),
-      cs.length ? btn('Sync now', syncNow, 'ghost', 'refresh') : null),
-    el('div', {class: 'tiny mute', style: 'padding-bottom:10px'},
-      'This one: ' + (me.addresses && me.addresses.length ? me.addresses.join(' or ') : 'no network address') + ' · PIN ', el('span', {class: 'mono'}, me.pin || '')),
-    me.pin_paused ? el('div', {class: 'small', style: 'padding-bottom:10px'}, me.pin_paused) : null,
-    el('div', {class: 'small', style: 'font-weight:600;padding-top:6px;border-top:1px solid var(--line)'}, ds.length ? 'Paired devices' : 'No device is paired'),
-    ...ds.map(deviceRow),
-    ...(info.others || []).length ? [
-      el('div', {class: 'small', style: 'font-weight:600;padding-top:10px;border-top:1px solid var(--line)'}, 'Not connected to this computer yet'),
-      ...info.others.map(otherRow)] : []);
+    meRow(s, me),
+    ...servers.map(c => computerRow(s, c)),
+    ...ds.map(d => phoneRow(s, d)),
+    ...cs.filter(c => !servers.includes(c)).map(c => computerRow(s, c)),
+    others.length ? fold('others', {ic: 'people', title: 'Not linked yet', sub: 'Your devices that haven’t met this computer', right: String(others.length)}, ...others.map(otherRow)) : null);
 }
 
 let asked = null;
@@ -156,8 +200,8 @@ function forgetComputer(c) {
 
 // Two questions (5.3), as on the phone: what it keeps, and in which quality.
 const CHOICES = [
-  ['mirror', 'Mirror', 'Every song in your library, from the other devices while they are reachable.'],
-  ['independent', 'Independent', 'What you add here and the songs you download from your other devices. The rest is grey and streams.'],
+  ['independent', 'Songs I choose', 'What you add here and the songs you download from your other devices. The rest streams.'],
+  ['mirror', 'Every song', 'New songs come here by themselves from your other devices.'],
 ];
 
 // Stream from first (5.3 R10) and stream quality (5.3): the same switch and
@@ -173,17 +217,16 @@ function streamPrefs(sp) {
     : sp.first === 'server' ? (sp.has_server ? 'The server, when it has the song.' : 'The server, when there is one; else the best copy.')
     : 'That computer, when it has the song.';
   const on = !!sp.originals_metered;
-  const input = el('input', {type: 'checkbox', checked: on, 'aria-label': 'Stream originals on metered networks'});
+  const input = el('input', {type: 'checkbox', checked: on, 'aria-label': 'Full quality on metered networks'});
   input.addEventListener('change', async () => {
     const r = await post('/api/stream-prefs', {originals_metered: input.checked});
     if (!r._ok) input.checked = on;
   });
   return [
-    el('div', {class: 'opt'}, el('div', {}, el('div', {class: 't'}, 'Stream from first'),
-      el('div', {class: 'x'}, firstText + ' A device whose file is above the quality allowed gives way to one at it.')), first),
-    el('div', {class: 'opt'}, el('div', {}, el('div', {class: 't'}, 'Stream originals on metered networks'),
-      el('div', {class: 'x'}, 'Metered: the phone on mobile data or a Wi-Fi marked metered, or this computer on a hotspot or Low Data Mode. Off, songs play Optimised there: smaller, so they start sooner and stop less. Other networks stream the original, except when only the relay connects the two.')),
-      el('label', {class: 'switch'}, input, el('span', {}))),
+    opt('Stream from first', firstText, first),
+    el('label', {class: 'opt', style: 'cursor:pointer'}, el('div', {}, el('div', {class: 't'}, 'Full quality on metered networks'),
+      el('div', {class: 'x'}, 'On a hotspot or in Low Data Mode. Off, songs are made smaller there, so they start sooner and stop less.')),
+      el('span', {class: 'switch'}, input, el('span', {}))),
   ];
 }
 let layoutKey = null;
@@ -207,8 +250,8 @@ function cacheSetting(cache) {
     const r = await post('/api/stream-cache/limit', {bytes: Number(picker.value)});
     if (!r._ok) picker.value = String(cache.limit);
   }}, ...choices.map(([n, label]) => el('option', {value: n, selected: n === cache.limit}, label)));
-  return el('div', {class: 'opt'}, el('div', {}, el('div', {class: 't'}, 'Cache for streamed songs'),
-    el('div', {class: 'x'}, cache.used == null ? 'Usage unavailable' : cacheSize(cache.used) + ' used on this computer')),
+  return el('div', {class: 'opt'}, el('div', {}, el('div', {class: 't'}, 'Keep streamed songs, at most'),
+    el('div', {class: 'x'}, cache.used == null ? 'Usage unavailable' : cacheSize(cache.used) + ' used. What played longest ago goes first.')),
     el('div', {class: 'row'}, picker, clearCacheButton(cache.used)));
 }
 
@@ -229,50 +272,45 @@ function renderLayout(s) {
   const curFmt = formats.find(f => f.wire === L.format) || formats[0] || {};
   const left = (s.fetch || {}).left || 0;
   const mirrors = choice !== 'independent';
-  fill('layRight', badge(L.missing ? L.missing + ' to come' : 'All here', L.missing ? '' : 'ok'));
   const server = s.role === 'server';
-  // 5.2 D17: Linux without a desktop is always the server; the switch is
-  // shown, not offered.
-  const roleSeg = s.server_only ? badge('The server') : el('div', {class: 'seg', role: 'group', 'aria-label': 'This computer is'},
-    ...ROLES.map(([k, label]) => el('button', {class: s.role === k ? 'on' : '', 'aria-pressed': String(s.role === k), onclick: () => setRole(k, choice)}, label)));
-  const roleText = (ROLES.find(r => r[0] === s.role) || ROLES[0])[2] + (s.server_only ? ' It has no desktop, so it is always the server.' : '');
+  const kept = L.kept ? songsOf(L.kept) + ' chosen' : 'No song is chosen yet';
+  fill('layRight');
   fill('layBody',
-    el('div', {class: 'opt', style: 'border-top:0'},
-      el('div', {}, el('div', {class: 't'}, 'This computer is'), el('div', {class: 'x'}, roleText)),
-      roleSeg),
-    el('div', {class: 'opt'},
-      el('div', {}, el('div', {class: 't'}, 'What it keeps'), el('div', {class: 'x'}, cur[2])),
-      choiceSeg(choice, k => setChoice(k))),
-    el('div', {class: 'opt'},
-      el('div', {}, el('div', {class: 't'}, 'Quality'), el('div', {class: 'x'}, qualityText(L, curFmt))),
-      qualityPick(L, formats)),
-    keepBar(L, s),
+    ...keepBar(L, s, left),
+    driveAway(s),
+    fold('keeps', {ic: 'check', title: 'What it keeps', sub: cur[1] + ', ' + (curFmt.label || 'Original')},
+      el('div', {class: 'rads', role: 'radiogroup', 'aria-label': 'What this computer keeps'},
+        ...(server ? [...CHOICES].reverse() : CHOICES).map(([k, name, text]) => el('button', {class: 'rad' + (choice === k ? ' on' : ''), role: 'radio', 'aria-checked': String(choice === k), onclick: () => setChoice(k, choice, server)},
+          el('span', {class: 'rad-o'}), el('span', {}, el('b', {}, name), el('small', {}, text + (server && k === 'mirror' ? ' Suggested for a server.' : '')))))),
+      mirrors ? null : el('div', {class: 'tiny mute', style: 'padding:2px 0 10px'}, kept + '. Choose more in the Library: a song’s ⋯ menu, Download to this computer.'),
+      opt('Quality', qualityText(L, curFmt, server), qualityPick(L, formats, server))),
     ...quickCopies(s),
-    s.stream_cache ? cacheSetting(s.stream_cache) : null,
-    ...(sp && !server ? streamPrefs(sp) : []),
-    choice === 'independent' ? el('div', {class: 'tiny mute', style: 'padding:6px 0'},
-      (L.kept ? L.kept + ' song' + (L.kept === 1 ? '' : 's') + ' chosen' : 'No song is chosen yet') + '. Choose songs in the Library: their ⋯ menu, Download to this computer.') : null,
-    L.missing ? el('div', {class: 'tiny mute', style: 'padding:6px 0'},
-      left && s.fetch.waiting ? 'They wait: ' + s.fetch.waiting + '.' : left ? 'Getting them now.' : 'They come when a device that has them is reachable.') : null,
-    mirrors ? null : el('div', {class: 'opt'},
-      el('div', {}, el('div', {class: 't'}, 'Free up space'), el('div', {class: 'x'}, 'Removes music from this computer that another device holds the very same file of, the longest unplayed first. Songs you downloaded from another device or marked “Always keep” stay, and every song stays in your library.')),
-      btn('Free up space…', freeUpSheet, '', 'trash')),
-    el('div', {class: 'tiny mute', style: 'padding-top:6px'}, 'Each device chooses for itself. Changing this never deletes a song. Songs come over the local network or the cable; streaming covers the rest.'));
+    server ? null : fold('streaming', {ic: 'wave', title: 'Streaming', sub: 'Songs whose files are on another device'},
+      ...(sp ? streamPrefs(sp) : []), s.stream_cache ? cacheSetting(s.stream_cache) : null),
+    server && s.stream_cache ? fold('streaming', {ic: 'wave', title: 'Streamed songs', sub: s.stream_cache.used == null ? 'Kept for a while' : cacheSize(s.stream_cache.used) + ' kept for a while'}, cacheSetting(s.stream_cache)) : null,
+    mirrors ? null : el('div', {class: 'fr-row'}, el('div', {class: 'thumb acc'}, icon('trash')),
+      el('div', {class: 't'}, el('b', {}, 'Free up space'), el('small', {}, 'Removes files another device also holds, the longest unplayed first')),
+      btn('Choose how much…', freeUpSheet, 'ghost')));
 }
 
 const songsOf = n => n.toLocaleString() + (n === 1 ? ' song' : ' songs');
 
-function qualityText(L, f) {
-  if (!f.wire || f.wire === 'original') return 'Every file as it is.';
-  const above = L.above ? ' ' + songsOf(L.above) + ' here ' + (L.above === 1 ? 'is' : 'are') + ' larger than this: Convert copies, in the Library, makes them smaller.' : '';
+function qualityText(L, f, server) {
+  if (!f.wire || f.wire === 'original') return 'The same file, unchanged.';
+  const above = L.above && !server ? ' ' + songsOf(L.above) + ' here ' + (L.above === 1 ? 'is' : 'are') + ' larger than this: Convert copies, in the Library, makes them smaller.' : '';
   return f.subtitle + ', for songs that come from now on. Made from lossless files only: an MP3 or AAC stays as it is.' + above;
 }
 
 // Each quality with the room the songs take in it.
-function qualityPick(L, formats) {
+function qualityPick(L, formats, server) {
   const sizes = (L.look || {}).sizes || {};
-  const text = f => f.label + (sizes[f.wire] ? ' · ' + size(sizes[f.wire]) : '') + (f.suggested ? ' · suggested' : '');
+  const text = f => f.label + (sizes[f.wire] ? ' · ' + size(sizes[f.wire]) : '') + ((server ? f.wire === 'original' : f.suggested) ? ' · suggested' : '');
   const pick = el('select', {'aria-label': 'Quality', onchange: async () => {
+    // Songs that come smaller are no copy to fall back on: said before.
+    if (L.choice === 'mirror' && L.format === 'original' && !await confirmPrompt({
+      title: 'Save new songs as ' + (formats.find(f => f.wire === pick.value) || {}).label + '?',
+      message: 'From now on this computer gets smaller copies made from the lossless files. The files already here stay as they are.\n\nThe lossless file of a new song is then only on the device it came from: delete it there, and it is gone.',
+      confirm: 'Save smaller copies', cancel: 'Keep Original'})) { pick.value = L.format; return; }
     const r = await post('/api/layout', {format: pick.value});
     if (!r._ok) { pick.value = L.format; return; }
     layoutKey = null;
@@ -282,24 +320,33 @@ function qualityPick(L, formats) {
 }
 
 // How much of what it keeps is here, and the room it takes.
-function keepBar(L, s) {
-  const k = L.look || {};
-  if (!k.songs) return null;
-  const here = k.songs - (k.coming || 0), free = s.mac && s.mac.free;
-  return el('div', {style: 'padding:10px 0'},
-    el('div', {class: 'bar'}, el('i', {style: 'width:' + Math.round(100 * here / k.songs) + '%'})),
-    el('div', {class: 'tiny mute', style: 'padding-top:6px'},
-      [size(k.bytes || 0) + ' on this computer', here === k.songs ? 'all ' + songsOf(k.songs) : here.toLocaleString() + ' of ' + songsOf(k.songs), free != null ? size(free) + ' free' : null].filter(Boolean).join(' · ')));
+function keepBar(L, s, left) {
+  const k = L.look || {}, free = s.mac && s.mac.free;
+  if (k.counting) return [el('div', {class: 'small mute', role: 'status', style: 'padding-bottom:12px'}, 'Counting the music here…')];
+  if (!k.songs) return [el('div', {class: 'small mute', style: 'padding-bottom:12px'}, 'No music here yet. Every song of your other devices still shows in the library, and streams.')];
+  const coming = k.coming || 0, here = k.songs - coming, all = !coming;
+  const line = (cls, label, n) => el('div', {class: 'lg'}, el('i', {class: cls}), el('span', {class: 'grow'}, label), el('span', {class: 'mute num'}, n));
+  return [
+    el('div', {class: 'keep-top'}, el('b', {}, size(k.bytes || 0)), el('span', {}, all ? (L.choice === 'mirror' ? 'All ' : '') + songsOf(k.songs) : here.toLocaleString() + ' of ' + songsOf(k.songs))),
+    el('div', {class: 'bar big'}, el('i', {style: 'width:' + 100 * here / k.songs + '%'})),
+    line('here', 'Here', here.toLocaleString()),
+    all ? null : line('come', 'Still to come' + (s.fetch && s.fetch.waiting && left ? ' · waits: ' + s.fetch.waiting : left ? ' · coming now' : ' · when a device that has them connects'), coming.toLocaleString()),
+    free != null ? line('free', 'Free on this computer', size(free)) : null,
+  ];
 }
 
 // Music on an external drive: a small copy of each song stays on this
 // computer's own disk, and plays while the drive is asleep or unplugged.
-function quickCopies(s) {
+function driveAway(s) {
   const q = s.quick || {}, waiting = s.waiting_songs || 0;
-  const away = s.drive_away ? el('div', {class: 'small', role: 'status', style: 'padding:8px 0;color:var(--warn)'},
+  return s.drive_away ? el('div', {class: 'small', role: 'status', style: 'padding:8px 0;color:var(--warn)'},
     "The drive with the music isn't connected. " + (q.done ? 'Songs play from their quick copies' : 'Its songs come back with it') +
     (waiting ? ', and ' + songsOf(waiting) + ' that came meanwhile ' + (waiting === 1 ? 'waits' : 'wait') + ' here for it.' : '.')) : null;
-  if (!q.offered) return [away];
+}
+
+function quickCopies(s) {
+  const q = s.quick || {};
+  if (!q.offered) return [];
   const input = el('input', {type: 'checkbox', checked: q.on, 'aria-label': 'Quick copies'});
   input.addEventListener('change', async () => {
     const on = input.checked;
@@ -310,18 +357,18 @@ function quickCopies(s) {
   });
   const how = !q.on ? null : q.songs && q.done >= q.songs ? 'All ' + songsOf(q.songs) + ' · ' + size(q.bytes)
     : (q.done || 0).toLocaleString() + ' of ' + songsOf(q.songs || 0) + ' · ' + size(q.bytes || 0) + (q.needs > q.bytes ? ' of about ' + size(q.needs) : '') + (q.waits && !s.drive_away ? ' · ' + q.waits : '');
-  return [away, el('div', {class: 'opt'},
-    el('div', {}, el('div', {class: 't'}, 'Quick copies'),
-      el('div', {class: 'x'}, "Your music is on another drive. An Opus copy of each song on this computer's own disk starts at once, and plays while the drive sleeps or is unplugged."),
-      how ? el('div', {class: 'tiny mute', style: 'padding-top:4px'}, how) : null),
-    el('label', {class: 'switch'}, input, el('span', {})))];
+  return [fold('quick', {ic: 'bolt', title: 'Quick copies', sub: how || 'Off'},
+    el('label', {class: 'opt', style: 'cursor:pointer'},
+      el('div', {}, el('div', {class: 't'}, 'Keep a small copy of each song here'),
+        el('div', {class: 'x'}, "Your music is on another drive. An Opus copy on this computer's own disk starts at once, and plays while the drive sleeps or is unplugged. The files on the drive are never changed.")),
+      el('span', {class: 'switch'}, input, el('span', {}))))];
 }
 
 // ── Companion or the server (5.0 D2.1) ──
 
 const ROLES = [
-  ['companion', 'A Companion', 'A full player, like a bigger phone: songs play and download here, and it sends and streams songs.'],
-  ['server', 'The server', 'Always on for the other devices: it keeps music, streams it, downloads and converts when asked. It starts with the computer and stays awake on mains power. Nothing plays here.'],
+  ['companion', 'A Companion', 'A full player, like a bigger phone: it plays, downloads and streams, on its own or with your other devices.'],
+  ['server', 'The server', 'Optional: one computer that stays on for the others. It backs up the music and streams it to them. Nothing plays here.'],
 ];
 
 // Turning on server mode asks what it keeps (5.3 H2): Mirror first, since
@@ -344,7 +391,7 @@ function serverPrompt(now) {
     const text = el('div', {class: 'tiny mute'});
     const draw = () => {
       holder.replaceChildren(choiceSeg(pick, k => { pick = k; draw(); }, 'What the server keeps'));
-      text.textContent = (CHOICES.find(c => c[0] === pick) || CHOICES[0])[2] + (pick === 'mirror' ? ' Most servers mirror, so every song can stream from it.' : '');
+      text.textContent = (CHOICES.find(c => c[0] === pick) || CHOICES[0])[2] + (pick === 'mirror' ? ' Suggested for a server, so every song can stream from it.' : '');
     };
     draw();
     let answered = false;
@@ -367,11 +414,16 @@ function serverPrompt(now) {
   });
 }
 
-async function setChoice(k) {
+async function setChoice(k, now, server) {
+  if (k === now) return;
+  if (k === 'independent' && server && !await confirmPrompt({
+    title: 'Stop keeping every song on the server?',
+    message: 'The files here stay. New songs no longer come by themselves, so a song that is only on your phone is lost with it.',
+    confirm: 'Only songs I choose', cancel: 'Keep every song'})) return;
   const r = await post('/api/layout', {choice: k});
   if (!r._ok) return;
   layoutKey = null;
-  notify(k === 'mirror' ? 'Mirror: every song comes here' : 'Independent: marked songs come here; the rest streams');
+  notify(k === 'mirror' ? 'Every song comes here' : 'Songs you choose come here; the rest streams');
 }
 
 // ── Free up space (5.0 D.5) ──

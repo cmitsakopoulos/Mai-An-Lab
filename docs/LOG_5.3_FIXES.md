@@ -8,7 +8,7 @@ runtime (`mai_an_core`) are shared Dart, so iOS gets those changes when it
 merges `ios/5.3`. Only native code (Swift, Kotlin, Podfile) or the Mac
 Companion (`mai_an_mac`) needs anything more. A row says when it does.
 
-## Moving files between devices (T1–T26, 2026-12-31)
+## Moving files between devices (T1–T32, 2026-12-31)
 
 Asked for: as easy to understand as Spotify, and pretty. Songs a phone lacks
 could only be ticked one tap at a time.
@@ -41,6 +41,12 @@ could only be ticked one tap at a time.
 | T24 | A playlist is one list in its own order, where songs that weren't here sat in a section below. They move, are added and removed like the others. | `lib/data/playlists.dart` (`songsInPlaylistJob`), `playlist_page.dart` | all | Shared Dart |
 | T25 | The computer analyses the songs no phone has a file of and looks up their lyrics (`OwnSongs`), one at a time, after songs being streamed, on mains, while `auto_facts` is on. Files on its own disk are read before those on a drive. | `mai_an_mac/src/own_songs.dart`, `server.dart` | Companion | – |
 | T26 | The matcher knows a Greek name in Latin letters (`sameInLatin`) and searches the shops for both; a translation in brackets and an album's track numbers in titles are left out of lookups and lyrics (`numberedTitles`: only where another song of the album has one too, so "93 'til Infinity" stays). `kMatchRules` 3: what was left open is asked once more. | `mai_an_core/lib/src/song_match/greek.dart`, `numbered.dart`, `names.dart`, `sources.dart` | all | Shared Dart |
+| T27 | Devices & Sync laid out anew: devices with how each is reached (green; amber "!"; a red cross only for the server; grey for others away), the music kept here with one bar, and folds for the rest. The phone's Automatic keeps songs chosen in a suggested quality (`SyncChoice.automatic`). | `mai_an_flutter/lib/settings/device_card.dart`, `keep_sections.dart`, `sync_hub.dart`, `mai_an_mac/src/ui/page_household.dart`, `src/ui_page.dart`, `src/ui/page_settings.dart` | all | Shared Dart |
+| T28 | Play the original when connected (`play_originals`, off): a song with a smaller file here streams the server's (`OriginalFirstSource`), not over a relay or a metered network, nor while a quality is picked. No answer in 4 s, or a drop, goes on with the phone's own file at the same second. | `mai_an_flutter/lib/stream/streamer.dart`, `song_audio_source.dart`, `lib/player/audio_handler.dart` | phone | Shared Dart |
+| T29 | Library health: a quick check of the database, its backup, and each device's songs (`library_health.dart`, `/api/library/health`). A server refuses to convert its library in place, and risky choices ask first. | `mai_an_core/lib/src/library_health.dart`, `mai_an_mac/src/db_check.dart`, `src/ui/health_card.dart` | Companion | – |
+| T30 | Report a problem is gone from the phone: it only reached the paired computer's Diagnostics. Caught errors still go there. | `mai_an_flutter/lib/sync/problem_reports.dart`, `lib/settings/sync_hub.dart` | phone | Shared Dart |
+| T31 | A Companion reaches the server over the remote link when it isn't on this network (`PeerLink`): it dials with a key of its own (`link:` in its record's `can`, so every version passes it on), and `Peers` sends its requests to the tunnel's local port until the server answers here again. `Joining` asks over it too, so a computer that only met the phone is let in. The server lets in household computers holding a device key (`aside` in the gate), beside the phone: the status stays the phone's. A key forgotten there closes its connection. | `mai_an_mac/src/peer_link.dart`, `peers.dart`, `joining.dart`, `p2p_host.dart`, `maian_p2p/src/tunnel.rs` | Companion | – |
+| T32 | Test only: the deadline for stopping `maian serve` is two minutes (macOS CI needs more than one). | `mai_an_mac/test/stops_test.dart` | – | – |
 
 ## FLAC in an M4A (M34, 2026-12-30)
 

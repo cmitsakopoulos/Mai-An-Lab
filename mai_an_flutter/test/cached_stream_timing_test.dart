@@ -1,9 +1,12 @@
+// ignore_for_file: experimental_member_use
 import 'dart:async';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:just_audio/just_audio.dart'
+    show StreamAudioResponse, StreamAudioSource;
 // ignore: depend_on_referenced_packages
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 import 'package:mai_an_core/catalogue.dart'
@@ -24,6 +27,9 @@ import 'no_port.dart';
 /// path, and whether iOS is asked for exact timing in it.
 final given = <({bool streams, String path, bool exact})>[];
 final calls = <String>[];
+
+/// Where the phone's player was told to start, each time it loaded.
+final loads = <(int?, Duration?)>[];
 
 /// The order the phone's player was last told to play its rows in, shuffled.
 List<int> told = const [];
@@ -62,11 +68,28 @@ class _Player extends AudioPlayerPlatform {
     ),
   );
 
+  /// The song at [index] broke off, [position] in.
+  void breaks(int index, Duration position) => _events.add(
+    PlaybackEventMessage(
+      processingState: ProcessingStateMessage.idle,
+      updateTime: DateTime.now(),
+      updatePosition: position,
+      bufferedPosition: position,
+      duration: const Duration(minutes: 3),
+      icyMetadata: null,
+      currentIndex: index,
+      androidAudioSessionId: null,
+      errorCode: 0,
+      errorMessage: 'Source error',
+    ),
+  );
+
   @override
   Stream<PlaybackEventMessage> get playbackEventMessageStream => _events.stream;
   @override
   Future<LoadResponse> load(LoadRequest request) async {
     _note(request.toMap());
+    loads.add((request.initialIndex, request.initialPosition));
     at(request.initialIndex ?? 0);
     return LoadResponse(duration: const Duration(minutes: 3));
   }
@@ -154,6 +177,7 @@ void main() {
     cache = StreamCache(Directory('${dir.path}/cache'));
     given.clear();
     calls.clear();
+    loads.clear();
   });
   tearDown(() => dir.deleteSync(recursive: true));
 
@@ -163,7 +187,7 @@ void main() {
 
   /// As the app makes it. A song is named after its format; "own" ones are
   /// this phone's files, the rest a computer's, which is not to be asked.
-  SongStreamer streamer() => SongStreamer(
+  SongStreamer streamer({bool originals = false}) => SongStreamer(
     cache: cache,
     copies: (uid) async {
       final own = uid.startsWith('own '), codec = uid.split(' ').last;
@@ -197,7 +221,8 @@ void main() {
       ),
     ],
     metered: () async => false,
-    pref: (_) => null,
+    pref: (k) =>
+        originals && k == SongStreamer.originalsHerePref ? 'true' : null,
     savePref: (_, _) async {},
   );
 
@@ -359,6 +384,48 @@ void main() {
     expect(given.where((g) => g.streams), isEmpty);
   });
 
+  test('Play the original when connected: only on, and only for files that '
+      'can be a small copy', () async {
+    for (final on in [false, true]) {
+      given.clear();
+      final (h, _) = await joined(streamer(originals: on), iphone: false);
+      await h.setPlaylist(
+        [
+          for (final x in const ['m4a', 'opus', 'flac', 'mp3']) local('a b.$x'),
+        ],
+        0,
+        autoplay: false,
+      );
+      await settle();
+      expect([for (final g in given) g.streams], [on, on, false, false]);
+    }
+  });
+
+  test('an original that breaks off goes on from the same place in the '
+      'phone\'s own file; that one failing too, the next song plays', () async {
+    final made = <_Behind>[];
+    final (h, _) = await joined(streamer(), iphone: false);
+    h.fileSource = (path, item) {
+      final s = _Behind(path, item);
+      made.add(s);
+      return s;
+    };
+    await h.setPlaylist([local('a.m4a'), local('b.m4a')], 0, autoplay: false);
+    await settle();
+    // Another one after each load.
+    _Player player() => (JustAudioPlatform.instance as _Platform).last!;
+    loads.clear();
+    player().breaks(0, const Duration(seconds: 70));
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    expect(made.first.playsOther, isFalse);
+    expect(made.last.playsOther, isTrue, reason: 'the next song is its own');
+    expect(loads, [(0, const Duration(seconds: 70))]);
+
+    player().breaks(0, const Duration(seconds: 80));
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    expect(loads.last.$1, 1);
+  });
+
   test('iPhone only: a seek from the lock screen, however short, and a jump '
       'reach the live bitrate before they start', () async {
     for (final iphone in [true, false]) {
@@ -402,3 +469,17 @@ void main() {
 }
 
 int _sum(int a, int b) => a + b;
+
+/// A row of the phone's own file that plays another device's.
+class _Behind extends StreamAudioSource implements OwnFileBehind {
+  _Behind(this.path, Object item) : super(tag: item);
+  final String path;
+
+  @override
+  bool playsOther = true;
+  @override
+  void useOwn() => playsOther = false;
+  @override
+  Future<StreamAudioResponse> request([int? start, int? end]) =>
+      throw StateError('not asked here');
+}

@@ -30,6 +30,7 @@ import 'package:mai_an_lab/settings/settings_page.dart';
 import 'package:mai_an_lab/settings/settings_kit.dart';
 import 'package:mai_an_lab/library/free_up.dart';
 import 'package:mai_an_lab/network/hub_network.dart';
+import 'package:mai_an_lab/settings/device_card.dart';
 import 'package:mai_an_lab/settings/sync_hub.dart';
 import 'package:mai_an_lab/stream/streamer.dart';
 import 'package:mai_an_lab/sync/app_sync_host.dart';
@@ -273,14 +274,17 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  DeviceLink link(WidgetTester tester) =>
+      tester.widget<DeviceBadge>(find.byType(DeviceBadge).first).link;
+
   testWidgets('the switch: searching, then off', (tester) async {
     make(tester);
     await pumpHub(tester);
     expect(
-      find.text('Off · turn it on, then add your computer below'),
+      find.textContaining('Mai An works fully on its own'),
       findsOneWidget,
     );
-    expect(find.text('No computer yet'), findsOneWidget);
+    expect(find.text('Just this phone'), findsOneWidget);
     expect(find.text('Add a computer'), findsOneWidget);
     expect(find.text('Unpair from this phone'), findsNothing);
 
@@ -299,7 +303,7 @@ void main() {
     expect(m.enabled, isFalse);
     expect(host.prefs['companion_sync_enabled'], isFalse);
     expect(
-      find.text('Off · turn it on, then add your computer below'),
+      find.textContaining('Mai An works fully on its own'),
       findsOneWidget,
     );
     expect(snacks, isEmpty);
@@ -320,6 +324,20 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('Looking for'), findsNothing);
+    // Its icon says so too: red, with a cross.
+    expect(link(tester), DeviceLink.lost);
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(DeviceBadge),
+        matching: find.byIcon(Icons.close_rounded),
+      ),
+      findsOneWidget,
+    );
+    // Switched off, it isn't lost.
+    await m.stop();
+    await tester.pumpAndSettle();
+    expect(link(tester), DeviceLink.idle);
     expect(tester.takeException(), isNull);
     await drain(tester);
   });
@@ -366,8 +384,9 @@ void main() {
     await pumpHub(tester);
     await connect(tester);
 
-    expect(find.text('Connected · macOS · 192.168.1.7'), findsOneWidget);
-    expect(find.text('Test Mac'), findsNWidgets(2), reason: 'card, Devices');
+    expect(find.text('Connected on this network'), findsOneWidget);
+    expect(find.text('Test Mac'), findsOneWidget, reason: 'one card');
+    expect(link(tester), DeviceLink.on);
     expect(find.text('Unpair from this phone'), findsNothing);
     expect(queue.items, isEmpty);
     expect(
@@ -392,16 +411,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Transfers from Test Mac'), findsNothing);
     expect(m.transferPromptOpen, isFalse);
-    // Unpair sits in the computer's own menu, under Devices.
+    // Unpair sits in the computer's own card.
     await tester.ensureVisible(find.byKey(const ValueKey('device-tok')));
-    await tester.tap(find.byKey(const ValueKey('device-tok')));
+    await tester.tap(find.text('Test Mac'));
     await tester.pumpAndSettle();
     expect(find.text('Unpair from this phone'), findsOneWidget);
+    expect(find.text('Computer · macOS · 192.168.1.7'), findsOneWidget);
     expect(find.text('Sync now'), findsOneWidget);
     expect(find.text('Open its page'), findsOneWidget);
     expect(find.text('Use this computer'), findsNothing);
-    await tester.tapAt(const Offset(4, 4));
+    await tester.tap(find.text('Test Mac'));
     await tester.pumpAndSettle();
+    expect(find.text('Unpair from this phone'), findsNothing);
 
     // Home again: Download fetches them at once.
     m.debugLinkCost = null;
@@ -477,6 +498,15 @@ void main() {
         )
         .last;
     await tester.scrollUntilVisible(
+      find.text('Streaming'),
+      200,
+      scrollable: scroll,
+    );
+    await tester.ensureVisible(find.text('Streaming'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Streaming'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
       find.text('Clear streamed songs'),
       200,
       scrollable: scroll,
@@ -504,10 +534,7 @@ void main() {
     mac.role = 'server';
     await pumpHub(tester);
     await connect(tester);
-    expect(
-      find.text('Connected · the server · macOS · 192.168.1.7'),
-      findsOneWidget,
-    );
+    expect(find.byIcon(Icons.dns_rounded), findsOneWidget);
     expect(m.computerRole, DeviceRole.server);
     expect(m.computerPlays, isFalse);
     await drain(tester);
@@ -571,14 +598,24 @@ void main() {
     await pumpHub(tester, freeUp: free);
     await connect(tester);
     await tester.scrollUntilVisible(
-      find.text('Mirror'),
+      find.text('What it keeps'),
       200,
       scrollable: find.byType(Scrollable).first,
     );
     // The connection's snackbar leaves first (it may cover the section).
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
-    expect(find.text('WHAT IT KEEPS'), findsOneWidget);
+    expect(find.text('MUSIC ON THIS PHONE'), findsOneWidget);
+    // Automatic by default, said without opening it.
+    expect(m.keepHere.choice, SyncChoice.automatic);
+    expect(find.text('Automatic: the songs you download'), findsOneWidget);
+    expect(find.text('Every song'), findsNothing);
+    await tester.ensureVisible(find.text('What it keeps'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('What it keeps'));
+    await tester.pumpAndSettle();
+    // Automatic is the quality until another is picked.
+    expect(find.text('Automatic'), findsOneWidget);
     // None of the old words are left.
     for (final old in [
       'Local',
@@ -589,18 +626,11 @@ void main() {
       'Keep files here as',
       'HOW YOUR LIBRARY WORKS',
       'Mirror at lower res',
+      'Mirror',
+      'Independent',
     ]) {
       expect(find.text(old), findsNothing, reason: old);
     }
-    // Independent by default.
-    expect(m.keepHere.choice, SyncChoice.independent);
-    expect(
-      find.text(
-        'What you add here and the songs you mark. The rest '
-        'streams. None marked yet.',
-      ),
-      findsOneWidget,
-    );
     await m.keepHere.mark(['u1', 'u2'], on: true);
 
     Future<void> choose(String label) async {
@@ -611,7 +641,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await choose('Mirror');
+    await choose('Every song');
     expect(m.keepHere.choice, SyncChoice.mirror);
     expect(host.prefs[KeepHere.modePref], 'all');
     // A choice is only what's held: Stream songs stays Always.
@@ -619,9 +649,12 @@ void main() {
     // What went would come back.
     expect(find.text('Free up space'), findsNothing);
 
-    // Every quality, one suggested; as they are until another is picked.
+    // Every quality, one suggested; the one in use stays.
+    expect(m.keepHere.format, FormatProfile.opus192);
+    await choose('Quality');
+    await choose('Original');
     expect(m.keepHere.format, FormatProfile.original);
-    expect(find.text('Swap the songs already here'), findsNothing);
+    expect(find.text('Shrink songs already here'), findsNothing);
     await choose('Quality');
     for (final f in FormatProfile.deviceFormats) {
       expect(find.text(f.shortLabel), findsWidgets, reason: f.wire);
@@ -634,17 +667,22 @@ void main() {
 
     // The files here are left alone until it is asked for.
     expect(m.keepHere.swap, isFalse);
-    await choose('Swap the songs already here');
+    await choose('Shrink songs already here');
     expect(m.keepHere.swap, isTrue);
-    await choose('Swap the songs already here');
+    await choose('Shrink songs already here');
     expect(m.keepHere.swap, isFalse);
 
     // The quality is its own: Independent keeps it.
-    await choose('Independent');
+    await choose('Songs I choose');
     expect(m.keepHere.choice, SyncChoice.independent);
     expect(m.keepHere.mode, KeepMode.picked);
     expect(m.keepHere.format, FormatProfile.opus192);
-    expect(find.textContaining('2 songs marked.'), findsOneWidget);
+
+    // Back to Automatic, a quality like the others.
+    await choose('Quality');
+    await choose('Automatic');
+    expect(m.keepHere.choice, SyncChoice.automatic);
+    expect(find.text('Shrink songs already here'), findsNothing);
 
     // Free up space (5.0 D.5): how much, then the run, marks kept.
     final tile = find.text('Free up space');
@@ -670,7 +708,7 @@ void main() {
     expect(
       find.text(
         'Found Test Mac (192.168.1.7). Enter the 4-digit PIN shown in '
-        'Settings on your computer (Phone connection).',
+        'Settings on your computer (Add a device).',
       ),
       findsOneWidget,
     );
@@ -703,7 +741,7 @@ void main() {
     expect(m.pinPromptOpen, isFalse);
     expect(host.prefs['companion_paired_token'], 'tok');
     expect(snacks, contains('Connected to Test Mac'));
-    expect(find.text('Connected · macOS · 192.168.1.7'), findsOneWidget);
+    expect(find.text('Connected on this network'), findsOneWidget);
   });
 
   testWidgets(
@@ -1122,12 +1160,16 @@ void main() {
 
     Future<void> showCard(WidgetTester tester) async {
       await tester.scrollUntilVisible(
-        find.text('Analyse now'),
+        find.text('Analysis on the computer'),
         200,
         scrollable: find.byType(Scrollable).first,
       );
       // The connection's snackbar leaves first (it covers the card).
       await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Analysis on the computer'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Analyse now'));
       await tester.pumpAndSettle();
     }
 
@@ -1138,13 +1180,9 @@ void main() {
 
     testWidgets('off: no count yet, the button disabled', (tester) async {
       make(tester);
+      pair();
       await pumpHub(tester, library: _OffloadLib(['/m/a.flac']));
-      await tester.scrollUntilVisible(
-        find.text('ANALYSIS ON THE COMPUTER'),
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
-      expect(find.text('ANALYSIS ON THE COMPUTER'), findsOneWidget);
+      await showCard(tester);
       expect(find.text('Checking your songs…'), findsOneWidget);
       expect(offloadButton(tester).onTap, isNull);
     });
@@ -1152,7 +1190,7 @@ void main() {
     testWidgets('no library: no card', (tester) async {
       make(tester);
       await pumpHub(tester);
-      expect(find.text('ANALYSIS ON THE COMPUTER'), findsNothing);
+      expect(find.text('Analysis on the computer'), findsNothing);
     });
 
     testWidgets('connected: the count, the offload, the rebuild, the '
@@ -1170,7 +1208,7 @@ void main() {
       await tester.pump();
       expect(find.text('Starting…'), findsOneWidget);
       expect(find.text('Cancel'), findsOneWidget);
-      expect(offloadButton(tester).onTap, isNull);
+      expect(find.byKey(const ValueKey('offload')), findsNothing);
       await tester.pump(const Duration(seconds: 1));
       expect(
         find.text('Processed 1/3 (1.2 tracks/s) • 1.flac'),

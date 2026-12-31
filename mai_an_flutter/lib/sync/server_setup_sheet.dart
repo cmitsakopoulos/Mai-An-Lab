@@ -128,7 +128,7 @@ class _ServerSetupSheetState extends State<ServerSetupSheet> {
 
   String _keeps(SyncChoice c) => switch (c) {
     SyncChoice.mirror => 'Every song in the library.',
-    SyncChoice.independent =>
+    SyncChoice.independent || SyncChoice.automatic =>
       'What you add to it and the songs you mark for it. The rest streams.',
   };
 
@@ -205,7 +205,7 @@ class _ServerSetupSheetState extends State<ServerSetupSheet> {
               SettingsSection(
                 header: 'What it keeps',
                 children: [
-                  for (final c in SyncChoice.values)
+                  for (final c in SyncChoice.ofComputers)
                     _radio(
                       key: ValueKey('keeps-${c.wire}'),
                       on: c == _choice,

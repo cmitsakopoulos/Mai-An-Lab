@@ -569,13 +569,6 @@ const kSettingRows = [
     'Analysis on the computer',
     ['offload', 'dsp', 'mac', 'analysis'],
   ),
-  SettingRow(SettingsPage.companion, 'companion.report', 'Report a problem', [
-    'report',
-    'problem',
-    'bug',
-    'feedback',
-    'log',
-  ]),
 ];
 
 /// The rows whose title or keywords hold every word of [query] (two

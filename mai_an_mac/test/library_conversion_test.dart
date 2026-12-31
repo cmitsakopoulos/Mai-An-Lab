@@ -77,4 +77,37 @@ void main() {
         ? 'ffmpeg and ffprobe required'
         : false,
   );
+
+  test('the server never converts its own files, whoever asks', () {
+    final temp = Directory.systemTemp.createTempSync('library-conversion-');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final home = MaiAnHome('${temp.path}/home', deviceName: 'Server');
+    addTearDown(home.catalogue.db.close);
+    final locations = MacLocations(home, findFp: false);
+    final music = Directory('${temp.path}/Music')..createSync();
+    final place = locations.add(music.path, scanNow: false);
+    final original = File('${music.path}/Song.flac')..writeAsStringSync('x');
+    final id = home.catalogue
+        .addFile(place, 'Song.flac', facts: const FileFacts(codec: 'flac'))
+        .songId;
+    final uid = home.catalogue.song(id)!['uid'] as String;
+    final conversion = LibraryConversion(
+      home.catalogue,
+      locations,
+      Ffmpeg.forExecutable('ffmpeg', probe: 'ffprobe'),
+      'Server',
+      locked: () => true,
+    );
+    expect(
+      () => conversion.request(
+        [uid],
+        'opus_192k',
+        confirm: true,
+        allowLast: {uid},
+      ),
+      throwsStateError,
+    );
+    expect(DownloadJobs(home.catalogue).list(), isEmpty);
+    expect(original.existsSync(), isTrue);
+  });
 }

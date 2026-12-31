@@ -168,7 +168,7 @@ function computerSpoke(c) {
 const hubItems = s => [
   roleItem(null, s.name, s.role),
   '-',
-  {label: 'Pair a phone or computer', icon: 'plus', run: () => go('settings/household')},
+  {label: 'Pair a phone or computer', icon: 'plus', run: () => go('settings/add')},
   {label: 'Services on this computer', icon: 'wrench', run: () => go('settings/mac')},
   {label: 'Other devices in a browser', icon: 'external', run: () => go('settings/page')},
 ];
@@ -376,7 +376,7 @@ function renderGraph(s) {
     });
   }
   if (firstDraw) requestAnimationFrame(checkGraphSize);
-  const footMsg = others ? 'Arrows run the way data goes. Click any device or link to inspect and act; right-click for quick actions.' : 'Nothing paired yet. Pair a phone, or add a computer in Settings → Household.';
+  const footMsg = others ? 'Arrows run the way data goes. Click any device or link to inspect and act; right-click for quick actions.' : 'Nothing paired yet. Pair a phone, or add a computer in Settings → Devices.';
   if (foot.textContent !== footMsg) foot.textContent = footMsg;
 }
 
@@ -409,7 +409,7 @@ function nodeMenu(s, n, at) {
   if (c) return openMenu(at, [head, e ? link : null, '-', ...computerItems(c)]);
   openMenu(at, [head,
     {note: n.name + ' shares the library through another device. Pair it here to reach it directly.'},
-    {label: 'Pair a phone or computer', icon: 'plus', run: () => go('settings/household')}]);
+    {label: 'Pair a phone or computer', icon: 'plus', run: () => go('settings/add')}]);
 }
 
 /// The link: its path, delay, relay and what moves, then the last things
@@ -450,7 +450,7 @@ export function renderNet(s, fromGraph) {
   const spokes = [...phones.map(p => phoneSpoke(s, p)), ...computers.map(computerSpoke), ...elsewhere(s, phones, computers)];
   fill('netMap',
     el('div', {class: 'net-hub'}, hub),
-    el('div', {class: 'net-spokes'}, spokes.length ? spokes : el('div', {class: 'net-empty'}, 'Nothing paired yet. Pair a phone, or add a computer in Settings → Household.')));
+    el('div', {class: 'net-spokes'}, spokes.length ? spokes : el('div', {class: 'net-empty'}, 'Nothing paired yet. Pair a phone, or add a computer in Settings → Devices.')));
 }
 
 function phoneMenu(anchor, p) { openMenu(anchor, phoneItems(p)); }
@@ -513,7 +513,7 @@ function elsewhere(s, phones, computers) {
     const sub = [roleOf(d.role), d.keep_format ? 'Keeps ' + keepFormatLabel(d.keep_format) : null, d.seen ? 'said hello ' + agoMs(d.seen) : null].filter(Boolean).join(' · ');
     return spoke('off', 'through the others', node(d.kind === 'phone' ? 'phone' : 'chip', '', d.name, sub, e => openMenu(e.currentTarget, [
       {note: d.name + ' shares the library through another device. Pair it here to reach it directly.'},
-      {label: 'Pair a phone or computer', icon: 'plus', run: () => go('settings/household')},
+      {label: 'Pair a phone or computer', icon: 'plus', run: () => go('settings/add')},
       '-',
       {label: 'Forget this device…', icon: 'trash', danger: true, run: () => forget({uid: d.uid, name: d.name})},
     ])));
@@ -812,7 +812,7 @@ function renderInspector(s) {
           el('div', {class: 'small mute ell', id: 'insSub'}, subText)),
         isLive ? refreshBtn(phoneAsk ? 'Asking ' + pName + ' for a fresh report…' : 'Ask ' + pName + ' for a fresh report', !!phoneAsk, refreshPhone) : null,
         up ? el('button', {class: 'badge ' + up.tone, onclick: () => go('tools/updates')}, up.label) : isLive ? badge('Connected', 'ok') : badge(target.node && target.node.state === 'asleep' ? 'Asleep' : 'Away'),
-        more(p ? phoneItems(p, target.node) : [{label: 'Pair a phone', icon: 'plus', run: () => go('settings/sync')}], 'Phone actions')),
+        more(p ? phoneItems(p, target.node) : [{label: 'Pair a phone', icon: 'plus', run: () => go('settings/add')}], 'Phone actions')),
       el('div', {class: 'net-ins-tabs'},
         insTabBar([['overview', 'Overview'], ['health', 'Health & Charts'], ['care', 'Upkeep & Backup']], insTab)));
     if (insTab === 'overview') {
@@ -839,7 +839,7 @@ function renderInspector(s) {
           target.node && target.node.wakeable && target.node.state !== 'up' ? btn('Wake', () => wakeIt(pName), 'primary', 'bell') : null,
           target.node ? syncBtn() : null,
           btn('Transfers', () => go('tools/transfers'), 'ghost', 'arrow'),
-          !isLive ? btn(s.last_client ? 'Pair / Sync' : 'Pair phone', () => go('settings/sync'), 'ghost', 'plus') : null));
+          !isLive ? btn(s.last_client ? 'Pair / Sync' : 'Pair phone', () => go('settings/add'), 'ghost', 'plus') : null));
     }
   } else if (target.kind === 'mac') {
     const o = s.offload || {};
@@ -872,7 +872,7 @@ function renderInspector(s) {
         cacheRow,
         el('div', {class: 'btns'},
           btn(s.role === 'server' ? 'Make Companion' : 'Make Server', () => roleItem(null, s.name, s.role).run(), 'ghost', s.role === 'server' ? 'play' : 'server'),
-          btn('Pair device', () => go('settings/household'), 'ghost', 'plus'),
+          btn('Pair device', () => go('settings/add'), 'ghost', 'plus'),
           btn('Settings', () => go('settings/mac'), 'ghost', 'sliders')));
     }
   } else if (target.kind === 'computer') {
@@ -905,7 +905,7 @@ function renderInspector(s) {
           el('div', {class: 'small mute ell', id: 'insSub'}, subText))),
       el('div', {class: 'small mute'}, d.name + ' shares the library through another device. Pair it here to inspect it live and transfer directly.'),
       el('div', {class: 'btns'},
-        btn('Pair a phone or computer', () => go('settings/household'), 'primary', 'plus'),
+        btn('Pair a phone or computer', () => go('settings/add'), 'primary', 'plus'),
         d.uid ? btn('Forget…', () => forget({uid: d.uid, name: d.name, only: target.node?.only_here}), 'ghost danger', 'trash') : null));
   }
   const wrap = el('div', {class: (animate ? 'net-ins-anim ' : '') + 'stack', style: 'gap:12px'}, kids);
@@ -1055,7 +1055,7 @@ export function renderReports(s) {
   fill('repRight', R.items.length ? btn('Clear all', async () => {
     const ok = await confirmPrompt({
       title: 'Delete all reports?',
-      message: 'Delete all ' + R.total + ' problem reports stored on this computer?',
+      message: 'Delete all ' + R.total + ' reports stored on this computer?',
       confirm: 'Delete all',
       cancel: 'Cancel',
       danger: true,
@@ -1066,7 +1066,7 @@ export function renderReports(s) {
   if (sig === app.repSig) return;
   app.repSig = sig;
   // Nothing to read: one quiet line, not a big empty card (5.3 fixes T4).
-  if (!R.items.length) { fill('reports', el('div', {class: 'rep-none'}, icon('check'), el('span', {}, el('b', {}, 'No problem reports.'), ' The phone sends them from Hub → Devices & Sync → Report a Problem, and errors it catches land here too.'))); return; }
+  if (!R.items.length) { fill('reports', el('div', {class: 'rep-none'}, icon('check'), el('span', {}, el('b', {}, 'No errors.'), ' Any the phone catches land here by themselves.'))); return; }
   fill('reports', R.items.map(r => {
     const isNew = r.at > base, open = repOpen === r.id;
     const row = el('div', {class: 'item', style: 'cursor:pointer', onclick: () => toggleReport(r.id)},
