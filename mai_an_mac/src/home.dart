@@ -186,6 +186,9 @@ class MaiAnHome {
   /// SHA-256 of each session's token, never the token; this user only.
   File get pageSessionsFile => File('${root.path}/page_sessions.json');
 
+  /// The passwords of other music apps (Subsonic); this user only.
+  File get musicAppsFile => File('${root.path}/music_apps.json');
+
   /// `~/Music/MaiAn`: where tracks sent from the phone land.
   String get defaultReceiveDir {
     final env = Platform.environment;

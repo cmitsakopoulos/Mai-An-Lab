@@ -29,6 +29,7 @@ import 'ui/page_backup.dart';
 import 'ui/page_mcp.dart';
 import 'ui/page_household.dart';
 import 'ui/page_friends.dart';
+import 'ui/page_music_apps.dart';
 import 'ui/page_page_access.dart';
 import 'ui/page_party.dart';
 import 'ui/page_listening.dart';
@@ -73,6 +74,7 @@ final Map<String, String> uiModules = Map.unmodifiable({
   '/js/library_files.js': uiLibraryFilesJs,
   '/js/mcp.js': uiMcpJs,
   '/js/page_access.js': uiPageAccessJs,
+  '/js/music_apps.js': uiMusicAppsJs,
   '/js/household.js': uiHouseholdJs,
   '/js/health.js': uiHealthJs,
   '/js/friends.js': uiFriendsJs,

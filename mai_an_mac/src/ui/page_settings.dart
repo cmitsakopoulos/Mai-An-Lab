@@ -10,6 +10,7 @@ const uiPageSettingsJs = r'''
 import {renderLibraryFiles, initLibraryFiles} from '/js/library_files.js';
 import {renderMcp, initMcp} from '/js/mcp.js';
 import {renderPageAccess, initPageAccess} from '/js/page_access.js';
+import {renderMusicApps, initMusicApps} from '/js/music_apps.js';
 import {renderHousehold} from '/js/household.js';
 import {renderHealth} from '/js/health.js';
 import {renderBackup} from '/js/backup.js';
@@ -224,6 +225,7 @@ export function renderSettings(s) {
   renderLibraryFiles(s); // folders and drives (To review is in Library)
   renderMcp(s);
   renderPageAccess(s);
+  renderMusicApps(s);
   renderHousehold(s);
   renderHealth(s);
   renderBackup(s);
@@ -786,6 +788,7 @@ export function initSettings() {
   initLibraryFiles();
   initMcp();
   initPageAccess();
+  initMusicApps();
   let t = 0;
   $('setQ').addEventListener('input', e => { clearTimeout(t); t = setTimeout(() => { query = e.target.value; draw(); }, 120); });
 }

@@ -13,6 +13,12 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Added
 
+- **Play your library in other music apps** (Companion, off by default). Settings →
+  This computer → Music apps lets any app that knows Subsonic, on an iPhone,
+  Android, Windows or Linux, browse, search and play what the Companion holds,
+  with covers, synced lyrics and similar songs from Mai An's own analysis. What
+  you hear there counts as a play. Each app gets a password of its own that you
+  can remove. Home network or your own VPN only; the apps can't change anything.
 - **Pin what you use to the menu** (Companion). Metadata, Sound, Updates and
   Diagnostics each have a "Pin to menu" button. Right-click a pin to take it out.
 - **Search is not empty before you search** (Companion): your last searches, new

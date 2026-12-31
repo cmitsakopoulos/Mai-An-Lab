@@ -40,9 +40,9 @@ double _num(Object? v) => switch (v) {
   _ => 0,
 };
 
-/// Rebuilds the coordinates of every analysed song and the artist edges.
-/// Returns how many songs got coordinates.
-int rebuildSongGraph(Database db, {int featuresVersion = 5}) {
+/// Where every analysed song sits by its sound, by song id; near ones sound
+/// alike. Null while too few are analysed. Writes nothing.
+AcousticGeometry? songGeometry(Database db, {int featuresVersion = 5}) {
   final rows = [
     for (final r in db.select(
       '''
@@ -69,7 +69,13 @@ int rebuildSongGraph(Database db, {int featuresVersion = 5}) {
         [for (final k in kScalarOrder) _num(r[k])],
       ),
   ];
-  final g = buildAcousticGeometry(rows);
+  return buildAcousticGeometry(rows);
+}
+
+/// Rebuilds the coordinates of every analysed song and the artist edges.
+/// Returns how many songs got coordinates.
+int rebuildSongGraph(Database db, {int featuresVersion = 5}) {
+  final g = songGeometry(db, featuresVersion: featuresVersion);
   db.execute('BEGIN IMMEDIATE');
   try {
     if (g != null) {

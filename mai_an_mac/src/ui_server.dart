@@ -35,6 +35,7 @@ import 'library_edit.dart' show EditRefused, LibraryEdit;
 import 'library_link.dart';
 import 'library_where.dart';
 import 'os/os.dart';
+import 'music_apps.dart';
 import 'page_access.dart';
 import 'peers.dart';
 import 'multipart.dart';
@@ -432,6 +433,13 @@ class UiServer {
               'application/json',
               jsonEncode(server.backups.status()),
             );
+          case '/api/music-apps':
+            return await _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode(await _musicAppsInfo()),
+            );
           case '/api/mcp':
             return await _send(
               req,
@@ -774,6 +782,13 @@ class UiServer {
     'urls': await pageUrls(server.port),
     'mine': remote ? PageAccess.idOf(PageAccess.tokenIn(req.cookies)) : null,
     'sessions': server.pageAccess.sessions(),
+  };
+
+  Future<Map<String, Object?>> _musicAppsInfo() async => {
+    'on': server.musicAppsOn,
+    'url': (await pageUrls(server.port)).firstOrNull,
+    'user': MusicApps.user,
+    'apps': server.musicApps.list(),
   };
 
   Future<void> _pagePost(HttpRequest req, String path, bool remote) async {
@@ -1919,6 +1934,48 @@ class UiServer {
       case '/api/backup/cancel_restore':
         server.backups.cancelRestore();
         return _ok(req);
+      case '/api/music-apps':
+        final b = await _body(req);
+        if (b['on'] is! bool) return _bad(req, 'On or off?');
+        server.settings.set('music_apps', b['on']);
+        server.changed();
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode(await _musicAppsInfo()),
+        );
+      case '/api/music-apps/add':
+        final b = await _body(req);
+        final name = '${b['name'] ?? ''}'.trim();
+        final ({String id, String password}) made;
+        try {
+          made = server.musicApps.add(name);
+        } on FormatException catch (e) {
+          return _bad(req, e.message);
+        }
+        server.changed();
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode({
+            ...await _musicAppsInfo(),
+            'added': {'name': name, 'password': made.password},
+          }),
+        );
+      case '/api/music-apps/remove':
+        final b = await _body(req);
+        if (!server.musicApps.remove('${b['id']}')) {
+          return _bad(req, 'That app is no longer here');
+        }
+        server.changed();
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode(await _musicAppsInfo()),
+        );
       case '/api/mcp':
         final b = await _body(req);
         if (b['on'] is! bool) return _bad(req, 'On or off?');

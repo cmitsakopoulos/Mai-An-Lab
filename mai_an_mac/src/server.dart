@@ -105,6 +105,9 @@ import 'download_jobs_page.dart';
 import 'wake.dart';
 import 'home.dart';
 import 'joining.dart';
+import 'music_apps.dart';
+import 'subsonic.dart';
+import 'subsonic_library.dart';
 import 'page_access.dart';
 import 'own_songs.dart';
 import 'peer_fetch.dart';
@@ -3256,7 +3259,26 @@ class CompanionServer {
   /// of this computer's own locations, inside their folder, are sent.
   Future<void> _fileRange(HttpRequest req) async {
     if (!await _requireAuth(req)) return;
-    final q = req.uri.queryParameters;
+    await _sendRange(
+      req,
+      req.uri.queryParameters,
+      to: _keyOf(req)?['kind'] == 'computer'
+          ? '${_keyOf(req)!['name'] ?? 'Computer'}'
+          : _deviceOf(req),
+    );
+  }
+
+  /// The answer to [_fileRange], for the device or app called [to]. An [app]
+  /// of someone else's has no smaller copy to turn to and asks for a song in
+  /// pieces: it waits for a drive that sleeps rather than get the start of
+  /// one file and the end of another, and is sent the quick copy only while
+  /// the drive is away.
+  Future<void> _sendRange(
+    HttpRequest req,
+    Map<String, String> q, {
+    required String to,
+    bool app = false,
+  }) async {
     // A quality this computer doesn't know is refused, not answered with
     // the original: the asker would take it for what it asked (5.3 Q2.1).
     final asked = q['as'], wants = variantFormat(asked);
@@ -3278,9 +3300,6 @@ class CompanionServer {
         : null;
     final path = c?.root == null ? null : safePathAt(c!.root!, c.path);
     var f = path == null ? null : File(path);
-    final to = _keyOf(req)?['kind'] == 'computer'
-        ? '${_keyOf(req)!['name'] ?? 'Computer'}'
-        : _deviceOf(req);
     final wKey =
         'serve:${q['sha'] ?? '${q['loc']}/${q['path']}'}:${q['as'] ?? ''}:$to';
     final first = _rangeStart(req) == 0 && req.method != 'HEAD';
@@ -3294,9 +3313,11 @@ class CompanionServer {
         : wants == QuickCopies.format;
     // Else what is on the drive, when it answers: one that has to spin up
     // first takes many seconds, in which the smaller copy plays.
-    if (!asNear && f != null && !await _answers(f, near != null)) f = null;
+    if (!asNear && f != null && !await _answers(f, near != null && !app)) {
+      f = null;
+    }
     if (f == null && c != null && (near != null || _isAway(c))) {
-      if (near == null || (wants == null && !near.asIs)) {
+      if (near == null || (wants == null && !near.asIs && !app)) {
         return _json(req, {'error': _driveAway}, kFileAway);
       }
       f = near.file;
@@ -4378,11 +4399,49 @@ class CompanionServer {
   /// Who may open the page from another device (5.0 B2).
   late final pageAccess = PageAccess(home.pageSessionsFile);
 
+  // ── other music apps (Subsonic) ──
+
+  /// Whether other music apps may play the library: off until switched on.
+  bool get musicAppsOn => settings.get('music_apps') == true;
+
+  late final musicApps = MusicApps(home.musicAppsFile);
+
+  late final subsonic = Subsonic(
+    apps: musicApps,
+    library: SubsonicLibrary(() => home.catalogue),
+    catalogue: () => home.catalogue,
+    version: appVersion,
+    coverDir: Directory('${home.cache.path}/art-large'),
+    ffmpeg: () => ffmpeg,
+    // The file is chosen here, so nothing an app sends is ever a path.
+    sendSong: (req, song, {as, required to}) => _sendRange(
+      req,
+      {'loc': '${song.file['loc']}', 'path': '${song.file['path']}', 'as': ?as},
+      to: to,
+      app: true,
+    ),
+    onHeard: _changed,
+    log: _note,
+  );
+
+  Future<void> _musicApp(HttpRequest req) async {
+    try {
+      await subsonic.handle(req);
+    } catch (e) {
+      // Never the address: the password may be in it.
+      _note('A music app\'s request ${req.uri.path} failed: $e');
+      await _fail(req, 500, 'Something went wrong');
+    }
+  }
+
   Future<void> _dispatch(HttpRequest req) async {
     if (!req.uri.path.startsWith('/api/v1/')) {
       final party = this.party;
       if (party != null && PartyWeb.claims(req.uri.path)) {
         return party.web.handle(req);
+      }
+      if (Subsonic.claims(req.uri.path) && musicAppsOn) {
+        return _musicApp(req);
       }
       final page = pageHandler;
       if (page != null) return page(req);
@@ -6869,6 +6928,7 @@ class CompanionServer {
       },
       'mcp': {'on': mcpKey.on, 'rev': mcp.usedRev},
       'page': {'on': pageHandler != null, 'rev': pageAccess.rev},
+      'music_apps': {'on': musicAppsOn, 'rev': musicApps.rev},
       'friends': {
         'rev': friends.rev,
         'unread': friends.unread,
