@@ -722,6 +722,18 @@ class CompanionClient {
     ).replace(queryParameters: {'code': code});
   }
 
+  /// Whether the computer's page is open to other devices, so a button for
+  /// it leads somewhere.
+  Future<bool> pageOpen() async {
+    final r = await _request(
+      'POST',
+      '/api/v1/page/code?ask=1',
+      total: const Duration(seconds: 6),
+      json: const {},
+    );
+    return r.status == 200 && r.json()['on'] == true;
+  }
+
   /// What a new server asks (H2); not [ServerSetup.due] once it was answered.
   Future<ServerSetup> serverSetup() async {
     final r = await _request(

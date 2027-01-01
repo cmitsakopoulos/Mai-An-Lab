@@ -693,6 +693,7 @@ void main() {
       c.authToken = await c.pair('4821');
       // Open from the start only on a server without a screen.
       if (_hasScreen) {
+        expect(await c.pageOpen(), isFalse);
         expect(await c.pageLink(), isNull, reason: 'closed off a server');
       }
       final http = HttpClient();
@@ -706,6 +707,7 @@ void main() {
       on.write(jsonEncode({'on': true}));
       expect((await on.close()).statusCode, 200);
 
+      expect(await c.pageOpen(), isTrue);
       final uri = (await c.pageLink())!;
       expect(
         uri.toString(),

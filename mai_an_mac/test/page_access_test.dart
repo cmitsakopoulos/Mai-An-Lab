@@ -321,6 +321,16 @@ void main() {
       expect((await ask(null))['status'], 401);
       final r = await ask(srv.token);
       expect(r['on'], isTrue);
+      final (_, only, _) = await call(
+        srv.port,
+        'POST',
+        '/api/v1/page/code?ask=1',
+        headers: {
+          'x-link-protocol': '99',
+          'authorization': 'Bearer ${srv.token}',
+        },
+      );
+      expect(jsonDecode(only), {'on': true}, reason: 'asking makes no code');
       final (s, _, _) = await call(
         srv.port,
         'GET',

@@ -21,7 +21,8 @@ import 'tokens.dart';
 /// - Right half (grows sideways with [AnimatedSize] + 6 dp horizontal slide
 ///   and fade): active download progress ring + count + percent (distinguishing
 ///   `On <Mac>` Companion offloads from on-phone downloads), "✓ Done"
-///   (collapses after ~3 s), or "! N failed" (tinted warning, stays until tapped).
+///   (collapses after ~3 s), or "! N failed" (tinted warning, stays until
+///   tapped or the app is opened again: one shown once is not news twice).
 /// - Songs coming from the household's other devices are downloads like any
 ///   other. While they are all there is, the left half says so.
 /// - No looping animations (§3.4c); numbers use tabular figures with fixed
@@ -33,6 +34,8 @@ class SourceCapsule extends StatefulWidget {
     this.soulseek,
     this.downloads,
     this.coming,
+    this.pref,
+    this.savePref,
     required this.onSearchTab,
     required this.onOpenDownloads,
     this.onOpenSoulseek,
@@ -43,6 +46,11 @@ class SourceCapsule extends StatefulWidget {
   final SoulseekSession? soulseek;
   final DownloadQueue? downloads;
   final ComingSongs? coming;
+
+  /// Where the failures already shown are kept ([shownPref]).
+  final Object? Function(String key)? pref;
+  final Future<void> Function(String key, Object? value)? savePref;
+  static const shownPref = 'download_failures_shown';
   final bool onSearchTab;
   final VoidCallback onOpenDownloads;
   final VoidCallback? onOpenSoulseek;
@@ -61,6 +69,69 @@ class _SourceCapsuleState extends State<SourceCapsule> {
   /// What the right half shows, or showed last, came from the devices.
   bool _devices = false;
   Set<Object> _seenFailures = {};
+
+  /// Shown when the app was open before. Jobs of the household are read from
+  /// the library at every start, and songs that can't come are tried again,
+  /// so both would be new each time.
+  late final Set<String> _shownBefore = _stored().toSet();
+
+  /// Plenty: the page lists 30 finished jobs.
+  static const _shownMost = 200;
+
+  List<String> _stored() => [
+    ...?(widget.pref?.call(SourceCapsule.shownPref) as List?)
+        ?.whereType<String>(),
+  ];
+
+  /// What a failure is called in the next run; null for one that ends with
+  /// this one.
+  static String? _lasting(Object failure) => switch (failure) {
+    (final String kind, final String uid) => '$kind:$uid',
+    _ => null,
+  };
+
+  Set<Object> _unseen(Set<Object> failures) => {
+    for (final f in failures)
+      if (!_seenFailures.contains(f) && !_shownBefore.contains(_lasting(f))) f,
+  };
+
+  void _keepShown(Set<Object> shown) {
+    final save = widget.savePref;
+    if (save == null) return;
+    final was = _stored();
+    final more = [
+      for (final f in shown)
+        if (_lasting(f) case final k? when !was.contains(k)) k,
+    ];
+    if (more.isEmpty) return;
+    final all = [...was, ...more];
+    unawaited(
+      save(
+        SourceCapsule.shownPref,
+        all.sublist(all.length > _shownMost ? all.length - _shownMost : 0),
+      ),
+    );
+  }
+
+  /// Songs that failed and are tried again: failing once more is news.
+  Set<String> _failedSongs = {};
+  void _forgetRetried() {
+    final now = {...?widget.coming?.failed.keys};
+    final again = {for (final uid in _failedSongs.difference(now)) 'song:$uid'};
+    _failedSongs = now;
+    if (again.isEmpty) return;
+    _shownBefore.removeAll(again);
+    final was = _stored();
+    if (was.any(again.contains)) {
+      unawaited(
+        widget.savePref?.call(SourceCapsule.shownPref, [
+          for (final k in was)
+            if (!again.contains(k)) k,
+        ]),
+      );
+    }
+  }
+
   bool _justDone = false;
   Timer? _doneTimer;
   bool _leftPressed = false;
@@ -109,7 +180,7 @@ class _SourceCapsuleState extends State<SourceCapsule> {
     final q = widget.downloads;
     return {
       for (final uid in widget.coming?.failed.keys ?? const <String>[])
-        ('coming', uid),
+        ('song', uid),
       if (q != null) ..._queueFailures(q),
     };
   }
@@ -120,11 +191,12 @@ class _SourceCapsuleState extends State<SourceCapsule> {
     for (final t in q.soulseek?.transfers ?? const <SoulseekTransfer>[])
       if (t.state == TransferState.failed) t,
     for (final j in q.household?.jobs ?? const <remote.DownloadJob>[])
-      if (j.phase == remote.DownloadJobPhase.failed) (q.household, j.uid),
+      if (j.phase == remote.DownloadJobPhase.failed) ('job', j.uid),
   };
 
   void _onComingChanged() {
     final coming = widget.coming!;
+    _forgetRetried();
     _seenFailures.retainAll(_currentFailures());
     if (coming.running) _devices = true;
     if (coming.batches == _batches) return;
@@ -144,7 +216,7 @@ class _SourceCapsuleState extends State<SourceCapsule> {
     final completion = widget.downloads?.completion;
     final failures = _currentFailures();
     _seenFailures.retainAll(failures);
-    final failed = failures.length > _seenFailures.length;
+    final failed = _unseen(failures).isNotEmpty;
     if (_completion == completion && !failed) return;
     _completion = completion;
     if (completion != null && !failed) {
@@ -225,7 +297,8 @@ class _SourceCapsuleState extends State<SourceCapsule> {
         final active = queued + (widget.coming?.left ?? 0);
         if (queued > 0) _devices = false;
         final failures = _currentFailures();
-        final unseenFailed = failures.difference(_seenFailures).length;
+        final unseen = _unseen(failures);
+        final unseenFailed = unseen.length;
         final soulseekUp =
             s != null && (s.phase != SoulseekPhase.offline || s.endedUnseen);
 
@@ -234,6 +307,9 @@ class _SourceCapsuleState extends State<SourceCapsule> {
           rightMode = _RightMode.active;
         } else if (unseenFailed > 0) {
           rightMode = _RightMode.failed;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _keepShown(unseen);
+          });
         } else if (_justDone) {
           rightMode = _RightMode.done;
         } else {

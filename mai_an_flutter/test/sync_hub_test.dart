@@ -373,6 +373,21 @@ void main() {
     await drain(tester);
   });
 
+  testWidgets('a computer whose page is open can be managed in the browser', (
+    tester,
+  ) async {
+    make(tester, enabled: true);
+    pair();
+    mac.pageIsOpen = true;
+    await pumpHub(tester);
+    await connect(tester);
+    await tester.ensureVisible(find.byKey(const ValueKey('device-tok')));
+    await tester.tap(find.text('Test Mac'));
+    await tester.pumpAndSettle();
+    expect(find.text('Manage in browser'), findsOneWidget);
+    await drain(tester);
+  });
+
   testWidgets('connected: status, pending count, the dialog, Download', (
     tester,
   ) async {
@@ -418,7 +433,8 @@ void main() {
     expect(find.text('Unpair from this phone'), findsOneWidget);
     expect(find.text('Computer · macOS · 192.168.1.7'), findsOneWidget);
     expect(find.text('Sync now'), findsOneWidget);
-    expect(find.text('Open its page'), findsOneWidget);
+    // Its page is closed to other devices, so nothing offers it.
+    expect(find.text('Manage in browser'), findsNothing);
     expect(find.text('Use this computer'), findsNothing);
     await tester.tap(find.text('Test Mac'));
     await tester.pumpAndSettle();

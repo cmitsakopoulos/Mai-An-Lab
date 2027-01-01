@@ -976,6 +976,8 @@ class AppShellState extends State<AppShell> {
                         soulseek: widget.searchController?.soulseek,
                         downloads: widget.downloads,
                         coming: widget.settings?.sync?.coming,
+                        pref: widget.settings?.sync?.host.pref,
+                        savePref: widget.settings?.sync?.host.savePref,
                         onSearchTab: tab == AppTab.search,
                         onOpenDownloads: () {
                           if (widget.downloads case final q?) {

@@ -38,6 +38,9 @@ class FakeMac {
   final duplicates = <String>{};
   Map<String, Object?>? networkInfo;
 
+  /// Its page is open to other devices.
+  bool pageIsOpen = false;
+
   /// Answers for its drives, and what was asked of them.
   Map<String, Object?> Function(Map<String, Object?> body)? drives;
   final driveAsks = <Map<String, Object?>>[];
@@ -107,6 +110,8 @@ class FakeCompanionClient extends CompanionClient {
 
   @override
   Future<Map<String, Object?>?> network() async => mac.networkInfo;
+  @override
+  Future<bool> pageOpen() async => mac.pageIsOpen;
 
   @override
   Future<Map<String, Object?>> drives(Map<String, Object?> body) async {

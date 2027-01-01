@@ -5051,11 +5051,16 @@ class CompanionServer {
   }
 
   /// A sign-in code for the page, for a paired phone (5.0 B2.3): `on` says
-  /// whether the page is open to other devices at all.
+  /// whether the page is open to other devices at all (`?ask=1`: only that).
   Future<void> _pageCode(HttpRequest req) async {
     if (!await _requireAuth(req)) return;
     if (pageHandler == null) return _json(req, {'on': false});
-    await _json(req, {'on': true, 'code': pageAccess.newCode()});
+    await _json(req, {
+      'on': true,
+      // Only asking whether it is open makes no code.
+      if (!req.uri.queryParameters.containsKey('ask'))
+        'code': pageAccess.newCode(),
+    });
   }
 
   Future<void> _fail(HttpRequest req, int status, String message) async {

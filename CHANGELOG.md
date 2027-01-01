@@ -971,6 +971,11 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **Manage in browser** (was *Open its page*), on a computer's card on the phone, shows
+  only while that computer lets other devices open its page.
+- **A failed download is told once.** The mark over the tabs ("1 failed") came back
+  each time the phone app was opened, for failures already shown. They stay listed on
+  the Downloads page.
 - **The phone's Hub no longer shows a card for a song that streams.** It could stay
   after the stream had ended. Friends' requests and listening along keep theirs.
 - **Albums are counted like tracks and artists.** With one song on the phone, Health

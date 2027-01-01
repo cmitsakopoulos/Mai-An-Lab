@@ -114,7 +114,10 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     });
     final o = _offload;
     o?.addListener(_offloadChanged);
-    if (_live) unawaited(refreshPending());
+    if (_live) {
+      unawaited(refreshPending());
+      unawaited(_askPage());
+    }
     unawaited(m.rememberCurrent());
     unawaited(m.refreshHousehold());
     _wasLive = _live;
@@ -141,6 +144,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     if (_live && !_wasLive) {
       _manual = false; // It connected: the address is done with.
       unawaited(refreshPending());
+      unawaited(_askPage());
       unawaited(refreshDspStats());
     }
     _wasLive = _live;
@@ -152,6 +156,21 @@ class SyncHubGroupState extends State<SyncHubGroup> {
 
   bool _openingPage = false;
 
+  /// The computer lets other devices open its page; asked when the link comes
+  /// up and when this page opens.
+  bool _pageOpen = false;
+
+  Future<void> _askPage() async {
+    final c = m.client;
+    var open = false;
+    try {
+      open = await c?.pageOpen() ?? false;
+    } catch (_) {}
+    if (mounted && identical(c, m.client) && open != _pageOpen) {
+      setState(() => _pageOpen = open);
+    }
+  }
+
   /// The computer's control page in the browser (5.0 B2.3), signed in with
   /// a one-time code the computer gives a paired phone.
   Future<void> _openPage() async {
@@ -162,6 +181,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       final uri = await c.pageLink();
       if (!mounted) return;
       if (uri == null) {
+        setState(() => _pageOpen = false);
         _snack(
           "The computer's page is closed to other devices. Open it in "
           'Settings → Other devices on the computer',
@@ -958,11 +978,12 @@ class SyncHubGroupState extends State<SyncHubGroup> {
             'Sync now',
             () async => _snack(await m.syncNow(), icon: SyncIcon.sync),
           ),
-          QuickAction(
-            Icons.open_in_browser_rounded,
-            'Open its page',
-            _openingPage ? null : _openPage,
-          ),
+          if (_pageOpen)
+            QuickAction(
+              Icons.open_in_browser_rounded,
+              'Manage in browser',
+              _openingPage ? null : _openPage,
+            ),
           QuickAction(
             Icons.network_check_rounded,
             'Test the link',

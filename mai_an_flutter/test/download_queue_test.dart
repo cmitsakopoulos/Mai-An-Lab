@@ -18,6 +18,10 @@ import 'package:mai_an_lab/soulseek/soulseek_models.dart';
 import 'package:mai_an_lab/soulseek/soulseek_session.dart';
 import 'package:mai_an_lab/sources/source_config.dart';
 import 'package:mai_an_lab/sync/sync_manager.dart';
+import 'package:flutter/material.dart';
+import 'package:mai_an_lab/ui/tokens.dart';
+import 'package:mai_an_lab/ui/source_capsule.dart';
+import 'package:mai_an_lab/sync/coming.dart';
 
 import 'soulseek_test.dart' show ManualEngine, file, pump;
 import 'support/fake_soulseek_platform.dart';
@@ -194,6 +198,69 @@ DownloadQueue _held([_Host? host]) =>
     DownloadQueue(host ?? _Host(), bridge: _Bridge())..holdWorker = true;
 
 void main() {
+  testWidgets('a failure shown once is not news when the app opens again', (
+    t,
+  ) async {
+    final prefs = <String, Object?>{};
+    // Each run reads the jobs from the library after the pill is up.
+    Future<(_Household, ComingSongs)> open() async {
+      await t.pumpWidget(const SizedBox());
+      final household = _Household(), coming = ComingSongs();
+      final queue = DownloadQueue(_Host(), bridge: _Bridge())
+        ..household = household;
+      await t.pumpWidget(
+        MaterialApp(
+          theme: Tokens.theme(),
+          home: Scaffold(
+            body: SourceCapsule(
+              downloads: queue,
+              coming: coming,
+              pref: (k) => prefs[k],
+              savePref: (k, v) async => prefs[k] = v,
+              onSearchTab: false,
+              onOpenDownloads: () {},
+            ),
+          ),
+        ),
+      );
+      return (household, coming);
+    }
+
+    Future<void> settle() async {
+      await t.pump();
+      await t.pump(const Duration(seconds: 1));
+    }
+
+    const failed = remote.DownloadJobPhase.failed;
+    var (household, coming) = await open();
+    household.refreshJobs([_Remote('bug', failed)]);
+    coming.fail('s1', 'Gone');
+    await settle();
+    expect(find.text('2 failed'), findsOneWidget);
+    await t.pump(const Duration(minutes: 1));
+    expect(find.text('2 failed'), findsOneWidget, reason: 'until it is tapped');
+
+    (household, coming) = await open();
+    household.refreshJobs([_Remote('bug', failed)]);
+    coming.fail('s1', 'Gone');
+    await settle();
+    expect(find.textContaining('failed'), findsNothing);
+    household.refreshJobs([_Remote('new', failed), _Remote('bug', failed)]);
+    await settle();
+    expect(find.text('1 failed'), findsOneWidget);
+
+    // Asked for again by hand, and it failed again.
+    (household, coming) = await open();
+    coming.fail('s1', 'Gone');
+    await settle();
+    expect(find.textContaining('failed'), findsNothing);
+    coming.forgive(['s1']);
+    coming.fail('s1', 'Gone');
+    await settle();
+    expect(find.text('1 failed'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
   test('Companion snapshots need the same live job and a complete receipt', () {
     final household = _Household();
     final queue = _held()..household = household;
