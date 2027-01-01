@@ -50,6 +50,9 @@ class PeerLink {
   }
 
   Map<String, Object?> get _status => _tunnel?.status() ?? const {};
+
+  /// What the link says of itself and the network; empty while it is down.
+  Map<String, Object?> get status => _status;
   bool get connected => _status['connected'] == true;
 
   /// "direct · 24 ms" and the like, while connected.

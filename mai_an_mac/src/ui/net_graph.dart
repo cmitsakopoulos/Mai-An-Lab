@@ -88,7 +88,7 @@ const plainName = s => String(s || '').replace(/\.(local|lan|home)$/i, '');
 export function graphBox(stage, count) {
   const r = stage.getBoundingClientRect();
   if (r.width < 100) return {w: W, h: H};
-  const fits = getComputedStyle(stage).overflow === 'hidden' && r.height > 200;
+  const fits = getComputedStyle(stage).overflow === 'hidden' && r.height > 150;
   const w = r.width - 10, h = fits ? r.height - 14 : count <= 4 ? 290 : count <= 7 ? 340 : 380;
   const z = Math.max(1, Math.min(1.6, w / W, h / H));
   const step = v => Math.round(v / z / 10) * 10;
@@ -115,7 +115,7 @@ const leading = flows => flows.find(f => !comparing(f)) || flows[0];
 function nodeLine(n, e, lens) {
   if (lens === 'music') {
     const parts = [];
-    if (n.songs != null) parts.push(compact(n.songs) + ' songs');
+    if (n.songs != null) parts.push(compact(n.songs) + (n.songs === 1 ? ' song' : ' songs'));
     if (n.keep_format) parts.push(keepFormatLabel(n.keep_format));
     return parts.join(' · ');
   }
@@ -543,6 +543,8 @@ export function drawGraph(host, g, lens, on, opts = {}) {
     const wide = Math.min(2 * Math.min(p[0], vw - p[0]) - 8, vw / 3, n.here && vw < 560 ? 104 : 170);
     fit(text(gn, 'ng-name', 0, r + 22, plainName(n.name)), wide);
     fit(text(gn, 'ng-sub', 0, r + 37, nodeLine(n, e, lens)), wide);
+    // Its region, on the Connections lens.
+    fit(text(gn, 'ng-place', 0, r + 51, lens === 'links' && n.place ? n.place : ''), wide);
     const full = keyed(gn, 'title', () => sv('title', {}));
     if (full.textContent !== n.name) full.textContent = n.name;
     // Music: unique songs badge; otherwise show live vitals pill (battery/offload/services).

@@ -729,7 +729,7 @@ async function removeFromMac(paths, what) {
     message: (go.length === 1
       ? 'The file is deleted from this computer to free space; another device holds the very same file, and the song stays in your library.'
       : 'The files are deleted from this computer to free space; another device holds the very same file of each, and the songs stay in your library.')
-      + ((c.back || []).length ? '\n\n' + (go.length === 1 ? 'It' : 'Some') + ' will come back: ' + c.back.join(' and ') + (c.back.length === 1 ? ' keeps ' : ' keep ') + (go.length === 1 ? 'it' : 'them') + '. Settings → Devices & Sync changes that.' : '')
+      + ((c.back || []).length ? '\n\n' + (go.length === 1 ? 'It' : 'Some') + ' will come back: ' + c.back.join(' and ') + (c.back.length === 1 ? ' keeps ' : ' keep ') + (go.length === 1 ? 'it' : 'them') + '. Hub changes that.' : '')
       + (kept.length ? '\n\n' + nTracks(kept.length) + (kept.length === 1 ? ' stays' : ' stay') + ' here. ' + whyKept(kept) + '\nTo be rid of ' + (kept.length === 1 ? 'it' : 'those') + ', delete ' + (kept.length === 1 ? 'it' : 'them') + ' from your library.' : ''),
     confirm: 'Remove',
     cancel: 'Cancel',

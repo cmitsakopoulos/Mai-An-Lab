@@ -1427,9 +1427,46 @@ button.badge{cursor:pointer;font:inherit;font-size:11px;font-weight:650}
 @media (max-width:700px){.net{grid-template-columns:1fr}.net-hub{margin:0 0 8px}.net-spokes{margin-left:18px}}
 
 /* Network workspace + animated topology graph (5.2) */
-.net-workspace{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(320px,.95fr);gap:14px;align-items:stretch;margin-bottom:16px}
-.net-workspace>.net{margin-bottom:0}
-@media (max-width:1020px){.net-workspace{grid-template-columns:1fr}}
+/* The Hub: one line on top, then the Map or Devices. Both fit the window;
+   in Devices only the right side scrolls. */
+.hub-top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;min-height:38px}
+.hub-top .syncline{flex:1;min-width:220px;padding:0;gap:10px}
+.hub-top .syncline .t{flex:0 1 auto;display:flex;align-items:baseline;gap:8px;min-width:0;white-space:nowrap;overflow:hidden}
+.hub-top .syncline b{font-size:13.5px}
+.hub-top .syncline small{margin:0;overflow:hidden;text-overflow:ellipsis}
+.hub-top .sl-ic{width:28px;height:28px}
+.hub-top .sl-ic svg{width:15px;height:15px}
+#hubNeeds{cursor:pointer}
+#hubNeeds.ok{background:none;color:var(--mute)}
+.net-workspace{display:flex;flex-direction:column;gap:12px}
+.hub-dev{display:grid;grid-template-columns:230px minmax(0,1fr);gap:14px;align-items:start}
+.hub-dev[hidden],.hub-dev-cols[hidden]{display:none}
+.hub-dev-list{padding:8px;display:flex;flex-direction:column;gap:2px}
+.hub-dev-row{display:flex;align-items:center;gap:10px;width:100%;padding:8px;border:0;border-radius:11px;background:none;color:var(--ink);text-align:left}
+.hub-dev-row .dev-ico{width:34px;height:34px;border-radius:10px}
+.hub-dev-row .dev-ico svg{width:17px;height:17px}
+.hub-dev-row b,.hub-dev-row small{display:block}
+.hub-dev-row b{font-size:13.5px;font-weight:600}
+.hub-dev-row small{font-size:11.5px;color:var(--mute);font-weight:400}
+.hub-dev-row:hover{background:var(--card2)}
+.hub-dev-row.on{background:var(--card2);box-shadow:inset 0 0 0 1px var(--line)}
+.hub-dev-main{min-width:0;display:flex;flex-direction:column;gap:14px}
+.hub-dev-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px;align-items:start}
+#hubDevCtrls[hidden],#layBody:not(:has(.card)),#layBody[hidden],#layMine[hidden],#layPhone[hidden]{display:none}
+@media (max-width:1020px){.hub-dev{grid-template-columns:minmax(0,1fr)}.hub-dev-list{flex-direction:row;overflow-x:auto}.hub-dev-row{width:auto;flex:none;max-width:230px}}
+@media (min-width:1021px) and (min-height:600px){
+  .hub-home{--hub-h:calc(100vh - var(--top) - 84px)}
+  body:has(.mini:not([hidden])) .hub-home{--hub-h:calc(100vh - var(--top) - 176px)}
+  .hub-map:not([hidden]){display:flex;flex-direction:column;height:var(--hub-h)}
+  .hub-map .net-workspace{flex:1;min-height:0}
+  .hub-map .net.ng-card{flex:1;min-height:0}
+  .hub-map .ng-stage{min-height:0;overflow:hidden}
+  .hub-map svg.ng{height:100%;max-height:none}
+  .hub-dev-list{max-height:var(--hub-h);overflow:auto}
+  .hub-dev-main{max-height:calc(var(--hub-h) + 12px);overflow:auto;margin:0 -12px;padding:0 12px 12px}
+  body.has-mini[data-page=hub]:has(#hubHome:not([hidden])) .content{padding-bottom:96px}
+  .hub-dev-main>*{flex:none}
+}
 .net.ng-card{display:flex;flex-direction:column;padding:14px 16px 10px;background:
   radial-gradient(circle at 50% 45%,color-mix(in srgb,var(--blue) 7%,transparent),transparent 62%),var(--card)}
 .ng-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:6px}
@@ -1441,7 +1478,8 @@ button.badge{cursor:pointer;font:inherit;font-size:11px;font-weight:650}
   border:1px solid color-mix(in srgb,var(--line) 65%,transparent)}
 svg.ng{display:block;width:100%;height:auto;max-height:390px;overflow:visible;user-select:none}
 .ng-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.ng-foot{text-align:center;padding-top:6px}
+.ng-foot{display:flex;align-items:center;justify-content:center;gap:6px 14px;flex-wrap:wrap;padding-top:6px}
+.ng-foot button{padding:2px 9px;font-size:12px}
 .ng-node{cursor:pointer;transition:transform .6s cubic-bezier(.22,1,.36,1),opacity .35s;outline:none}
 .ng-aura{fill:color-mix(in srgb,var(--ok) 12%,transparent);opacity:0;transform-origin:0 0;transition:opacity .3s ease}
 .ng-node.s-up .ng-aura{opacity:.35}
@@ -1465,7 +1503,8 @@ svg.ng{display:block;width:100%;height:auto;max-height:390px;overflow:visible;us
 .ng-node.is-sel .ng-dot{stroke:var(--accent);stroke-width:2.2}
 .ng-name{font-size:13px;font-weight:600;fill:var(--ink)}
 .ng-sub{font-size:11px;fill:var(--mute)}
-.ng-name,.ng-sub{paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round}
+.ng-place{font-size:10.5px;fill:var(--blue)}
+.ng-name,.ng-sub,.ng-place{paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round}
 .ng-badge rect{fill:var(--card3);stroke:var(--line2);stroke-width:1}
 .ng-badge text{font-size:10.5px;font-weight:700;fill:var(--ink)}
 .ng-badge.t-acc rect{fill:var(--accent);stroke:none}
@@ -1542,17 +1581,25 @@ svg.ng[data-lens="music"] .ng-over{opacity:.35}
 
 /* Docked node / edge inspector */
 .net-ins{display:flex;flex-direction:column;gap:12px;min-width:0;padding:16px}
-@media (min-width:1021px){.net-workspace>.net{position:sticky;top:calc(var(--top) + 14px);align-self:start}}
 .net-ins-anim{animation:ins-in .22s cubic-bezier(.22,1,.36,1) both}
 @keyframes ins-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.net-ins-anim{animation:none}}
 .net-ins-head{display:flex;align-items:center;gap:12px;min-width:0}
+#nodeInspector .net-ins-head{flex-wrap:wrap}
+#nodeInspector .net-ins-head>.grow{flex:1 1 220px}
 .net-ins-head h2{font-size:16px;margin:0}
 .net-ins-tabs{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .net-ins-mount:empty{display:none}
 .net-ins-mount .card.flat{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:12px}
 .net-ins-mount .sub-head{margin:12px 0 8px}
 .net-ins-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.net-ins-grid.line{grid-template-columns:repeat(auto-fit,minmax(118px,1fr))}
+.net-mini{padding:12px 16px}
+/* On the map the facts stand beside the name, so the map gets the room. */
+@media (min-width:1021px){.net-mini .net-ins-top>.stack{display:grid;grid-template-columns:minmax(300px,1fr) minmax(0,1.3fr);align-items:center}.net-mini .net-ins-top>.stack>*{margin:0}}
+.hub-map .net{margin-bottom:0}
+#sec-attention{margin:0 0 14px}
+#sec-attention .item .t :is(b,small),#healthSetBody .item .t :is(b,small){white-space:normal}
 .net-ins-kv{background:var(--card2);border:1px solid transparent;border-radius:11px;padding:9px 11px;min-width:0}
 .net-ins-kv.goes{cursor:pointer;transition:border-color .15s,background .15s}
 .net-ins-kv.goes:hover{border-color:var(--line2);background:var(--card3)}
@@ -1561,9 +1608,13 @@ svg.ng[data-lens="music"] .ng-over{opacity:.35}
 .net-ins-kv.charging .l svg{color:var(--ok);animation:bolt-pulse 1.3s steps(3) infinite}
 .net-ins-kv .v{font-weight:600;font-size:14px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .net-ins-list{display:flex;flex-direction:column;gap:6px}
-.net-ins-log{background:var(--card2);border-radius:10px;padding:8px 10px;font-size:12px;display:flex;flex-direction:column;gap:5px;max-height:145px;overflow:auto}
-.net-ins-log-row{display:flex;gap:8px;align-items:baseline;color:var(--mute)}
-.net-ins-log-row time{flex:none;font-variant-numeric:tabular-nums;color:var(--faint);font-size:11px}
+/* A device's settings in Devices (reuses .set-sect rows). */
+#hubDevCtrls .dev-subcard{margin:10px 0}
+#hubDevCtrls .mf-inline .mf-root{display:block}
+#hubDevCtrls .mf-inline .mf-sec>.card{padding:0;border:0;border-radius:0;box-shadow:none;background:none}
+#hubDevCtrls .mf-inline .opt.mf-row{margin:0;padding:10px 0;min-height:48px}
+#hubDevCtrls .mf-inline .opt.mf-row::before{left:0}
+#hhOthers:empty{display:none}
 
 /* Devices: shared dev icons */
 .dev-refresh{flex:none}
@@ -1729,7 +1780,6 @@ svg.ng[data-lens="music"] .ng-over{opacity:.35}
 .sl-ic.ok{--sl:var(--ok)} .sl-ic.busy{--sl:var(--accent)} .sl-ic.bad{--sl:var(--bad)}
 .sl-ic.busy svg{animation:spin 1.4s linear infinite}
 @media (prefers-reduced-motion:reduce){.sl-ic.busy svg{animation:none}}
-#hubSync{margin-bottom:14px}
 mark{background:color-mix(in srgb,var(--accent) 35%,transparent);color:inherit;border-radius:3px;padding:0 1px}
 @media (max-width:980px){.set-layout{grid-template-columns:minmax(0,1fr);gap:16px}.set-side{position:static;max-height:none;overflow:visible}
   .set-rail{flex-direction:row;overflow-x:auto;padding-bottom:4px}.set-rail .rail-h{display:none}.set-rail a{flex:none;white-space:nowrap}}
@@ -2005,7 +2055,7 @@ kbd{font:600 11px/1 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:
 .tg{display:grid;grid-template-columns:minmax(260px,320px) 1fr;gap:18px;align-items:start}
 /* Hub home (5.3): the household graph + inspector (once the Network page), what needs a look, then friends. */
 /* Hub tiles (PLAN_5.3_HUB_POLISH H3): Friends, Messages, Party, like the phone's */
-.hub-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:14px}
+.hub-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:12px}
 .hub-tile{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;background:var(--card);border:1px solid var(--line);color:var(--ink);text-decoration:none;min-width:0;transition:border-color .2s,background .2s,transform .2s cubic-bezier(.22,1,.36,1)}
 .hub-tile:hover{border-color:var(--line2);background:var(--card2)}
 .hub-tile:active{transform:scale(.985)}
@@ -2046,22 +2096,6 @@ kbd{font:600 11px/1 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:
 @keyframes hubTickIn{from{opacity:0;transform:translateY(100%)}to{opacity:1;transform:none}}
 @keyframes hubTickOut{from{opacity:1;transform:none}to{opacity:0;transform:translateY(-100%)}}
 @media (prefers-reduced-motion:reduce){.hub-tick-l.in,.hub-tick-l.out{animation:none}.hub-tick-l.out{display:none}}
-/* Hub home fits the window (H5): graph left, inspector scrolls in its card */
-.net-side{display:flex;flex-direction:column;gap:14px;min-width:0;min-height:0}
-.net-side>#sec-attention{margin:0}
-@media (min-width:1021px) and (min-height:620px){
-  html:has(body.hub-fit[data-page="hub"]),body.hub-fit[data-page="hub"]{overflow:hidden}
-  body.hub-fit[data-page="hub"] .content{padding-top:14px}
-  body.hub-fit[data-page="hub"] .hub-home{display:flex;flex-direction:column;min-height:0}
-  body.hub-fit[data-page="hub"] .hub-tiles{flex:none}
-  body.hub-fit[data-page="hub"] .net-workspace{flex:1;min-height:0;margin-bottom:0}
-  body.hub-fit[data-page="hub"] .net-workspace>.net{min-height:0;overflow:hidden;position:static;align-self:stretch}
-  body.hub-fit[data-page="hub"] .net-workspace{grid-template-rows:minmax(0,1fr)}
-  body.hub-fit[data-page="hub"] .ng-stage{min-height:0;overflow:hidden}
-  body.hub-fit[data-page="hub"] svg.ng{height:100%;max-height:none}
-  body.hub-fit[data-page="hub"] .net-side>#sec-attention{flex:none;max-height:38%;overflow:auto}
-  body.hub-fit[data-page="hub"] .net-ins{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
-}
 @media (max-width:820px){.tg{grid-template-columns:1fr}}
 .tg-side{display:flex;flex-direction:column;gap:2px}
 .tg-head{font-size:12px;font-weight:600;color:var(--mute);text-transform:uppercase;letter-spacing:.04em;padding:14px 0 6px}

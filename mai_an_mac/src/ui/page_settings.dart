@@ -11,14 +11,12 @@ import {renderLibraryFiles, initLibraryFiles} from '/js/library_files.js';
 import {renderMcp, initMcp} from '/js/mcp.js';
 import {renderPageAccess, initPageAccess} from '/js/page_access.js';
 import {renderMusicApps, initMusicApps} from '/js/music_apps.js';
-import {renderHousehold} from '/js/household.js';
 import {formatCard} from '/js/format_card.js';
 import {FORMATS, DEFAULT_FORMAT} from '/js/formats.js';
-import {renderHealth} from '/js/health.js';
 import {renderBackup} from '/js/backup.js';
 import {app} from '/js/state.js';
 import {
-  $, post, el, hhmm, sw, fill, badge, btn, icon, qrPair, PAIR_BY_PIN, viaOf, awaySince,
+  $, post, el, hhmm, sw, fill, badge, btn, icon, viaOf, awaySince,
   linked, SVCS, notify, hl, go, notice, agoMs, size, copyText,
 } from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
@@ -32,9 +30,8 @@ import {factsNow} from '/js/pages/metadata.js';
 const REPO = 'https://github.com/cmitsakopoulos/Mai-An-Lab';
 
 // [id, heading in the rail, icon, title, what it is, the phone has rows here]:
-// the phone's Settings pages, in its order and words.
+// the phone's Settings pages, in its order and words. Devices & Sync lives in Hub.
 const GROUPS = [
-  ['sync', null, 'refresh', 'Devices & Sync', 'All your devices have the same library. Each keeps the files you want on it.', true],
   ['playback', 'Listening', 'eq', 'Audio & DSP', 'How the music sounds.', false],
   ['haptics', null, 'phone', 'Haptic Feedback', 'What the phone does in your hand.', true],
   ['library', 'Library', 'folder', 'Storage', 'Where the music files are.', true],
@@ -220,9 +217,12 @@ async function removeLogin(src, title) {
 
 let relayUi = null;
 let manifest = null, loading = false, loadError = null, wasLive = false;
-let query = '', current = 'sync', showAdvanced = false;
+let query = '', current = 'library', showAdvanced = false;
 let pendingSub = '', lastSub = null, drawnSig = '', manifestSig = '', manifestAt = 0;
 const busyKeys = new Set();
+const phoneListeners = [];
+export function onPhoneControls(fn) { phoneListeners.push(fn); }
+function notifyPhoneListeners() { for (const fn of phoneListeners) fn(); }
 // Gemini models the phone listed for its saved key (Load Gemini models /
 // Test connection): the model field becomes a list to pick from.
 let geminiModels = null;
@@ -232,14 +232,24 @@ const sections = {}; // page id → {sec, cards, link}
 const terms = () => query.trim().toLowerCase().split(/\s+/).filter(Boolean);
 const matches = (hay, ts) => ts.every(t => hay.includes(t));
 
-// Phone fields rendered directly inside the Phone device's fold in Devices.
+// Phone fields rendered directly inside the active Phone card on the Hub.
 const DEVICE_PHONE_KEYS = /^companion\.(stream_|reachable_|stay_reachable$)/;
 const cleanPhoneLabel = f => ({
   ...f,
   label: String(f.label || '').replace(/^(Library view|Search landing|Soulseek|Stay reachable)(: | (?=[a-z]))/, '').replace(/^./, c => c.toUpperCase()),
 });
 
-function phoneDeviceControls(s) {
+/// Fetches or refreshes the phone's settings manifest when available (called by
+/// both Settings and Hub so Phone device controls load without opening Settings).
+export function ensurePhoneManifest(s) {
+  const can = rpcCan(s, 'settings.manifest');
+  if (can && !wasLive) { manifest = null; loadError = null; }
+  wasLive = can;
+  const stale = Date.now() - manifestAt > 45000 && !busyKeys.size && !document.hidden;
+  if (can && !loading && !loadError && (!manifest || stale)) loadManifest(!!manifest);
+}
+
+export function phoneDeviceControls(s) {
   const can = rpcCan(s, 'settings.manifest');
   if (!can || !manifest) return null;
   const streaming = [], reachable = [];
@@ -261,13 +271,20 @@ function phoneDeviceControls(s) {
   };
 }
 
+/// Old `#settings/sync`, `#settings/add`, `#settings/libhealth`, and
+/// `#settings/companion.*` links now live on the Hub.
+function hubRedirectFor(sub) {
+  if (!sub) return null;
+  if (sub === 'sync') return 'hub';
+  if (sub === 'add' || sub === 'libhealth' || sub === 'health') return 'hub/' + (sub === 'health' ? 'libhealth' : sub);
+  if (sub.startsWith('companion.')) return 'hub/' + sub;
+  return null;
+}
+
 export function renderSettings(s) {
-  const can = rpcCan(s, 'settings.manifest');
-  if (can && !wasLive) { manifest = null; loadError = null; }
-  wasLive = can;
-  // Read again now and then, for what was changed on the phone meanwhile.
-  const stale = Date.now() - manifestAt > 45000 && !busyKeys.size && !document.hidden;
-  if (can && !loading && !loadError && (!manifest || stale)) loadManifest(!!manifest);
+  const redir = hubRedirectFor(app.sub);
+  if (redir) { go(redir); return; }
+  ensurePhoneManifest(s);
   const searching = query.trim().length > 0;
   const on = g => searching || current === g;
   renderMacBlocks(s, on);
@@ -276,7 +293,6 @@ export function renderSettings(s) {
   if (on('library')) renderLibraryFiles(s);
   if (on('jarvis')) renderMcp(s);
   if (on('mac')) { renderPageAccess(s); renderMusicApps(s); }
-  if (on('sync')) { renderHousehold(s, phoneDeviceControls(s)); renderHealth(s); }
   if (on('advanced')) renderBackup(s);
   if (current === 'metadata' && !query) renderFacts();
   if (app.sub !== lastSub) { lastSub = app.sub; pendingSub = app.sub || ''; }
@@ -298,7 +314,7 @@ async function loadManifest(silent = false) {
   } finally {
     manifestAt = Date.now();
     loading = false;
-    if (app.S && (query.trim().length > 0 || current === 'sync')) renderHousehold(app.S, phoneDeviceControls(app.S));
+    notifyPhoneListeners();
     draw();
   }
 }
@@ -353,8 +369,8 @@ function draw() {
       // Its card says these.
       if (KEEP_KEYS.has(f.key) && rpcCan(S, 'keep.drive')) continue;
       const g = groupOf(f, sec);
-      // Streaming & Stay reachable live inside the Phone device's fold in Devices.
-      if (g === 'sync' && !ts.length && DEVICE_PHONE_KEYS.test(f.key)) continue;
+      // Companion sync / Streaming / Stay reachable live on the Hub now.
+      if (g === 'sync' || !TITLE[g]) continue;
       if (ts.length && !matches([f.label, f.help, f.key, sec.title, TITLE[g], ...(f.keywords || [])].join(' ').toLowerCase(), ts)) continue;
       const fam = familyOf(f, sec);
       ((byGroup[g] = byGroup[g] || {})[fam] = byGroup[g][fam] || {title: fam, fields: []}).fields.push(cleanPhoneLabel(f));
@@ -411,7 +427,7 @@ function draw() {
     if (theirs.length && can && manifest) parts.push(el('div', {class: 'set-on'}, icon('phone'), 'On ' + name), ...theirs);
     else {
       for (const b of theirs) if (b.parentElement !== home) home.append(b);
-      if (wanted && !ts.length && PHONE_HAS.has(g) && g !== 'sync' && name) parts.push(phoneAway(S, can, name));
+      if (wanted && !ts.length && PHONE_HAS.has(g) && name) parts.push(phoneAway(S, can, name));
     }
     const filtered = parts.filter(Boolean);
     const sameNodes = cards.children.length === filtered.length && filtered.every((n, i) => cards.children[i] === n);
@@ -459,7 +475,7 @@ async function setPhone(key, value, field) {
     return false;
   } finally {
     busyKeys.delete(key);
-    if (app.S && (query.trim().length > 0 || current === 'sync')) renderHousehold(app.S, phoneDeviceControls(app.S));
+    notifyPhoneListeners();
     draw();
   }
 }
@@ -469,6 +485,7 @@ async function setPhone(key, value, field) {
 async function runPhoneAction(key, field) {
   if (!field.rpc || busyKeys.has(key)) return;
   busyKeys.add(key);
+  notifyPhoneListeners();
   draw();
   try {
     const res = await rpcCall(field.rpc, {}, {timeoutMs: 45000});
@@ -479,7 +496,7 @@ async function runPhoneAction(key, field) {
     notify(e.message || 'The phone could not do that', {kind: 'problem'});
   } finally {
     busyKeys.delete(key);
-    if (app.S && (query.trim().length > 0 || current === 'sync')) renderHousehold(app.S, phoneDeviceControls(app.S));
+    notifyPhoneListeners();
     draw();
   }
 }
@@ -573,7 +590,7 @@ async function renderFacts(body) {
 
 // ── This Mac's blocks: filled in place on every state push ──
 // This Companion's own updates from GitHub (4.3).
-let cuSig = '', cuRightSig = '', svcRightSig = '', pairSig = '', remoteRightSig = '';
+let cuSig = '', cuRightSig = '', svcRightSig = '', remoteRightSig = '';
 function renderCompanionUpdate(s) {
   const u = s.companion_update;
   if (!u) return;
@@ -650,18 +667,6 @@ function renderMacBlocks(s, on = () => true) {
     sw('notify', s.notify); sw('login', s.login_item);
   }
   if (on('updates')) renderCompanionUpdate(s);
-  if (on('sync')) {
-    const pSig = JSON.stringify([!!s.services.phone, s.pin, s.ips, s.port, s.name, s.remote && s.remote.id, s.remote && s.remote.relay]);
-    if (pSig !== pairSig) {
-      pairSig = pSig;
-      const addr = s.ips.length ? s.ips.map(i => i + ':' + s.port).join('  ·  ') : 'no network';
-      fill('pairCard', !s.services.phone ? el('div', {class: 'notice warn', style: 'margin-bottom:10px'}, 'Phone connection is off, so nothing can pair. Turn it on in This computer.') : null,
-        el('div', {class: 'small mute'}, 'On the phone: ' + PAIR_BY_PIN + ', then this PIN:'),
-        el('div', {class: 'pinbox'}, String(s.pin).split('').map(d => el('span', {}, d))),
-        el('div', {class: 'small mute', style: 'margin:8px 0 12px'}, 'By hand: ', el('span', {class: 'mono'}, addr)),
-        el('div', {class: 'btns'}, btn('New PIN', () => post('/api/rotate-pin'), '', 'undo')), qrPair(s));
-    }
-  }
   if (on('advanced')) {
     renderRemote(s);
     if (!$('dangerCard').childElementCount) fill('dangerCard', el('div', {class: 'opt', style: 'border-top:0;padding-top:0'},

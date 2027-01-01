@@ -1560,6 +1560,14 @@ class UiServer {
           return _bad(req, 'Device changed. Check the Hub again.', 409);
         }
         return _ok(req);
+      // Regions on the Hub's map: fetched only when asked for here.
+      case '/api/network/regions':
+        if ((await _body(req))['on'] == true) {
+          unawaited(server.regions.fetch());
+        } else {
+          server.regions.remove();
+        }
+        return _ok(req);
       // Forget a device: by its key (5.0 C.1), or by its catalogue id.
       case '/api/household/remove':
         final b = await _body(req);

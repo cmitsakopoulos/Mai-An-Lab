@@ -1,32 +1,34 @@
-/// Settings → Devices, and Music on this computer (`/js/household.js`, 5.0
-/// C.2–C.5): laid out as the phone's Devices & Sync page (5.3). Every device
-/// is a row that opens to what can be done with it; adding one, by PIN, QR
-/// code or address, is the last row. Below: what this computer keeps.
+/// Household drives, pairing, and shared device-control builders (`/js/household.js`).
+/// Rendered directly on the Hub: the active device card in `#nodeInspector`
+/// uses [roleControl], [iconControl], and [phoneSettingsNodes], while
+/// [renderHousehold] maintains Drives (`#layBody`), Add a device (`#pairCard`,
+/// `#hhAdd`), and unlinked household devices (`#hhOthers`) below the graph.
 const uiHouseholdJs = r'''
-import {$, el, fill, icon, btn, post, get, notify, agoMs, size, fieldError, viaOf, remote} from '/js/core.js';
+import {$, el, fill, icon, btn, post, get, notify, agoMs, size, fieldError, qrPair, PAIR_BY_PIN} from '/js/core.js';
 import {app} from '/js/state.js';
-import {confirmPrompt, openSheet, section, fold, row, renderManifestForm} from '/js/components.js';
-import {stepOf} from '/js/health.js';
+import {confirmPrompt, section, fold, row, renderManifestForm} from '/js/components.js';
 import {shared, deviceIcon, pickIcon, acrossSig} from '/js/across.js';
 import {rpcCan} from '/js/rpc.js';
 import {driveRows, drivesSig, pollPhoneDrive, phoneDrive, phoneDriveSig, phoneDriveName, songsOf} from '/js/drives.js';
 
-let rev = null, info = null, loading = false, adding = false, devSig = null, devStructSig = null, phoneControls = null;
+let rev = null, info = null, loading = false, adding = false, othersSig = null, pairSig = '';
+const listeners = [];
 
 const opt = (title, text, ...right) => row(null, title, text, ...right);
 
-/// A device's icon and how it is reached: green when connected; a cross when
-/// not, red only for the server, since the others come and go.
-const LINKS = {on: 'Connected', trouble: 'Connected, with a problem', lost: 'Not connected', away: 'Not connected'};
-const devIcon = (ic, link) => el('div', {class: 'dv ' + link, role: 'img', 'aria-label': LINKS[link]}, icon(ic),
-  link === 'on' ? null : el('span', {class: 'dv-m'}, link === 'trouble' ? '!' : icon('x')));
+/// Latest `/api/household` payload (addresses, holds, devices, computers).
+export const householdInfo = () => info;
 
-/// Called with every state: fetches again when the household changed or
-/// a round started or ended.
-export function renderHousehold(s, ctrls) {
-  if (ctrls !== undefined) phoneControls = ctrls;
+/// Subscribe to `/api/household` refreshes so the Hub inspector stays fresh.
+export function onHousehold(fn) { listeners.push(fn); }
+function notifyListeners() { for (const fn of listeners) fn(); }
+
+/// Called with every state on the Hub: renders Drives, Pairing, unlinked
+/// devices, and reloads `/api/household` when the household revision changes.
+export function renderHousehold(s) {
   renderLayout(s);
-  drawDevices(s);
+  renderPairCard(s);
+  renderAddAndOthers(s);
   const h = s.household || {rev: 0, busy: false};
   const key = h.rev + ':' + h.busy;
   if (key !== rev && !loading) load(key);
@@ -45,79 +47,46 @@ async function load(key) {
 }
 
 /// The songs on the device [uid], "12 songs, 84 MB".
-const holds = uid => { const h = ((info || {}).holds || {})[uid]; return h && h.songs ? songsOf(h.songs) + ', ' + size(h.bytes) : ''; };
-
-const seen = iso => { const t = Date.parse(iso); return isNaN(t) ? '' : 'last seen ' + agoMs(t); };
-const roleOf = (s, uid) => ((s.household || {}).devices || []).find(d => d.uid === uid)?.role;
-
-/// This computer: its role is what the other devices go by.
-function meRow(s, me) {
-  const server = s.role === 'server';
-  // 5.2 D17: Linux without a desktop is always the server; the switch is
-  // shown, not offered.
-  const seg = s.server_only ? null : el('div', {class: 'seg', role: 'group', 'aria-label': 'This computer is'},
-    ...ROLES.map(([k, label]) => el('button', {class: s.role === k ? 'on' : '', 'aria-pressed': String(s.role === k), onclick: () => setRole(k, (s.layout || {}).choice)}, label)));
-  const text = (ROLES.find(r => r[0] === s.role) || ROLES[0])[2] + (s.server_only ? ' It has no desktop, so it is always the server.' : '');
-  return fold('me', {lead: devIcon(deviceIcon((app.S.across || {}).me, server ? 'server' : 'desktop'), 'on'), title: me.name || s.name, sub: 'This computer' + (server ? ' · the server' : '')},
-    opt('This computer is', text, seg),
-    opt('Address', me.addresses && me.addresses.length ? me.addresses.join(' or ') : 'No network address'),
-    iconOpt((app.S.across || {}).me));
-}
+export const holdsOf = uid => {
+  const h = ((info || {}).holds || {})[uid];
+  return h && h.songs ? songsOf(h.songs) + ', ' + size(h.bytes) : '';
+};
 
 /// Another icon for the device [uid], where the household has it.
-const iconOpt = uid => deviceIcon(uid) ? opt('Icon', 'Shown on all your devices.', btn('Change…', e => pickIcon(e.currentTarget, uid), 'ghost')) : null;
+export const iconControl = uid => deviceIcon(uid)
+  ? opt('Icon', 'Shown on all your devices.', btn('Change…', e => pickIcon(e.currentTarget, uid), 'ghost'))
+  : null;
 
 function streamSummary(fields) {
   const mode = fields.find(f => f.key === 'companion.stream_songs');
   if (!mode) return '';
-  const opt = (mode.options || []).find(o => String(o.value) === String(mode.value));
-  return (opt && opt.label) || String(mode.value || '');
+  const choice = (mode.options || []).find(o => String(o.value) === String(mode.value));
+  return (choice && choice.label) || String(mode.value || '');
 }
 
-function phoneRow(s, d) {
-  const c = (s.clients || []).find(c => c.device_id === 'uid:' + d.uid) || (s.clients || []).find(c => c.name === d.name);
-  const up = c && app.live && app.live.name === c.name;
-  const away = !up && s.away && s.away.device === d.name ? s.away : null;
-  const ctrls = up ? phoneControls : null;
-  const streamNode = ctrls && ctrls.streaming.length
-    ? fold('dev-' + d.uid + '-streaming', {title: 'Streaming', sub: streamSummary(ctrls.streaming)},
-        el('div', {class: 'mf-inline'}, renderManifestForm([{title: null, fields: ctrls.streaming}], {
-          busyKeys: ctrls.busyKeys, rowIds: true, onAction: ctrls.onAction, onChange: ctrls.onChange,
-        })))
-    : null;
-  const reachNode = ctrls && ctrls.reachable.length
-    ? el('div', {class: 'dev-subcard'},
-        el('div', {class: 'head'}, el('h3', {}, 'Stay reachable')),
-        renderManifestForm([{title: null, fields: ctrls.reachable}], {
-          busyKeys: ctrls.busyKeys, rowIds: true, onAction: ctrls.onAction, onChange: ctrls.onChange,
-        }))
-    : null;
-  return fold('dev-' + d.uid, {lead: devIcon(deviceIcon(d.uid, 'phone'), up ? 'on' : 'away'), title: d.name || 'Phone',
-    sub: [up ? 'Connected' : 'Not connected', stepOf(d.uid) || (up ? '' : seen(d.seen)), holds(d.uid)].filter(Boolean).join(' · ')},
-    away ? opt(away.title, away.detail) : null,
-    up ? opt('Reached over', viaOf(c)) : null,
-    c && c.app_version ? opt('Mai An', 'Version ' + c.app_version.replace('+', ' (') + (c.app_version.includes('+') ? ')' : '')) : null,
-    iconOpt(d.uid),
-    streamNode,
-    reachNode,
-    forgetOpt(() => forgetHere({id: d.id, uid: d.uid, name: d.name || 'this device'})));
+/// Expandable Streaming fold, and Stay reachable, for a Phone node.
+export function phoneSettingsNodes(uid, ctrls) {
+  if (!ctrls) return [];
+  const out = [];
+  if (ctrls.streaming.length) {
+    out.push(fold('dev-' + uid + '-streaming', {title: 'Streaming', sub: streamSummary(ctrls.streaming)},
+      el('div', {class: 'mf-inline'}, renderManifestForm([{title: null, fields: ctrls.streaming}], {
+        busyKeys: ctrls.busyKeys, rowIds: true, onAction: ctrls.onAction, onChange: ctrls.onChange,
+      }))));
+  }
+  // Turned on from the phone; its limits matter only while it is on.
+  const reach = ctrls.reachable.find(f => f.key === 'companion.stay_reachable');
+  if (reach) {
+    const line = opt('Stay reachable', reach.value ? 'On: this computer can reach it with Mai An closed.' : 'Off. Turn it on from the phone: its Quick Settings tile, or its Hub.');
+    line.id = 'set-companion.stay_reachable';
+    const limits = ctrls.reachable.filter(f => f !== reach);
+    out.push(line, reach.value && limits.length ? el('div', {class: 'dev-subcard'},
+      renderManifestForm([{title: null, fields: limits}], {
+        busyKeys: ctrls.busyKeys, rowIds: true, onAction: ctrls.onAction, onChange: ctrls.onChange,
+      })) : null);
+  }
+  return out;
 }
-
-function computerRow(s, c) {
-  const server = (roleOf(s, c.uid) || c.role) === 'server';
-  const link = !c.error ? 'on' : c.refused ? 'trouble' : server ? 'lost' : 'away';
-  const synced = c.synced ? 'Synced ' + agoMs(c.synced) : 'Not synced yet';
-  return fold('dev-' + c.uid, {lead: devIcon(deviceIcon(c.uid, server ? 'server' : 'desktop'), link), title: c.name,
-    sub: (server ? 'The server · ' : '') + (c.running ? 'Syncing…' : c.error ? (c.refused ? 'Needs pairing again' : 'Not connected') + (c.synced ? ' · synced ' + agoMs(c.synced) : '') : (c.away ? 'Away from home · ' : '') + synced)},
-    c.error ? opt(c.refused ? 'It no longer knows this computer' : 'Could not reach it', c.error) : null,
-    holds(c.uid) ? opt('Songs on it', holds(c.uid)) : null,
-    opt('Library', synced + (c.in || c.out ? ' · ' + (c.in || 0) + ' in, ' + (c.out || 0) + ' out' : ''), btn('Sync now', syncNow, 'ghost', 'refresh')),
-    c.away ? opt('Encrypted link', 'On another network. The connection is encrypted.') : opt('Address', c.address),
-    iconOpt(c.uid),
-    forgetOpt(() => forgetComputer(c)));
-}
-
-const forgetOpt = run => opt('Forget this device', 'It can’t connect until it is paired again. Your library stays.', btn('Forget…', run, 'danger'));
 
 /// How a device this computer has no link with gets one (5.3 H2).
 const waitsOn = d => d.kind === 'phone' ? 'connects by itself when it is next on your network'
@@ -132,95 +101,66 @@ const otherRow = d => opt(d.name || 'Device', (d.kind === 'phone' ? 'Phone' : 'C
 function addForm() {
   const address = el('input', {type: 'text', placeholder: 'Address, like 192.168.1.20', 'aria-label': 'Address of the other computer', autocomplete: 'off', style: 'flex:1;min-width:180px'});
   const pin = el('input', {type: 'text', placeholder: 'PIN', 'aria-label': 'Its PIN', inputmode: 'numeric', autocomplete: 'off', maxlength: '12', style: 'width:90px'});
-  let row;
-  const go = btn('Pair', async () => {
+  let formRow;
+  const goBtn = btn('Pair', async () => {
     if (adding) return;
     const missing = [address, pin].filter(i => !i.value.trim());
-    if (missing.length) { fieldError(missing, 'Type its address and PIN', row); return; }
-    adding = true; go.disabled = true; go.lastChild.textContent = 'Pairing…';
+    if (missing.length) { fieldError(missing, 'Type its address and PIN', formRow); return; }
+    adding = true; goBtn.disabled = true; goBtn.lastChild.textContent = 'Pairing…';
     try {
       const r = await post('/api/household/add', {address: address.value, pin: pin.value});
       if (r._ok) { info = r; address.value = pin.value = ''; notify('Paired: the library syncs now'); }
-    } finally { adding = false; go.disabled = false; go.lastChild.textContent = 'Pair'; draw(); }
+    } finally { adding = false; goBtn.disabled = false; goBtn.lastChild.textContent = 'Pair'; draw(); }
   }, '', 'plus');
-  pin.addEventListener('keydown', e => { if (e.key === 'Enter') go.click(); });
-  row = el('div', {class: 'row', style: 'gap:8px;flex-wrap:wrap'}, address, pin, go);
-  return [el('div', {class: 'small mute', style: 'padding-bottom:10px'}, 'Its address and PIN are on that computer, in Settings → Devices & Sync → Add a device.'), row,
+  pin.addEventListener('keydown', e => { if (e.key === 'Enter') goBtn.click(); });
+  formRow = el('div', {class: 'row', style: 'gap:8px;flex-wrap:wrap'}, address, pin, goBtn);
+  return [el('div', {class: 'small mute', style: 'padding-bottom:10px'}, 'Its address and PIN are on that computer, in Hub → Add a device.'), formRow,
     el('div', {class: 'tiny mute', style: 'padding-top:10px'}, 'Is it somewhere else? Pair it with your phone there, and it connects here by itself.')];
 }
 
+function renderPairCard(s) {
+  if (!$('pairCard')) return;
+  const pSig = JSON.stringify([!!s.services.phone, s.pin, s.ips, s.port, s.name, s.remote && s.remote.id, s.remote && s.remote.relay]);
+  if (pSig === pairSig) return;
+  pairSig = pSig;
+  const addr = s.ips.length ? s.ips.map(i => i + ':' + s.port).join('  ·  ') : 'no network';
+  fill('pairCard',
+    !s.services.phone ? el('div', {class: 'notice warn', style: 'margin-bottom:10px'}, 'Phone connection is off, so nothing can pair. Turn it on in Settings → This computer.') : null,
+    el('div', {class: 'small mute'}, 'On the phone: ' + PAIR_BY_PIN + ', then this PIN:'),
+    el('div', {class: 'pinbox'}, String(s.pin).split('').map(d => el('span', {}, d))),
+    el('div', {class: 'small mute', style: 'margin:8px 0 12px'}, 'By hand: ', el('span', {class: 'mono'}, addr)),
+    el('div', {class: 'btns'}, btn('New PIN', () => post('/api/rotate-pin'), '', 'undo')),
+    qrPair(s));
+}
+
+function renderAddAndOthers(s) {
+  if ($('hhAdd') && !$('hhAdd').childElementCount) fill('hhAdd', ...addForm());
+  if (!info) return;
+  const me = info.me || {}, others = info.others || [];
+  if ($('pinPaused')) {
+    fill('pinPaused', me.pin_paused || null);
+    $('pinPaused').hidden = !me.pin_paused;
+  }
+  if (!$('hhOthers')) return;
+  const sig = JSON.stringify(others.map(o => [o.uid, o.name, o.kind, o.joining, o.can]));
+  if (sig === othersSig) return;
+  othersSig = sig;
+  if (!others.length) { fill('hhOthers'); return; }
+  fill('hhOthers',
+    fold('others', {ic: 'people', title: 'Not linked yet', sub: 'Your devices that haven’t met this computer', right: String(others.length)},
+      ...others.map(otherRow)));
+}
+
 /// The devices' steps are read with the library's health (health.js).
-export function stepsChanged() { if (app.S) drawDevices(app.S); }
+export function stepsChanged() { notifyListeners(); }
 
 function draw() {
-  devSig = null;
-  devStructSig = null;
+  othersSig = null;
   if (app.S) {
-    drawDevices(app.S);
+    renderAddAndOthers(app.S);
     renderLayout(app.S);
   }
-}
-
-/// Structural-only snapshot of [info] (excludes volatile `seen` / `synced`
-/// timestamps so Devices never tears down open folds on background pings).
-function stableInfo(i) {
-  if (!i) return null;
-  return {
-    me: i.me && {name: i.me.name, addresses: i.me.addresses, pin_paused: i.me.pin_paused},
-    holds: i.holds,
-    devices: (i.devices || []).map(d => ({id: d.id, uid: d.uid, name: d.name, kind: d.kind})),
-    computers: (i.computers || []).map(c => ({uid: c.uid, name: c.name, role: c.role, address: c.address, away: c.away, running: c.running, error: c.error, refused: c.refused, in: c.in, out: c.out})),
-    others: (i.others || []).map(o => ({uid: o.uid, name: o.name, kind: o.kind, joining: o.joining, can: o.can})),
-  };
-}
-
-/// Redrawn only when something it shows changed; relative times update in
-/// place without tearing down open folds.
-function drawDevices(s) {
-  if (!info || !$('hhBody')) return;
-  if (!$('hhAdd').childElementCount) fill('hhAdd', ...addForm());
-  const me = info.me || {}, cs = info.computers || [], ds = (info.devices || []).filter(d => d.kind !== 'computer'), others = info.others || [];
-  const live = app.live;
-  // Strip volatile RTT (" · 14 ms") from remote.path so pings never rebuild #hhBody.
-  const remoteKind = s.remote && s.remote.connected ? String(s.remote.path || '').split(' · ')[0] : '';
-  const structSig = acrossSig() + JSON.stringify([
-    stableInfo(info), s.role, s.server_only,
-    live && [live.name, live.ip, live.app_version],
-    remoteKind, s.away && s.away.title, (s.layout || {}).choice,
-    ((s.household || {}).devices || []).map(d => d.uid + d.role),
-    phoneControls ? phoneControls.sig : '',
-  ]);
-  const subSig = JSON.stringify([ds.map(d => stepOf(d.uid)), Math.floor(Date.now() / 60000)]);
-  const sig = structSig + '|' + subSig;
-  if (sig === devSig) return;
-  devSig = sig;
-  fill('pinPaused', me.pin_paused || null);
-  $('pinPaused').hidden = !me.pin_paused;
-  // If only relative timestamps or sync steps changed, patch subtitles in
-  // place so open folds never close, flicker, or re-animate.
-  if (structSig === devStructSig && $('hhBody').childElementCount) {
-    for (const d of ds) {
-      const c = (s.clients || []).find(x => x.device_id === 'uid:' + d.uid) || (s.clients || []).find(x => x.name === d.name);
-      const up = c && app.live && app.live.name === c.name;
-      const small = document.querySelector('#set-dev-' + CSS.escape(d.uid) + ' > summary .t small');
-      if (small) small.textContent = [up ? 'Connected' : 'Not connected', stepOf(d.uid) || (up ? '' : seen(d.seen)), holds(d.uid)].filter(Boolean).join(' · ');
-    }
-    for (const c of cs) {
-      const server = (roleOf(s, c.uid) || c.role) === 'server';
-      const synced = c.synced ? 'Synced ' + agoMs(c.synced) : 'Not synced yet';
-      const small = document.querySelector('#set-dev-' + CSS.escape(c.uid) + ' > summary .t small');
-      if (small) small.textContent = (server ? 'The server · ' : '') + (c.running ? 'Syncing…' : c.error ? (c.refused ? 'Needs pairing again' : 'Not connected') + (c.synced ? ' · synced ' + agoMs(c.synced) : '') : (c.away ? 'Away from home · ' : '') + synced);
-    }
-    return;
-  }
-  devStructSig = structSig;
-  const servers = cs.filter(c => (roleOf(s, c.uid) || c.role) === 'server');
-  fill('hhBody',
-    meRow(s, me),
-    ...servers.map(c => computerRow(s, c)),
-    ...ds.map(d => phoneRow(s, d)),
-    ...cs.filter(c => !servers.includes(c)).map(c => computerRow(s, c)),
-    others.length ? fold('others', {ic: 'people', title: 'Not linked yet', sub: 'Your devices that haven’t met this computer', right: String(others.length)}, ...others.map(otherRow)) : null);
+  notifyListeners();
 }
 
 let asked = null;
@@ -266,23 +206,7 @@ async function forgetHere(d) {
   if (r) { info = r; draw(); }
 }
 
-function forgetComputer(c) {
-  const d = (info.devices || []).find(x => x.uid === c.uid);
-  return forgetHere({id: d && d.id, uid: c.uid, name: c.name});
-}
-
 // ── What this computer keeps: each of its drives (`/js/drives.js`) ──
-
-// What a server is asked when it becomes one.
-const CHOICES = [
-  ['independent', 'Independent', 'Holds the songs you add or download here. The rest streams.'],
-  ['mirror', 'Mirror', 'Holds every song of the library.'],
-];
-
-function choiceSeg(now, onPick, label) {
-  return el('div', {class: 'seg', role: 'group', 'aria-label': label || 'Songs on this computer'},
-    ...CHOICES.map(([k, name]) => el('button', {class: now === k ? 'on' : '', 'aria-pressed': String(now === k), onclick: () => onPick(k)}, name)));
-}
 
 let mineKey = null, phoneKey = null;
 
@@ -313,7 +237,7 @@ function renderLayout(s, now) {
   if (now === true || nextMine !== mineKey) {
     mineKey = nextMine;
     const mine = driveRows(s, () => again('mine'));
-    slots.mine.replaceChildren(section(deviceTitle, 'Every device sees every song. This is where the files on ' + deviceTitle + ' are, and what each of its drives holds.', ...mine));
+    slots.mine.replaceChildren(section('Drives', 'Every device sees every song. This is where the files on ' + deviceTitle + ' are, and what each of its drives holds.', ...mine));
   }
   const canPhone = rpcCan(s, 'keep.drive');
   pollPhoneDrive(s, () => again('phone'));
@@ -322,58 +246,56 @@ function renderLayout(s, now) {
   if (now === true || nextPhone !== phoneKey) {
     phoneKey = nextPhone;
     const pNode = canPhone ? phoneDrive(s, () => again('phone')) : null;
-    if (pNode) slots.ph.replaceChildren(section(pName, null, pNode));
+    if (pNode) slots.ph.replaceChildren(section('Music on it', null, pNode));
     else slots.ph.replaceChildren();
   }
 }
 
-// ── Companion or the server (5.0 D2.1) ──
+// ── Companion or the server (unified for this computer and other computers) ──
 
 const ROLES = [
   ['companion', 'A Companion', 'Plays, downloads and streams, like a bigger phone.'],
   ['server', 'The server', 'Stays on for your other devices: keeps the music and streams it. Nothing plays here.'],
 ];
 
-// Turning on server mode asks what it keeps (5.3 H2): Mirror first, since
-// a server usually holds everything, but the user picks.
-async function setRole(k, now) {
-  if (k === 'server') {
-    const pick = await serverPrompt(now);
-    if (!pick) return;
-    const c = await post('/api/layout', {choice: pick});
-    if (!c._ok) return;
+/// Unified role switcher: [uid] null = this computer, otherwise another computer.
+/// Never asks whole-computer single-drive layout questions: each drive keeps its
+/// own role in Drives below.
+export async function setComputerRole(uid, name, nextRole, currentRole) {
+  if (nextRole === currentRole) return false;
+  if (nextRole === 'server') {
+    const ok = await confirmPrompt({
+      title: 'Make ' + name + ' the server?',
+      message: uid == null
+        ? 'Mai An will start with this computer, keep running without its page, come back after a crash, and keep the computer awake on mains power. It streams, downloads and converts songs for your other devices. Nothing plays here.'
+        : 'It stays on and streams to your other devices. Nothing will play on it.',
+      confirm: 'Make it the server',
+    });
+    if (!ok) return false;
   }
-  const r = await post('/api/role', {role: k});
-  if (r._ok) { mineKey = null; notify(k === 'server' ? 'This computer is the server: nothing plays here' : 'This computer is a Companion: songs can play here'); }
+  const r = uid == null
+    ? await post('/api/role', {role: nextRole})
+    : await post('/api/household/role', {uid, role: nextRole});
+  if (r._ok) {
+    mineKey = null;
+    notify(name + (nextRole === 'server' ? ' is the server now: nothing plays here' : ' is a Companion now: songs can play here'));
+    return true;
+  }
+  return false;
 }
 
-function serverPrompt(now) {
-  return new Promise(done => {
-    let pick = now === 'independent' ? now : 'mirror';
-    const holder = el('div', {style: 'padding:12px 0'});
-    const text = el('div', {class: 'tiny mute'});
-    const draw = () => {
-      holder.replaceChildren(choiceSeg(pick, k => { pick = k; draw(); }, 'Songs on the server'));
-      text.textContent = (CHOICES.find(c => c[0] === pick) || CHOICES[0])[2] + (pick === 'mirror' ? ' Suggested for a server, so every song can stream from it.' : '');
-    };
-    draw();
-    let answered = false;
-    const finish = v => { if (answered) return; answered = true; sh.close(); done(v); };
-    const sh = openSheet({
-      title: 'Make this computer the server?',
-      subtitle: 'Which songs should be on it?',
-      width: '560px',
-      body: [
-        el('div', {class: 'small'}, "Mai An will start with this computer, keep running without its page, come back after a crash and keep the computer awake on mains power. It streams, downloads and converts songs for your other devices. Nothing plays here."),
-        holder,
-        text,
-      ],
-      actions: [
-        btn('Cancel', () => finish(null), 'ghost'),
-        btn('Make it the server', () => finish(pick), 'primary'),
-      ],
-      onClose: () => finish(null),
-    });
-  });
+/// Inline segmented role control row for the active computer card on Hub.
+export function roleControl(s, {uid = null, name, role, locked = false}) {
+  const cur = role === 'server' ? 'server' : 'companion';
+  const seg = locked ? null : el('div', {class: 'seg', role: 'group', 'aria-label': uid == null ? 'This computer is' : name + ' is'},
+    ...ROLES.map(([k, label]) => el('button', {
+      type: 'button',
+      class: cur === k ? 'on' : '',
+      'aria-pressed': String(cur === k),
+      onclick: () => setComputerRole(uid, name, k, cur),
+    }, label)));
+  const text = (ROLES.find(r => r[0] === cur) || ROLES[0])[2]
+    + (locked ? ' It has no desktop, so it is always the server.' : '');
+  return opt(uid == null ? 'This computer is' : 'Role', text, seg);
 }
 ''';

@@ -11,24 +11,32 @@ import {
   viaOf, linked, healthWarnings, H_, ver, copyText, more, empty, notify,
   openMenu, compact, sv, fuelIcon, fillingWords,
 } from '/js/core.js';
-import {confirmPrompt} from '/js/components.js';
+import {confirmPrompt, openSheet, row, section} from '/js/components.js';
 import {revealItem, installHint} from '/js/core.js';
-import {forgetDevice, syncNow, syncAsked} from '/js/household.js';
+import {
+  forgetDevice, syncNow, syncAsked, renderHousehold, householdInfo, onHousehold,
+  roleControl, setComputerRole, iconControl, phoneSettingsNodes, holdsOf,
+} from '/js/household.js';
+import {ensurePhoneManifest, phoneDeviceControls, onPhoneControls} from '/js/pages/settings.js';
+import {deviceIcon, acrossSig, onAcross} from '/js/across.js';
 import {clearCacheButton, cacheSize, renderExceptionsPanel, songsOf} from '/js/drives.js';
+import {healthOpened, healthLevels} from '/js/health.js';
 import {renderPhone} from '/js/pages/phone.js';
 import {renderUpdates} from '/js/pages/updates.js';
-import {drawGraph, lookOf, graphBox, flowWords, LENSES, pathWord, msText, rateText, relayPlace, keepFormatLabel} from '/js/netgraph.js';
+import {drawGraph, lookOf, graphBox, flowWords, LENSES, pathWord, msText, rateText, relayPlace} from '/js/netgraph.js';
 
 // ── Tools tabs ── `#tools/<tab>`: `updates`,
 // `diagnostics` (or `reports`, `activity`, `log`, which scroll to their card).
-// ── Hub focus ── `#hub/<sub>`: `health`, `care` (`maint`, `upkeep`) and
-// `offload` focus the inspected phone or this computer in `#nodeInspector`.
+// ── Hub focus ── `#hub/<sub>`: `health`, `care` (`maint`, `upkeep`),
+// `offload`, `add`, `libhealth`, `drives`, or `companion.<key>` focus the
+// matching device, control, or section on the Hub.
 export const SYS_TAB = {
   updates: 'updates',
   diagnostics: 'diagnostics', reports: 'diagnostics', activity: 'diagnostics', log: 'diagnostics',
 };
-export const NET_SUBS = ['health', 'care', 'maint', 'upkeep', 'offload'];
-let sysTab = null, sysSub = null, netSub = null;
+export const NET_SUBS = ['health', 'care', 'maint', 'upkeep', 'offload', 'add', 'libhealth', 'drives'];
+export const isNetSub = sub => NET_SUBS.includes(sub) || (typeof sub === 'string' && sub.startsWith('companion.'));
+let sysTab = null, sysSub = null, netSub = null, pendingHubKey = '';
 let insTab = 'overview'; // 'overview' | 'health' | 'care' | 'offload'
 
 /// Whether the household picture is on screen (the Hub's home).
@@ -36,24 +44,130 @@ const netOn = () => document.body.dataset.page === 'hub' && !!$('hubHome') && !$
 /// Whether Tools shows system tab [t].
 const sysOn = t => document.body.dataset.page === 'tools' && sysTab === t;
 
+// ── Map or Devices ── The Map shows the household at a glance; Devices
+// shows one device at a time, with everything that can be changed on it.
+let hubView = localStorage.getItem('maian.hubview') === 'devices' ? 'devices' : 'map';
+
+function setHubView(v, keep = true) {
+  if (v === hubView) return;
+  hubView = v;
+  if (keep) localStorage.setItem('maian.hubview', v);
+  insSig = '';
+}
+
+/// To the other view, with the same device selected.
+function showHubView(v) {
+  setHubView(v);
+  clearNetSub();
+  if (app.S) renderNetwork(app.S);
+}
+
+function clearNetSub() {
+  if (!isNetSub(app.sub)) return;
+  app.sub = netSub = '';
+  history.replaceState(null, '', '#hub');
+}
+
+/// How many things need a look: the devices' and the library's together.
+function paintNeeds(mine) {
+  const lib = healthLevels();
+  if (!lib) return;
+  const all = [...mine, ...lib], bad = all.includes('bad'), n = all.filter(x => x === 'bad' || x === 'warn').length;
+  const b = $('hubNeeds'), text = !n ? 'Healthy' : n === 1 ? '1 thing to look at' : n + ' things to look at';
+  if (b.textContent !== text) b.textContent = text;
+  b.className = 'badge ' + (bad ? 'bad' : n ? 'warn' : 'ok');
+}
+
+let topWired = false;
+function paintHubView() {
+  if (!topWired) {
+    topWired = true;
+    for (const b of $('hubView').children) b.addEventListener('click', () => showHubView(b.dataset.view));
+    $('hubAdd').addEventListener('click', openAdd);
+    $('hubNeeds').addEventListener('click', openHealth);
+  }
+  for (const b of $('hubView').children) {
+    const on = b.dataset.view === hubView;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', String(on));
+  }
+  $('hubMap').hidden = hubView !== 'map';
+  $('hubDevices').hidden = hubView !== 'devices';
+}
+
+/// A part of the page kept in `#hubPark`, shown in a sheet while asked for.
+let hubSheet = null;
+function openParked(id, title, subtitle) {
+  const body = $(id);
+  if (!body || !$('hubPark').contains(body)) return;
+  const leave = () => { if (!isNetSub(app.sub)) hubSheet?.close(); };
+  hubSheet = openSheet({title, subtitle, body, onClose: () => {
+    removeEventListener('hashchange', leave);
+    hubSheet = null;
+    $('hubPark').append(body);
+    clearNetSub();
+  }});
+  addEventListener('hashchange', leave);
+}
+const openAdd = () => openParked('hubAddBody', 'Add a device', 'A phone, or another computer');
+function openHealth() {
+  openParked('hubHealthBody', 'Library health', 'Whether every device is up to date');
+  if (app.S) renderAttention(app.S);
+  healthOpened();
+}
+
+function selectPhoneForSub(s, tab) {
+  const phones = phonesOf(s);
+  const pNode = (graph && (graph.nodes.find(n => !n.here && n.role === 'phone' && n.state === 'up') || graph.nodes.find(n => !n.here && n.role === 'phone'))) || null;
+  const pUid = pNode ? pNode.uid : (phones[0] ? 'phone:' + phones[0].name : selUid);
+  if (pUid) { selKind = 'node'; selUid = pUid; }
+  insTab = tab;
+  insSig = '';
+}
+
 function applyNetSub(s) {
-  const sub = NET_SUBS.includes(app.sub) ? app.sub : null;
+  const sub = isNetSub(app.sub) ? app.sub : null;
   if (sub === netSub) return;
   netSub = sub;
-  if (!sub) return;
+  if (!sub) { pendingHubKey = ''; return; }
+  if (sub === 'add') { openAdd(); return; }
+  if (sub === 'libhealth') { openHealth(); return; }
+  setHubView('devices', false);
+  if (sub === 'drives') { selKind = 'node'; selUid = (graph && graph.here) || 'here'; insTab = 'overview'; insSig = ''; return; }
+  if (sub.startsWith('companion.')) {
+    selectPhoneForSub(s, 'overview');
+    pendingHubKey = sub;
+    return;
+  }
   if (sub !== 'offload') {
-    const phones = phonesOf(s);
-    const pNode = (graph && (graph.nodes.find(n => !n.here && n.role === 'phone' && n.state === 'up') || graph.nodes.find(n => !n.here && n.role === 'phone'))) || null;
-    const pUid = pNode ? pNode.uid : (phones[0] ? 'phone:' + phones[0].name : selUid);
-    if (pUid) { selKind = 'node'; selUid = pUid; }
-    insTab = sub === 'health' ? 'health' : 'care';
+    selectPhoneForSub(s, sub === 'health' ? 'health' : 'care');
   } else {
     selKind = 'node';
     selUid = (graph && graph.here) || 'here';
     insTab = 'offload';
+    insSig = '';
   }
-  insSig = '';
-  requestAnimationFrame(() => $('nodeInspector')?.scrollIntoView({behavior: 'smooth', block: 'nearest'}));
+}
+
+function resolveHubKey() {
+  if (!pendingHubKey) return;
+  // The limits of Stay reachable show only while it is on.
+  const elKey = $('set-' + pendingHubKey) || (pendingHubKey.startsWith('companion.reachable_') ? $('set-companion.stay_reachable') : null);
+  if (!elKey) return;
+  pendingHubKey = '';
+  let cur = elKey;
+  while (cur) {
+    const det = cur.closest('details');
+    if (!det) break;
+    det.open = true;
+    cur = det.parentElement;
+  }
+  requestAnimationFrame(() => {
+    if (!elKey.isConnected || !netOn()) return;
+    elKey.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+    elKey.classList.add('flash');
+    setTimeout(() => elKey.classList.remove('flash'), 1600);
+  });
 }
 
 /// The counts on the Tools tabs: an update, reports.
@@ -65,14 +179,19 @@ function paintSysCounts(s) {
   count('tabDiag', diagN, R.unseen ? 'bad' : (s.streams || []).length ? 'acc' : '');
 }
 
-/// The Hub's home: the household picture, the inspector and its docked
-/// cards, and what needs a look.
+/// The Hub's home: the Map with the selected device in short, or Devices
+/// with its facts, drives and settings. Adding a device and the library's
+/// health open over either.
 export function renderNetwork(s) {
+  ensurePhoneManifest(s);
   applyNetSub(s);
+  paintHubView();
+  renderHousehold(s);
   renderNet(s);
   const dockScope = renderInspector(s);
-  renderAttention(s);
+  paintNeeds(renderAttention(s));
   if (dockScope) renderPhone(s, dockScope);
+  resolveHubKey();
 }
 
 /// Tools with [view] showing: the tab counts always, and the system tab's
@@ -153,7 +272,7 @@ const roleOf = r => ROLE[r] || 'Companion';
 function computerSpoke(c) {
   const on = !c.error && c.synced && Date.now() - c.synced < 11 * 60e3;
   const parts = [];
-  if (c.songs != null) parts.push(compact(c.songs) + ' songs');
+  if (c.songs != null) parts.push(songsOf(c.songs));
   if (c.cache > 0) parts.push(cacheSize(c.cache) + ' cached');
   if (c.free != null) parts.push(size(c.free) + ' free');
   const sub = roleOf(c.role) + ' · ' + (c.running ? 'Syncing…' : c.error ? c.error : parts.join(' · ') || (c.synced ? 'Synced ' + agoMs(c.synced) : 'Not synced yet'));
@@ -164,7 +283,7 @@ function computerSpoke(c) {
 const hubItems = s => [
   roleItem(null, s.name, s.role),
   '-',
-  {label: 'Pair a phone or computer', icon: 'plus', run: () => go('settings/add')},
+  {label: 'Add a device', icon: 'plus', run: () => openAdd()},
   {label: 'Services on this computer', icon: 'wrench', run: () => go('settings/mac')},
   {label: 'Other devices in a browser', icon: 'external', run: () => go('settings/page')},
 ];
@@ -174,7 +293,7 @@ const hubItems = s => [
 // fetched); the spoke picture above stays for a catalogue not open yet.
 let graph = null, graphBusy = false, graphAgain = false, graphAt = 0, graphNetSig = '';
 let lens = LENSES.some(([k]) => k === localStorage.getItem('maian.netlens')) ? localStorage.getItem('maian.netlens') : 'links';
-let selKind = 'node', selUid = null, edgeJrn = [], edgeJrnUid = null, edgeJrnBusy = false;
+let selKind = 'node', selUid = null;
 
 function nodeMetaOf(s) {
   const meta = {};
@@ -202,39 +321,22 @@ function nodeMetaOf(s) {
 
 function selectNode(uid) {
   if (selUid !== uid) insTab = 'overview';
-  selKind = 'node'; selUid = uid; edgeJrn = []; edgeJrnUid = null; insSig = '';
+  selKind = 'node'; selUid = uid; insSig = '';
   if (app.S) { renderNet(app.S, true); const sc = renderInspector(app.S); if (sc) renderPhone(app.S, sc); }
 }
 
 function selectEdge(n) {
   selKind = 'edge'; selUid = n.uid; insTab = 'overview'; insSig = '';
-  pullEdgeJournal(n);
   if (app.S) { renderNet(app.S, true); renderInspector(app.S); }
 }
 
 function setInsTab(tab) {
   insTab = tab;
-  if (NET_SUBS.includes(app.sub)) {
-    app.sub = netSub = '';
-    history.replaceState(null, '', '#hub');
-  }
+  setHubView('devices');
+  clearNetSub();
+  paintHubView();
   insSig = '';
   if (app.S) { const sc = renderInspector(app.S); if (sc) renderPhone(app.S, sc); }
-}
-
-async function pullEdgeJournal(n) {
-  if (!n || edgeJrnBusy) return;
-  edgeJrnUid = n.uid; edgeJrnBusy = true;
-  try {
-    const j = await get('/api/link/journal');
-    const mine = (j.events || []).filter(x => {
-      const d = x.data || {};
-      if (n.role === 'phone') return x.dev === n.name || d.peer === n.name || /^(p2p\.(conn|path)|path|wake|live)/.test(x.kind);
-      return d.peer === n.name || x.dev === n.name;
-    }).filter(x => !/^(screen|idle|power)$/.test(x.kind)).slice(-6).reverse();
-    if (edgeJrnUid === n.uid) { edgeJrn = mine; insSig = ''; if (app.S) renderInspector(app.S); }
-  } catch (_) {
-  } finally { edgeJrnBusy = false; }
 }
 
 /// The sync rounds as this state has them: fresher than the graph's own.
@@ -270,6 +372,7 @@ function netSigOf(s) {
 // window changes.
 function graphSize() {
   const stage = document.querySelector('#netMap .ng-stage');
+  if (hubView !== 'map' && graph && graph.layout) return {w: graph.layout.w, h: graph.layout.h};
   return stage ? graphBox(stage, graph ? graph.nodes.length : 0) : {w: 760, h: 360};
 }
 let graphResize = 0;
@@ -278,7 +381,7 @@ window.addEventListener('resize', () => {
   graphResize = setTimeout(checkGraphSize, 200);
 });
 function checkGraphSize() {
-  if (!graph || !graph.layout || !netOn()) return;
+  if (!graph || !graph.layout || !netOn() || hubView !== 'map') return;
   const box = graphSize();
   if (box.w !== graph.layout.w || box.h !== graph.layout.h) pullGraph(true);
 }
@@ -331,6 +434,29 @@ function legend(looks) {
   }));
 }
 
+/// Under the map: what to do on it, and the regions. Their table is a
+/// download, so it comes only when asked for; DB-IP's licence asks for the
+/// link.
+function paintFoot(foot, words) {
+  const r = graph.regions || {}, sig = words + JSON.stringify(r);
+  if (foot.dataset.sig === sig) return;
+  foot.dataset.sig = sig;
+  const turn = async on => {
+    if (on && !await confirmPrompt({
+      title: 'Show regions on the map?',
+      message: 'This downloads a free table of addresses from DB-IP once (about 60 MB, 130 MB on disk). Places are then looked up on this computer: your devices’ addresses are never sent. With a VPN on, a device shows where the VPN is.',
+      confirm: 'Download',
+    })) return;
+    await post('/api/network/regions', {on});
+    pullGraph(true);
+  };
+  foot.replaceChildren(el('span', {}, r.error || words),
+    r.busy ? el('span', {role: 'status'}, 'Downloading regions… ' + (r.pct != null ? r.pct + '%' : ''))
+      : r.ready ? el('span', {}, 'Regions are approximate, by ', el('a', {href: 'https://db-ip.com', target: '_blank', rel: 'noreferrer'}, 'DB-IP'), ' ',
+        btn('Turn off', () => turn(false), 'ghost small'))
+      : btn(r.error ? 'Try again' : 'Show regions', () => turn(true), 'ghost small', 'globe'));
+}
+
 let graphRenderSig = '';
 function renderGraph(s) {
   const host = $('netMap');
@@ -356,7 +482,7 @@ function renderGraph(s) {
   }
   const meta = nodeMetaOf(s);
   const gSig = lens + '|' + selKind + ':' + (selUid || '') + '|' + JSON.stringify(meta) + '|' + JSON.stringify(graph);
-  if (gSig !== graphRenderSig || !stage.querySelector('svg.ng')) {
+  if (hubView === 'map' && (gSig !== graphRenderSig || !stage.querySelector('svg.ng'))) {
     graphRenderSig = gSig;
     drawGraph(stage, graph, lens, {
       node: n => selectNode(n.uid),
@@ -369,9 +495,9 @@ function renderGraph(s) {
       nodeMeta: meta,
     });
   }
-  if (firstDraw) requestAnimationFrame(checkGraphSize);
-  const footMsg = others ? 'Click a device or a link to see more.' : 'Nothing paired yet. Pair a phone, or add a computer in Settings → Devices & Sync.';
-  if (foot.textContent !== footMsg) foot.textContent = footMsg;
+  if (hubView === 'map') requestAnimationFrame(checkGraphSize);
+  const footMsg = others ? 'Click a device or a link to see more.' : 'Nothing paired yet. Add a device to start.';
+  paintFoot(foot, footMsg);
 }
 
 const nodeOf = uid => graph && graph.nodes.find(n => n.uid === uid);
@@ -380,7 +506,6 @@ function nodeSummary(n, e) {
   const parts = [];
   if (!n.here) parts.push(e ? pathWord(e.path, n.role !== 'phone') + (e.rtt_ms != null ? ' · ' + msText(e.rtt_ms) : '') : '');
   if (n.songs != null) parts.push(compact(n.songs) + ' songs' + (n.only_here ? ', ' + compact(n.only_here) + ' only here' : ''));
-  if (n.keep_format) parts.push('Stored as ' + keepFormatLabel(n.keep_format));
   if (!n.here && n.behind != null) parts.push(n.behind === 0 ? 'in sync' : compact(n.behind) + ' changes behind');
   return parts.filter(Boolean).join(' · ');
 }
@@ -403,7 +528,7 @@ function nodeMenu(s, n, at) {
   if (c) return openMenu(at, [head, e ? link : null, '-', ...computerItems(c)]);
   openMenu(at, [head,
     {note: n.name + ' is reached through another device. Pair it here to connect directly.'},
-    {label: 'Pair a phone or computer', icon: 'plus', run: () => go('settings/add')}]);
+    {label: 'Add a device', icon: 'plus', run: () => openAdd()}]);
 }
 
 /// The link: its path, delay, relay and what moves, then the last things
@@ -437,14 +562,14 @@ export function renderNet(s, fromGraph) {
   withSync(s);
   if (graph && nodeOf(graph.here)) return renderGraph(s);
   $('netMap').className = 'card net';
-  const m = s.mac || {};
-  const me = [s.layout?.format ? 'Stored as ' + keepFormatLabel(s.layout.format) : null, s.stream_cache?.used > 0 ? cacheSize(s.stream_cache.used) + ' cached' : null, s.songs != null ? compact(s.songs) + ' songs' : null, m.free != null ? size(m.free) + ' free' : null].filter(Boolean).join(' · ');
+  const places = s.places || [];
+  const me = [places.length ? places.length + (places.length === 1 ? ' drive' : ' drives') : null, s.stream_cache?.used > 0 ? cacheSize(s.stream_cache.used) + ' cached' : null, s.songs != null ? compact(s.songs) + ' songs' : null].filter(Boolean).join(' · ');
   const hub = node('chip', 'mac', s.name, 'This computer · ' + roleOf(s.role) + (me ? ' · ' + me : ''), () => selectNode('here'));
   const phones = phonesOf(s), computers = (s.household && s.household.computers) || [];
   const spokes = [...phones.map(p => phoneSpoke(s, p)), ...computers.map(computerSpoke), ...elsewhere(s, phones, computers)];
   fill('netMap',
     el('div', {class: 'net-hub'}, hub),
-    el('div', {class: 'net-spokes'}, spokes.length ? spokes : el('div', {class: 'net-empty'}, 'Nothing paired yet. Pair a phone, or add a computer in Settings → Devices & Sync.')));
+    el('div', {class: 'net-spokes'}, spokes.length ? spokes : el('div', {class: 'net-empty'}, 'Nothing paired yet. Add a device to start.')));
 }
 
 function phoneMenu(anchor, p) { openMenu(anchor, phoneItems(p)); }
@@ -504,31 +629,23 @@ function elsewhere(s, phones, computers) {
   const near = new Set([h.me, ...computers.map(c => c.uid)]);
   const names = new Set(phones.map(p => p.name));
   return (h.devices || []).filter(d => !near.has(d.uid) && !(d.kind === 'phone' && names.has(d.name))).map(d => {
-    const sub = [roleOf(d.role), d.keep_format ? 'Stored as ' + keepFormatLabel(d.keep_format) : null, d.seen ? 'said hello ' + agoMs(d.seen) : null].filter(Boolean).join(' · ');
+    const sub = [roleOf(d.role), d.seen ? 'said hello ' + agoMs(d.seen) : null].filter(Boolean).join(' · ');
     return spoke('off', 'through the others', node(d.kind === 'phone' ? 'phone' : 'chip', '', d.name, sub, e => openMenu(e.currentTarget, [
       {note: d.name + ' is reached through another device. Pair it here to connect directly.'},
-      {label: 'Pair a phone or computer', icon: 'plus', run: () => go('settings/add')},
+      {label: 'Add a device', icon: 'plus', run: () => openAdd()},
       '-',
       {label: 'Forget this device…', icon: 'trash', danger: true, run: () => forget({uid: d.uid, name: d.name})},
     ])));
   });
 }
 
-/// "Make it the server" / "Make it a Companion", for this computer
-/// ([uid] null) or another (5.0 D2.2).
+/// "Make it the server" / "Make it a Companion", unified with household.js.
 function roleItem(uid, name, role) {
   const server = role === 'server';
   return {
     label: server ? 'Make it a Companion' : 'Make it the server', icon: server ? 'play' : 'chip',
     title: server ? 'Songs can play on it again' : 'Nothing will play on it; the others can stream from it',
-    run: async () => {
-      if (!server) {
-        const ok = await confirmPrompt({title: 'Make ' + name + ' the server?', message: 'It stays on and streams to your other devices. Nothing will play on it.', confirm: 'Make it the server'});
-        if (!ok) return;
-      }
-      const r = await post('/api/household/role', {uid, role: server ? 'companion' : 'server'});
-      if (r._ok) notify(name + (server ? ' is a Companion now' : ' is the server now'));
-    },
+    run: () => setComputerRole(uid, name, server ? 'companion' : 'server', role),
   };
 }
 
@@ -604,6 +721,7 @@ function resolveSelection(s) {
   const phones = phonesOf(s);
   const comps = (s.household && s.household.computers) || [];
   if (graph && nodeOf(graph.here)) {
+    if (selUid === 'here') selUid = graph.here;
     const valid = selUid && nodeOf(selUid);
     if (!valid) {
       selKind = 'node';
@@ -659,9 +777,15 @@ function insTabBar(items, active) {
 }
 
 let insSig = '', insSelKey = '';
+/// The selected device: in short under the map, or whole in Devices, its
+/// settings beside its drives.
 function renderInspector(s) {
-  const host = $('nodeInspector');
+  const brief = hubView === 'map';
+  const host = $(brief ? 'hubMini' : 'nodeInspector');
   if (!host) return null;
+  // A link is looked at on the map only.
+  if (!brief && selKind === 'edge') selKind = 'node';
+  if (brief) insTab = 'overview';
   if (!host.querySelector('.net-ins-top')) {
     host.replaceChildren(
       el('div', {class: 'net-ins-top'}),
@@ -693,6 +817,11 @@ function renderInspector(s) {
   const on = CORE_SVCS.filter(k => s.services[k] === true).length;
   const up = updateState(s);
   const cu = s.companion_update, cuOut = cu && cu.available && !cu.why_not;
+  const hh = householdInfo();
+  const meUid = (s.across && s.across.me) || (graph && graph.here) || null;
+  const pCtrls = target.kind === 'phone' ? phoneDeviceControls(s) : null;
+  const places = s.places || [];
+  const insOpt = (title, text, ...right) => row(null, title, text, ...right);
 
   // Compute dynamic subtitle text cleanly so time/ping ticks patch #insSub in place without rebuilding the panel.
   let subText = null;
@@ -717,29 +846,37 @@ function renderInspector(s) {
     subText = roleOf(d.role) + ' · Reached through another device';
   }
 
-  const selKey = target.kind + '|' + ((target.node && target.node.uid) || (target.phone && target.phone.name) || (target.computer && target.computer.uid) || 'here') + '|' + insTab;
+  if (!brief) { paintDevList(s, target); paintDrivesOf(s, target); }
+  const place = target.node && target.node.place;
+
+  const selKey = (brief ? 'map|' : '') + target.kind + '|' + ((target.node && target.node.uid) || (target.phone && target.phone.name) || (target.computer && target.computer.uid) || 'here') + '|' + insTab;
   const ov = insTab === 'overview';
+  const meAddrs = (hh && hh.me && hh.me.addresses) || (s.ips || []).map(ip => ip + ':' + s.port);
   const nextSig = JSON.stringify([
     selKey,
-    target.kind === 'edge' ? [target.edge.path, msText(target.edge.rtt_ms), target.edge.relay, target.edge.shared, target.edge.flows, target.node && target.node.wakeable, target.node && target.node.state, edgeJrn.length, edgeJrnUid, edgeJrnBusy] : null,
+    acrossSig(), place,
+    target.kind === 'edge' ? [target.edge.path, msText(target.edge.rtt_ms), target.edge.relay, target.edge.shared, target.edge.flows, target.node && target.node.wakeable, target.node && target.node.state, target.node && target.node.place] : null,
     target.kind === 'phone' ? [
       target.phone && target.phone.name, !!(target.phone && target.phone.live),
       !!fillingWords(s, target.phone && target.phone.name),
       target.phone && target.phone.client && target.phone.client.cache,
       target.phone && target.phone.client && target.phone.client.app_version,
+      target.phone && target.phone.client && viaOf(target.phone.client),
       target.phone?.key?.id, target.node?.hide_seen, target.node?.synced_at, syncAsked(),
       target.node && [target.node.state, target.node.wakeable, ov ? target.node.songs : null, ov ? target.node.behind : null],
-      !!live, live && live.name, !!phoneAsk, up && [up.tone, up.label], s.last_client,
+      !!live, live && live.name, !!phoneAsk, up && [up.tone, up.label], s.last_client, s.away && [s.away.device, s.away.title, s.away.detail],
       ov && b && [b.level, !!b.charging], ov && st && [st.free, st.total], ov && ap && ap.version,
+      ov && pCtrls && pCtrls.sig,
     ] : null,
     target.kind === 'mac' ? [
-      s.name, s.role, !!macAsk, on, CORE_SVCS.length,
-      ov && [m.free, m.total, s.ffmpeg, s.services.offload, s.offload && [!!s.offload.active, s.offload.done, s.offload.total], s.stream_cache?.used, s.version, cuOut && cu.latest],
+      s.name, s.role, !!s.server_only, !!macAsk, on, CORE_SVCS.length, meAddrs,
+      ov && [places.map(p => [p.key, p.name, p.here !== false]), s.ffmpeg, s.services.offload, s.offload && [!!s.offload.active, s.offload.done, s.offload.total], s.stream_cache?.used, s.version, cuOut && cu.latest],
     ] : null,
     target.kind === 'computer' ? [
-      target.computer.name, target.computer.role, target.computer.running, syncAsked(), target.computer.error,
-      target.computer.songs, target.computer.free, target.computer.cache,
-      target.node && [target.node.keep_format, target.node.behind],
+      target.computer.name, target.computer.role, target.computer.running, syncAsked(), target.computer.error, target.computer.refused,
+      target.computer.address, !!target.computer.away, target.computer.in, target.computer.out,
+      target.computer.songs, target.computer.cache, holdsOf(target.computer.uid),
+      target.node && target.node.behind,
     ] : null,
   ]);
 
@@ -751,8 +888,13 @@ function renderInspector(s) {
   const animate = selKey !== insSelKey;
   insSelKey = selKey;
   insSig = nextSig;
+  const openFolds = animate ? new Set() : new Set([...$('hubDevCtrls').querySelectorAll('details[open]')].map(d => d.id).filter(Boolean));
 
   const kids = [];
+  let ctrls = [];
+  const grid = stats => el('div', {class: 'net-ins-grid line'}, stats);
+  const placeKv = () => place ? insKv('globe', 'Region', place, null, null, place + ', from its internet address') : null;
+  const manage = brief ? btn('Manage', () => showHubView('devices'), 'primary', 'sliders') : null;
   if (target.kind === 'edge') {
     const n = target.node, e = target.edge;
     const pIcon = {cable: 'usb', lan: 'wifi', direct: 'globe', relay: 'server', asleep: 'bell', none: 'alert'}[e.path] || 'wave';
@@ -764,45 +906,41 @@ function renderInspector(s) {
         el('div', {class: 'grow', style: 'min-width:0'},
           el('h2', {class: 'ell'}, 'Link to ' + n.name),
           el('div', {class: 'small mute ell', id: 'insSub'}, subText)),
+        n.wakeable && n.state !== 'up' ? btn('Wake', () => wakeIt(n.name), 'primary', 'bell') : null,
         btn('Device', () => selectNode(n.uid), 'ghost'),
         more(edgeMenuItems(s, e, n), 'Link menu')),
-      el('div', {class: 'net-ins-grid'},
+      el('div', {class: 'net-ins-grid line'},
         insKv(pIcon, 'Path', pathName),
         insKv('clock', 'Latency', e.rtt_ms != null ? msText(e.rtt_ms) : '—'),
         e.relay ? insKv('server', 'Relay', relayName, null, null, e.relay) : null,
         e.shared != null ? insKv('note', 'Shared library', compact(e.shared) + ' tracks') : null));
     // 5.3 direct first: how the tunnel reached it, in one plain line.
-    if (e.how) kids.push(el('div', {class: 'small mute', style: 'margin-top:8px'}, e.how));
+    if (e.how) kids.push(el('div', {class: 'small mute', }, e.how));
     if ((e.flows || []).length) {
       kids.push(el('div', {class: 'net-ins-list'},
         ...e.flows.map(f => item('acc', f.what === 'stream' ? 'play' : f.what === 'sync' ? 'refresh' : 'send',
           flowWords(f, n.name), ''))));
     }
-    if (n.wakeable && n.state !== 'up') {
-      kids.push(el('div', {class: 'btns'}, btn('Wake ' + n.name, () => wakeIt(n.name), 'primary', 'bell')));
-    }
-    kids.push(el('div', {class: 'net-ins-log'},
-      el('div', {class: 'row between', style: 'margin-bottom:2px'},
-        el('span', {class: 'tiny strong'}, 'Recent link events'),
-        el('button', {class: 'ghost', style: 'padding:2px 6px;font-size:11px', onclick: () => go('tools/activity')}, 'All logs')),
-      ...(edgeJrn.length ? edgeJrn.map(x => el('div', {class: 'net-ins-log-row'},
-        el('time', {}, new Date(x.at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})),
-        el('span', {class: 'ell'}, journalText(x)))) : [el('div', {class: 'tiny mute'}, edgeJrnBusy ? 'Loading recent events…' : 'No recent link events for ' + n.name + '.')])));
   } else if (target.kind === 'phone') {
     const p = target.phone, isLive = p && p.live && live && live.name === p.name;
     const pName = (p && p.name) || (h && h.name) || s.last_client || 'Your phone';
+    const pUid = (target.node && target.node.uid) || (p && p.key && p.key.device_id && String(p.key.device_id).replace(/^uid:/, '')) || '';
     const c = p && p.client;
+    const away = !isLive && s.away && s.away.device === pName ? s.away : null;
+    const pIc = deviceIcon(pUid, 'phone');
     kids.push(
       el('div', {class: 'net-ins-head'},
-        fillingWords(s, p && p.name) ? fuelIcon('dev-ico filling') : el('div', {class: 'dev-ico ' + (isLive ? 'on' : '')}, icon('phone')),
+        fillingWords(s, p && p.name) ? fuelIcon('dev-ico filling') : el('div', {class: 'dev-ico ' + (isLive ? 'on' : '')}, icon(pIc)),
         el('div', {class: 'grow', style: 'min-width:0'},
           el('h2', {class: 'ell'}, pName),
           el('div', {class: 'small mute ell', id: 'insSub'}, subText)),
+        brief ? null : insTabBar([['overview', 'Overview'], ['health', 'Health & Charts'], ['care', 'Upkeep & Backup']], insTab),
         isLive ? refreshBtn(phoneAsk ? 'Asking ' + pName + ' for a fresh report…' : 'Ask ' + pName + ' for a fresh report', !!phoneAsk, refreshPhone) : null,
         up ? el('button', {class: 'badge ' + up.tone, onclick: () => go('tools/updates')}, up.label) : isLive ? badge('Connected', 'ok') : badge(target.node && target.node.state === 'asleep' ? 'Asleep' : 'Away'),
-        more(p ? phoneItems(p, target.node) : [{label: 'Pair a phone', icon: 'plus', run: () => go('settings/add')}], 'Phone actions')),
-      el('div', {class: 'net-ins-tabs'},
-        insTabBar([['overview', 'Overview'], ['health', 'Health & Charts'], ['care', 'Upkeep & Backup']], insTab)));
+        target.node && target.node.wakeable && target.node.state !== 'up' ? btn('Wake', () => wakeIt(pName), brief ? 'ghost' : 'primary', 'bell') : null,
+        manage,
+        more(p ? phoneItems(p, target.node) : [{label: 'Add a device', icon: 'plus', run: () => openAdd()}], 'Phone actions')),
+      );
     if (insTab === 'overview') {
       const stats = [];
       if (isLive && b && b.level != null) {
@@ -814,73 +952,82 @@ function renderInspector(s) {
         stats.push(insKv('disk', 'Storage', size(st.free) + ' free', meter([[pct, pct > 92 ? 'bad' : pct > 80 ? 'warn' : '']], 'thin'), () => setInsTab('health'), 'Health & Charts'));
       }
       const appV = (c && c.app_version) || (ap && ap.version);
-      if (appV) stats.push(insKv('phone', 'Mai An', ver(appV), null, 'tools/updates', 'Updates'));
-      stats.push(insKv('box', 'Stream cache', c && c.cache != null ? cacheSize(c.cache) : 'Unknown', null, null, 'Cache used on phone'));
+      if (appV && !brief) stats.push(insKv('phone', 'Mai An', ver(appV), null, 'tools/updates', 'Updates'));
+      if (!brief && c && c.cache != null) stats.push(insKv('box', 'Stream cache', cacheSize(c.cache), null, null, 'Cache used on phone'));
       if (target.node && target.node.songs != null) {
         if (target.node.synced_at) stats.push(insKv('refresh', 'Last sync', agoMs(target.node.synced_at)));
         const syncTxt = target.node.behind === 0 ? 'In sync' : target.node.behind > 0 ? compact(target.node.behind) + ' behind' : 'Ready';
-        stats.push(insKv('note', 'Songs on it', compact(target.node.songs) + ' songs', null, () => go('library'), syncTxt));
+        stats.push(insKv('note', 'Songs on it', songsOf(target.node.songs), null, () => go('library'), syncTxt));
       }
-      kids.push(
-        stats.length ? el('div', {class: 'net-ins-grid'}, stats) : el('div', {class: 'small mute'}, 'Vitals, storage, and version appear here once connected.'),
-        el('div', {class: 'btns'},
-          target.node && target.node.wakeable && target.node.state !== 'up' ? btn('Wake', () => wakeIt(pName), 'primary', 'bell') : null,
-          btn('Downloads', () => go('downloads'), 'ghost', 'down'),
-          !isLive ? btn(s.last_client ? 'Pair / Sync' : 'Pair phone', () => go('settings/add'), 'ghost', 'plus') : null));
+      if (place) stats.push(placeKv());
+      ctrls = [
+        away ? insOpt(away.title, away.detail) : null,
+        ...(isLive && pCtrls ? phoneSettingsNodes(pUid || pName, pCtrls) : []),
+        pUid ? iconControl(pUid) : null,
+      ];
+      kids.push(stats.length ? grid(stats) : el('div', {class: 'small mute'}, 'Battery, storage and version show here once it connects.'));
     }
   } else if (target.kind === 'mac') {
     const o = s.offload || {};
     const offloadLabel = !s.ffmpeg ? 'ffmpeg missing' : o.active && o.total ? Math.round(o.done / o.total * 100) + '% analysing' : s.services.offload ? 'Ready' : 'Off';
+    const meIc = deviceIcon(meUid, s.role === 'server' ? 'server' : 'desktop');
+    const driveNames = places.map(p => p.name).filter(Boolean).join(', ');
+    const driveVal = places.length ? (places.length === 1 ? (places[0].name || '1 drive') : places.length + ' drives') : 'None yet';
     kids.push(
       el('div', {class: 'net-ins-head'},
-        el('div', {class: 'dev-ico on mac'}, icon('chip')),
+        el('div', {class: 'dev-ico on mac'}, icon(meIc)),
         el('div', {class: 'grow', style: 'min-width:0'},
           el('h2', {class: 'ell'}, s.name),
           el('div', {class: 'small mute ell', id: 'insSub'}, subText)),
+        brief ? null : insTabBar([['overview', 'Overview'], ['offload', 'Acoustic Analysis']], insTab),
         refreshBtn('Check this computer again', macAsk, refreshMac),
-        el('button', {class: 'badge ' + (on === CORE_SVCS.length ? 'ok' : 'warn'), onclick: () => go('settings/mac')}, on + '/' + CORE_SVCS.length + ' on'),
+        on === CORE_SVCS.length ? null : el('button', {class: 'badge warn', onclick: () => go('settings/mac')}, on + '/' + CORE_SVCS.length + ' on'),
+        manage,
         more(hubItems(s), 'Computer actions')),
-      el('div', {class: 'net-ins-tabs'},
-        insTabBar([['overview', 'Overview'], ['offload', 'Acoustic Analysis']], insTab)));
+      );
     if (insTab === 'overview') {
-      const stats = [];
-      if (m.total) {
-        const p = pctOf(m.total - m.free, m.total);
-        stats.push(insKv('disk', 'Disk', size(m.free) + ' free', meter([[p, p > 92 ? 'bad' : p > 80 ? 'warn' : '']], 'thin')));
-      }
-      stats.push(insKv('wave', 'Analysis engine', offloadLabel, null, () => setInsTab('offload'), 'Acoustic Analysis'));
-      stats.push(insKv('sliders', 'Services', on + ' of ' + CORE_SVCS.length + ' active', null, 'settings/mac', 'Services on this computer'));
-      stats.push(insKv('box', 'Companion', 'v' + s.version + (cuOut ? ' → ' + cu.latest : ''), null, 'settings/selfupdate', 'Companion updates'));
-      const cacheRow = s.stream_cache ? el('div', {class: 'row between', style: 'background:var(--card2);border-radius:11px;padding:8px 12px'},
-        el('div', {class: 'small'}, el('b', {}, 'Stream cache · '), el('span', {class: 'mute'}, cacheSize(s.stream_cache.used || 0))),
-        clearCacheButton(s.stream_cache.used)) : null;
-      kids.push(
-        el('div', {class: 'net-ins-grid'}, stats),
-        cacheRow,
-        el('div', {class: 'btns'},
-          btn(s.role === 'server' ? 'Make Companion' : 'Make Server', () => roleItem(null, s.name, s.role).run(), 'ghost', s.role === 'server' ? 'play' : 'server'),
-          btn('Pair device', () => go('settings/add'), 'ghost', 'plus'),
-          btn('Settings', () => go('settings/mac'), 'ghost', 'sliders')));
+      const stats = [
+        brief ? insKv('disk', 'Drives', driveVal, null, () => showHubView('devices'), driveNames || 'Manage drives') : null,
+        target.node && target.node.songs != null ? insKv('note', 'Songs on it', songsOf(target.node.songs), null, () => go('library')) : null,
+        brief ? null : insKv('wave', 'Analysis engine', offloadLabel, null, () => setInsTab('offload'), 'Acoustic Analysis'),
+        brief ? null : insKv('sliders', 'Services', on + ' of ' + CORE_SVCS.length + ' active', null, 'settings/mac', 'Services on this computer'),
+        insKv('box', 'Companion', 'v' + s.version + (cuOut ? ' → ' + cu.latest : ''), null, 'settings/selfupdate', 'Companion updates'),
+        placeKv(),
+      ].filter(Boolean);
+      ctrls = [
+        roleControl(s, {uid: null, name: s.name, role: s.role, locked: !!s.server_only}),
+        insOpt('Address', meAddrs.length ? meAddrs.join(' or ') : 'No network address'),
+        s.stream_cache ? insOpt('Stream cache', cacheSize(s.stream_cache.used || 0) + ' used', clearCacheButton(s.stream_cache.used)) : null,
+        meUid ? iconControl(meUid) : null,
+      ];
+      kids.push(grid(stats));
     }
   } else if (target.kind === 'computer') {
     const c = target.computer, n = target.node, onC = !c.error && c.synced && Date.now() - c.synced < 11 * 60e3;
+    const cIc = deviceIcon(c.uid, c.role === 'server' ? 'server' : 'desktop');
+    const synced = c.synced ? 'Synced ' + agoMs(c.synced) : 'Not synced yet';
     const stats = [];
     if (c.songs != null) stats.push(insKv('note', 'Songs', compact(c.songs)));
-    if (c.free != null) stats.push(insKv('disk', 'Free space', size(c.free)));
-    if (c.cache != null) stats.push(insKv('box', 'Stream cache', cacheSize(c.cache)));
-    if (n && n.keep_format) stats.push(insKv('hq', 'Stored as', keepFormatLabel(n.keep_format)));
     if (n && n.behind != null) stats.push(insKv('refresh', 'Sync state', n.behind === 0 ? 'In sync' : compact(n.behind) + ' behind'));
+    if (c.cache != null) stats.push(insKv('box', 'Stream cache', cacheSize(c.cache)));
+    if (place) stats.push(placeKv());
+    ctrls = [
+      c.error ? insOpt(c.refused ? 'It no longer knows this computer' : 'Could not reach it', c.error) : null,
+      roleControl(s, {uid: c.uid, name: c.name, role: c.role}),
+      holdsOf(c.uid) ? insOpt('Songs on it', holdsOf(c.uid)) : null,
+      insOpt('Library', synced + (c.in || c.out ? ' · ' + (c.in || 0) + ' in, ' + (c.out || 0) + ' out' : ''), btn('Sync now', syncAll, 'ghost', 'refresh')),
+      c.away ? insOpt('Encrypted link', 'On another network. The connection is encrypted.') : insOpt('Address', c.address || '—'),
+      iconControl(c.uid),
+    ];
     kids.push(
       el('div', {class: 'net-ins-head'},
-        el('div', {class: 'dev-ico ' + (onC ? 'mac' : '')}, icon('chip')),
+        el('div', {class: 'dev-ico ' + (onC ? 'mac' : '')}, icon(cIc)),
         el('div', {class: 'grow', style: 'min-width:0'},
           el('h2', {class: 'ell'}, c.name),
           el('div', {class: 'small mute ell', id: 'insSub'}, subText)),
+        manage,
         more(computerItems(c, n), 'Computer actions')),
-      stats.length ? el('div', {class: 'net-ins-grid'}, stats) : null,
-      el('div', {class: 'btns'},
-        btn(c.role === 'server' ? 'Make Companion' : 'Make Server', () => roleItem(c.uid, c.name, c.role).run(), 'ghost', c.role === 'server' ? 'play' : 'server'),
-        btn('Forget…', () => forget({uid: c.uid, name: c.name, only: n?.only_here}), 'ghost danger', 'trash')));
+      stats.length ? grid(stats) : null);
   } else {
     const d = target.device || target.node || {name: 'Device', role: 'companion'};
     kids.push(
@@ -888,15 +1035,64 @@ function renderInspector(s) {
         el('div', {class: 'dev-ico'}, icon(d.kind === 'phone' ? 'phone' : 'chip')),
         el('div', {class: 'grow', style: 'min-width:0'},
           el('h2', {class: 'ell'}, d.name),
-          el('div', {class: 'small mute ell', id: 'insSub'}, subText))),
-      el('div', {class: 'small mute'}, d.name + ' is reached through another device. Pair it here to connect directly.'),
-      el('div', {class: 'btns'},
-        btn('Pair a phone or computer', () => go('settings/add'), 'primary', 'plus'),
-        d.uid ? btn('Forget…', () => forget({uid: d.uid, name: d.name, only: target.node?.only_here}), 'ghost danger', 'trash') : null));
+          el('div', {class: 'small mute ell', id: 'insSub'}, subText)),
+        btn('Add a device', () => openAdd(), 'primary', 'plus'),
+        d.uid ? more([{label: 'Forget this device…', icon: 'trash', danger: true, run: () => forget({uid: d.uid, name: d.name, only: target.node?.only_here})}], 'Device actions') : null),
+      el('div', {class: 'small mute'}, d.name + ' is reached through another device. Pair it here to connect directly.'));
   }
   const wrap = el('div', {class: (animate ? 'net-ins-anim ' : '') + 'stack', style: 'gap:12px'}, kids);
+  for (const id of openFolds) {
+    const det = wrap.querySelector('#' + CSS.escape(id));
+    if (det) { det.open = true; det.classList.add('was-open'); }
+  }
   topSlot.replaceChildren(wrap);
+  if (!brief) paintControls(ctrls.filter(Boolean), openFolds);
   return dockScope;
+}
+
+/// The selected device's settings, beside its drives.
+function paintControls(rows, openFolds) {
+  const box = $('hubDevCtrls');
+  box.hidden = !rows.length;
+  box.replaceChildren(rows.length ? section('Settings', null, ...rows) : '');
+  for (const id of openFolds) {
+    const det = box.querySelector('#' + CSS.escape(id));
+    if (det) { det.open = true; det.classList.add('was-open'); }
+  }
+}
+
+/// Only the drives of the device that is open: this computer's, or the
+/// connected phone's. Another computer keeps its own.
+function paintDrivesOf(s, target) {
+  const over = insTab === 'overview', mine = $('layMine'), ph = $('layPhone');
+  const isPhone = target.kind === 'phone' && !!app.live && target.phone && target.phone.name === app.live.name;
+  if (mine) mine.hidden = target.kind !== 'mac';
+  if (ph) ph.hidden = !isPhone;
+  $('layBody').hidden = target.kind !== 'mac' && !isPhone;
+  $('hubDevCols').hidden = !over;
+}
+
+let devListSig = '';
+function paintDevList(s, target) {
+  const box = $('hubDevList');
+  const rows = graph && nodeOf(graph.here)
+    ? graph.nodes.map(n => {
+      const e = graph.edges.find(x => x.b === n.uid);
+      const said = n.here ? 'This computer' : n.state === 'up' ? 'Online' + (e && e.path ? ' · ' + pathWord(e.path, n.role !== 'phone') : '') : n.state === 'asleep' ? 'Asleep' : n.seen ? 'Seen ' + agoMs(n.seen) : 'Not seen yet';
+      return [n.uid, n.name, said, deviceIcon(n.uid, n.role === 'phone' ? 'phone' : n.role === 'server' ? 'server' : 'desktop'), n.here || n.state === 'up'];
+    })
+    : [['here', s.name, 'This computer', 'desktop', true],
+      ...phonesOf(s).map(p => ['phone:' + p.name, p.name, p.live ? 'Online' : 'Away', 'phone', p.live]),
+      ...((s.household && s.household.computers) || []).map(c => [c.uid, c.name, roleOf(c.role), 'desktop', !c.error])];
+  const sel = (target.node && target.node.uid) || selUid, sig = JSON.stringify([rows, sel]);
+  if (sig === devListSig) return;
+  devListSig = sig;
+  const focused = box.contains(document.activeElement) ? document.activeElement.dataset.uid : null;
+  box.replaceChildren(...rows.map(([uid, name, said, ic, up]) => el('button', {
+    type: 'button', class: 'hub-dev-row' + (uid === sel ? ' on' : ''), 'data-uid': uid, 'aria-current': uid === sel ? 'true' : null, onclick: () => selectNode(uid),
+  }, el('span', {class: 'dev-ico' + (up ? ' on' : '')}, icon(ic)),
+    el('span', {class: 'grow', style: 'min-width:0'}, el('b', {class: 'ell', title: name}, name), el('small', {class: 'ell'}, said)))));
+  if (focused) [...box.children].find(b => b.dataset.uid === focused)?.focus();
 }
 
 function edgeMenuItems(s, e, n) {
@@ -924,7 +1120,7 @@ export function renderAttention(s) {
   if (s.build.phase === 'failed') out.push(item('bad', 'wrench', 'The last build failed', s.build.error || '', btn('Updates', () => go('tools/updates'), 'ghost')));
   fill('attention', out);
   $('sec-attention').hidden = !out.length;
-  return out.length;
+  return out.map(x => x.querySelector('.thumb')?.classList.contains('bad') ? 'bad' : 'warn');
 }
 
 // ── Log ── One box: what this computer did (Activity) and the link
@@ -1132,6 +1328,14 @@ async function copyReport(id) {
 
 
 export function initDevices() {
+  const refreshHub = () => {
+    if (!app.S || !netOn()) return;
+    renderInspector(app.S);
+    resolveHubKey();
+  };
+  onPhoneControls(refreshHub);
+  onHousehold(refreshHub);
+  onAcross(refreshHub);
   $('logClear').addEventListener('click', () => {
     const lines = logLines(app.S);
     if (lines.length) { logSince = lines[lines.length - 1].at; renderLog(app.S); }

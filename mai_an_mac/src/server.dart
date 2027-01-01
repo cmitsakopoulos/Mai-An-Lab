@@ -114,6 +114,7 @@ import 'page_access.dart';
 import 'own_songs.dart';
 import 'peer_fetch.dart';
 import 'peer_link.dart';
+import 'regions.dart';
 import 'peers.dart';
 import 'drive_looks.dart';
 import 'places.dart';
@@ -1314,6 +1315,9 @@ class CompanionServer {
     version: appVersion,
     onStored: _changed,
   );
+
+  /// Regions on the Hub's map, looked up on this computer only.
+  late final Regions regions = Regions(home.root, onChange: _changed);
 
   /// What songs lack, found out and filled in by itself (5.3).
   late final FactsService facts = FactsService(
@@ -4515,7 +4519,53 @@ class CompanionServer {
     for (final node in graph['nodes'] as List) {
       if (offers[node['uid']] case final stamp?) node['hide_seen'] = stamp;
     }
-    return withLayout(_graphTimeline.feed(graph), w: w, h: h);
+    _placeNodes(graph, tunnel);
+    return withLayout(_graphTimeline.feed(graph), w: w, h: h)
+      ..['regions'] = regions.toJson();
+  }
+
+  /// Each device's region, from the internet address it is reached at. One
+  /// on this network is where this computer is; one behind a relay is known
+  /// only if it said its address.
+  void _placeNodes(Map<String, Object?> graph, Map<String, Object?> tunnel) {
+    if (!regions.ready) return;
+    Region? at(Map<String, Object?> status) {
+      final path = status['path'];
+      final sel = path is Map ? path['selected'] : null;
+      final said = status['peer_addrs'];
+      for (final a in [
+        if (sel is Map && sel['kind'] != 'relay') sel['addr'],
+        if (said is List) ...said,
+      ]) {
+        if (regions.of(hostOf(a)) case final r?) return r;
+      }
+      return null;
+    }
+
+    Region? mine;
+    for (final status in [tunnel, peerLink.status]) {
+      final net = status['net'];
+      if (net is! Map) continue;
+      mine ??=
+          regions.of(hostOf(net['global_v4'])) ??
+          regions.of(hostOf(net['global_v6']));
+    }
+    final paths = {
+      for (final e in graph['edges'] as List) e['b']: e['path'] as String,
+    };
+    for (final n in graph['nodes'] as List) {
+      final uid = '${n['uid']}', path = paths[uid];
+      final region = n['here'] == true || path == 'cable'
+          ? mine
+          : peers.byUid(uid)?.via != null
+          ? at(peerLink.status)
+          : path == 'lan'
+          ? mine
+          : path == 'direct' || path == 'relay'
+          ? at(tunnel)
+          : null;
+      if (region != null) n['place'] = region.label;
+    }
   }
 
   /// Hidden from the Hub here, and not heard of since.

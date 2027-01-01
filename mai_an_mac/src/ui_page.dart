@@ -184,16 +184,31 @@ const uiHtml = r'''<!doctype html>
   <section class="page" data-page="hub" hidden>
     <div class="page-bar" id="hubBar" hidden><button class="ghost" id="hubBack">‹ Hub</button><div class="right" id="hubRight"></div></div>
     <div class="hub-home" id="hubHome">
-      <div class="hub-tiles" id="hubTiles" role="group" aria-label="Friends, Messages and Party"></div>
-      <div class="card syncline" id="hubSync" data-syncline></div>
-      <div class="net-workspace" id="netWorkspace">
-        <div class="card net" id="netMap" aria-label="The household"></div>
-        <div class="net-side">
-          <div class="sec" id="sec-attention" hidden>
-        <div class="sec-head"><div><h2>Worth a look</h2><p>Warnings from the phone and this computer.</p></div><div class="right"></div></div>
-        <div class="card"><div class="list" id="attention"></div></div>
+      <div class="hub-top">
+        <div class="seg" id="hubView" role="tablist" aria-label="Hub view"><button type="button" role="tab" data-view="map">Map</button><button type="button" role="tab" data-view="devices">Devices</button></div>
+        <div class="syncline" id="hubSync" data-syncline></div>
+        <button type="button" class="badge" id="hubNeeds" title="Library health">Library health</button>
+        <button type="button" class="ghost" id="hubAdd"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>Add a device</button>
       </div>
-          <aside class="card net-ins" id="nodeInspector" aria-label="Selected device or link"></aside>
+      <div class="hub-map" id="hubMap">
+        <div class="hub-tiles" id="hubTiles" role="group" aria-label="Friends, Messages and Party"></div>
+        <div class="net-workspace" id="netWorkspace">
+          <div class="card net" id="netMap" aria-label="The household"></div>
+          <aside class="card net-ins net-mini" id="hubMini" aria-label="Selected device or link"></aside>
+        </div>
+      </div>
+      <div class="hub-dev" id="hubDevices" hidden>
+        <nav class="card hub-dev-list" id="hubDevList" aria-label="Devices"></nav>
+        <div class="hub-dev-main" id="hubDevMain">
+          <aside class="card net-ins" id="nodeInspector" aria-label="Selected device"></aside>
+          <div class="hub-dev-cols" id="hubDevCols"><div id="layBody"></div><div id="hubDevCtrls"></div></div>
+        </div>
+      </div>
+      <div id="hubPark" hidden>
+        <div id="hubAddBody"><div id="hhOthers"></div><div class="notice warn" id="pinPaused" hidden></div><div class="add-two"><div><h3>A phone</h3><div id="pairCard"></div></div><div><h3>Another computer</h3><div id="hhAdd"></div></div></div></div>
+        <div id="hubHealthBody">
+          <div class="sec" id="sec-attention" hidden><div class="list" id="attention"></div></div>
+          <div id="healthSetBody"></div>
         </div>
       </div>
       <div id="netDock" hidden>
@@ -380,18 +395,6 @@ const uiHtml = r'''<!doctype html>
       </div>
       <div class="card" data-block="sound" data-group="playback" data-keywords="equaliser equalizer eq punch acoustic index dsp preset sound">
         <button type="button" class="opt nav" id="setOpenSound" data-ic="eq"><div><div class="t">Equalizer &amp; Punch</div><div class="x">With the curve, the presets and the acoustic index</div></div></button>
-      </div>
-      <div class="card syncline" data-block="synced" data-group="sync" data-syncline data-keywords="sync now synced up to date waiting changes"></div>
-      <div class="card" data-block="household" data-group="sync" data-keywords="household devices computers computer phone server role companion nas peer peers pair pairing pin qr address ip connect add sync keys forget remove other mac linux">
-        <div class="head"><div><h2>Devices</h2><div class="sub">They all share one library.</div></div></div><div id="hhBody"></div>
-        <details class="fr" id="set-add"><summary><div class="thumb acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg></div><div class="t"><b>Add a device</b><small>A phone, or another computer</small></div></summary>
-          <div class="fr-body"><div class="notice warn" id="pinPaused" hidden></div><div class="add-two"><div><h3>A phone</h3><div id="pairCard"></div></div><div><h3>Another computer</h3><div id="hhAdd"></div></div></div></div></details>
-      </div>
-      <div data-block="layout" data-group="sync" data-keywords="this device remote server what it keeps send sent receive received transfers transfer format folder layout music files keep keeps every song choose quality original opus where music lives library copies storage space mark pin stream streaming cache clear limit drive drives disk mirror same as copy once clean up playlists free">
-        <div id="layBody"></div>
-      </div>
-      <div class="card" data-block="libhealth" data-group="sync" data-keywords="health database sql sqlite library songs synced behind damaged check">
-        <details class="fr" id="set-health"><summary><div class="thumb acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l3-7 4 14 3-7h5"/></svg></div><div class="t"><b>Library health</b><small>Whether every device is up to date</small></div><div class="end" id="healthSetRight"></div></summary><div class="fr-body" id="healthSetBody"></div></details>
       </div>
       <div class="card" data-block="links" data-group="advanced" data-keywords="remote relay iroh away internet p2p port router unpair forget reset danger pin">
         <div class="head"><h2>Connection</h2></div>

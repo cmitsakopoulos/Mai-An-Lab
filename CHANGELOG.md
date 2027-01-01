@@ -28,6 +28,24 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   (condensed from `Remote / Server`, without the vertical accent bar) and
   **Stay reachable** controls now live inside each Phone device's expandable
   menu under **Devices**, keeping drives independent from device controls.
+- **Unified Companion Hub (Devices & Sync merged into Hub).** On the Companion,
+  the separate `Settings → Devices & Sync` tab is removed and merged straight
+  into **Hub** (with legacy `#settings/sync`, `#settings/add`, and
+  `#settings/companion.*` deep-links redirecting automatically). Each device's
+  active Hub card now combines live vitals/tabs with its device controls
+  (`Streaming`, `Stay reachable`, `Icon`, unified `Companion`/`Server` role
+  toggle, and multi-drive summary instead of stale single-disk readouts).
+- **The Companion's Hub is a Map or your Devices.** A switch at the top goes
+  between the household's map, with the selected device in short, and one device
+  at a time with its facts, drives and settings. Neither is a long page any more.
+  The sync, whatever needs a look and **Add a device** share one line on top.
+  Settings that do nothing now aren't shown: Stay reachable's limits only while it
+  is on, one drive open at a time.
+- **Regions on the map** (Companion, off until you turn them on). Each device can
+  show the region its internet address is in. The table of addresses, by
+  [DB-IP](https://db-ip.com), is downloaded once (about 60 MB) and read on the
+  computer: your devices' addresses are never sent anywhere. With a VPN on, a
+  device shows where the VPN is.
 - **Post-quantum mTLS and automatic public Wi-Fi stealth.** The remote and friend
   links now negotiate hybrid post-quantum key exchange (`X25519MLKEM768`) whenever
   both devices support it. On unrecognized/public Wi-Fi or captive portals, paired
@@ -953,6 +971,9 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **Albums are counted like tracks and artists.** With one song on the phone, Health
+  & Charts in the Companion and the numbers in the phone's Search said 670 albums:
+  those of the whole household. They now count only albums with a song on the phone.
 - The quality shown in the player changes with your pick, on the phone and in the
   Companion's player. It kept naming the original file, and its bitrate, until
   later; and a song already here whole ignored a smaller pick.

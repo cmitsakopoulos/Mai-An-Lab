@@ -55,13 +55,6 @@ export function healthNeeds(i) {
   return out;
 }
 
-export function healthSays(i) {
-  const needs = healthNeeds(i);
-  if (needs.some(x => x.level === 'bad')) return ['Needs attention', 'bad'];
-  const warn = needs.filter(x => x.level === 'warn').length;
-  return warn ? [warn === 1 ? '1 thing to look at' : warn + ' things to look at', 'warn'] : ['Healthy', 'ok'];
-}
-
 // ── How the sync stands, in one line (Hub, Settings → Devices & Sync) ──
 
 const names = ds => ds.length > 2 ? ds.length + ' devices' : ds.map(d => d.name).join(' and ');
@@ -100,7 +93,7 @@ function drawSync(s = app.S) {
   for (const b of boxes) fill(b,
     el('div', {class: 'sl-ic ' + (look === 'busy still' ? '' : look)}, icon(ic)),
     el('div', {class: 't', role: 'status'}, el('b', {}, what), more ? el('small', {}, more) : null),
-    act === 'add' ? btn('Add a device', () => go('settings/add'), 'primary', 'plus')
+    act === 'add' ? btn('Add a device', () => go('hub/add'), 'primary', 'plus')
       : info ? syncButton() : null);
 }
 
@@ -182,7 +175,7 @@ function body(i) {
   ];
 }
 
-let healthSig = '', healthRightSig = '', stepsSig = '';
+let healthSig = '', stepsSig = '';
 function draw() {
   if (!info || !info.library) return;
   // Home shows only music, so a damaged library or an unplugged drive is
@@ -196,16 +189,16 @@ function draw() {
     if (document.body.dataset.page === 'settings') stepsChanged();
   }
   if (!$('healthSetBody')) return;
-  const says = healthSays(info);
-  const rSig = JSON.stringify(says);
-  if (rSig !== healthRightSig) {
-    healthRightSig = rSig;
-    fill('healthSetRight', badge(...says));
-  }
-  const expanded = !!$('set-health')?.open;
+  const expanded = !$('hubPark')?.contains($('healthSetBody'));
   const hSig = JSON.stringify([info, open, expanded ? Math.floor(Date.now() / 60000) : 0]);
   if (hSig === healthSig) return;
   healthSig = hSig;
   fill('healthSetBody', ...body(info));
 }
+
+/// The level of each need, for the Hub's count; null until it is read.
+export const healthLevels = () => info && info.library ? healthNeeds(info).map(x => x.level) : null;
+
+/// Its sheet was opened: what it says is drawn for now.
+export function healthOpened() { healthSig = ''; draw(); }
 ''';

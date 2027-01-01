@@ -584,6 +584,14 @@ void main() {
       expect(hubHtml, contains('id="netWorkspace"'));
       expect(hubHtml, contains('id="nodeInspector"'));
       expect(hubHtml, contains('id="netDock"'));
+      // Map or Devices; adding one and the library's health wait in the park
+      // until their sheet is opened.
+      expect(hubHtml, contains('data-view="map"'));
+      expect(hubHtml, contains('data-view="devices"'));
+      expect(
+        hubHtml.indexOf('id="pairCard"'),
+        greaterThan(hubHtml.indexOf('id="hubPark"')),
+      );
       expect(hubHtml, contains('id="sec-attention"'));
       expect(uiHtml, isNot(contains('data-page="devices"')));
       expect(uiHtml, isNot(contains('href="#devices"')));

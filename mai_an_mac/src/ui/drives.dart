@@ -120,7 +120,7 @@ function newSongs(all) {
     const r = await ask(all.find(p => p.key === pick.value), {do: 'receive'});
     if (!r._ok) pick.value = now.key;
   }}, ...all.filter(p => p.here || p.into).map(p => el('option', {value: p.key, selected: !!p.into}, nameOf(p))));
-  return row(null, 'New songs go to', 'Downloaded, or sent to ' + ((app.S && app.S.name) || 'this computer'), pick);
+  return row(null, 'New songs go to', 'Downloaded, or sent here', pick);
 }
 
 // ── The phone's ──
@@ -187,6 +187,10 @@ function driveRow(p, s) {
     onOpen: () => load(p),
   }, ...(p.key ? controls(p, s) : details(p, s)));
   d.classList.add('drive');
+  // One open at a time, so the next one is never pushed out of sight.
+  d.addEventListener('toggle', () => {
+    if (d.open && d.parentElement) for (const o of d.parentElement.querySelectorAll(':scope>.drive[open]')) if (o !== d) o.open = false;
+  });
   return d;
 }
 

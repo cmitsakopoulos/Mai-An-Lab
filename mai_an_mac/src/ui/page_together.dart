@@ -16,7 +16,7 @@ import {renderAssistant, leaveAssistant} from '/js/pages/assistant.js';
 import {app} from '/js/state.js';
 import {openInbox, openShared, openTaste, openPresets, renderFriends, openAddFriend} from '/js/friends.js';
 import {renderParty} from '/js/party.js';
-import {renderNetwork, NET_SUBS} from '/js/pages/devices.js';
+import {renderNetwork, isNetSub} from '/js/pages/devices.js';
 
 let rev = null, info = null, chats = [], loading = false, again = false;
 let open = '', thread = [];
@@ -27,7 +27,7 @@ let open = '', thread = [];
 export function renderTogether(s) {
   wireBack();
   const sub = app.sub || '';
-  const view = sub === 'friends' || sub === 'party' ? sub : sub === '' || NET_SUBS.includes(sub) ? 'home' : 'chats';
+  const view = sub === 'friends' || sub === 'party' ? sub : sub === '' || isNetSub(sub) ? 'home' : 'chats';
   if ($('hubChats')) {
     $('hubHome').hidden = view !== 'home';
     $('hubChats').hidden = view !== 'chats';
@@ -39,10 +39,8 @@ export function renderTogether(s) {
     // Messages fits the window: only the chat list and thread scroll, so
     // ‹ Hub never scrolls out of sight while writing (H2).
     document.body.classList.toggle('hub-chats', view === 'chats');
-    // So does the home: the graph stays put, the inspector scrolls in its
-    // card (H5).
-    document.body.classList.toggle('hub-fit', view === 'home');
-    if (view === 'chats' || view === 'home') requestAnimationFrame(fit);
+    if (view === 'chats') requestAnimationFrame(fit);
+    else if ($('hubHome')) $('hubHome').style.height = '';
     if ($('pageTitle')) $('pageTitle').textContent = VIEW_TITLE[view];
   }
   drawTiles(s, view);
@@ -72,21 +70,16 @@ function wireBack() {
   if ($('mini') && window.ResizeObserver) new ResizeObserver(fit).observe($('mini'));
 }
 
-/// Messages (H3) and the home (H5) reach from just under the top bar to
-/// just above the mini player, or the bottom of the window when nothing
-/// plays. The home fits only on a window wide and tall enough for the
-/// graph beside the inspector (ui_style's FIT query); otherwise it scrolls.
-const FIT = '(min-width:1021px) and (min-height:620px)';
+/// Messages (H3) reaches from just under the top bar to just above the mini
+/// player, or the bottom of the window when nothing plays.
 function fit() {
   if (document.body.dataset.page !== 'hub') return;
-  const chats = $('hubChats'), home = $('hubHome');
-  const tg = chats && !chats.hidden ? chats : home && !home.hidden ? home : null;
-  if (!tg) return;
-  if (tg === home && !matchMedia(FIT).matches) { home.style.height = ''; return; }
-  const top = tg.getBoundingClientRect().top + scrollY;
+  const chats = $('hubChats');
+  if (!chats || chats.hidden) return;
+  const top = chats.getBoundingClientRect().top + scrollY;
   const mini = $('mini');
   const bottom = mini && !mini.hidden && mini.offsetHeight ? mini.getBoundingClientRect().top - 12 : innerHeight - 12;
-  tg.style.height = Math.max(tg === home ? 460 : 320, Math.floor(bottom - top)) + 'px';
+  chats.style.height = Math.max(320, Math.floor(bottom - top)) + 'px';
 }
 
 async function load(r) {
