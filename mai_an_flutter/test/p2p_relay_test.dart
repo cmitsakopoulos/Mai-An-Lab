@@ -18,6 +18,7 @@ void main() {
       '',
       'relay.example.com',
       'ftp://relay.example.com',
+      'http://relay.example.com',
       'https://',
       'https://relay.example.com/?x=1',
       'https://user:pw@relay.example.com',

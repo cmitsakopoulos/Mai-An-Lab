@@ -99,7 +99,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   BrowseController get browse => widget.browse;
   late final _conversion = ConvertCopies(controller, (message) {
     if (mounted) _snack(message);
-  });
+  }, fixed: () => widget.sync?.keepHere.fixed ?? false);
 
   bool get _canConvert =>
       controller.canWrite &&
@@ -683,13 +683,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
         LibrarySort.values,
         controller.sort,
         (s) => s.label,
-        controller.setSort,
+        controller.pickSort,
       ),
       LibraryView.albums => menu(
         LibrarySort.values,
         controller.sort,
         (s) => s.label,
-        controller.setSort,
+        controller.pickSort,
       ),
       LibraryView.artists => menu(
         ArtistSort.values,
@@ -862,8 +862,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
       await sync.keepHere.mark([uid], on: on);
       _snack(
         on
-            ? 'Always kept: Free up space leaves it alone'
-            : 'Free up space may remove it now',
+            ? 'Always kept: Clean up leaves it alone'
+            : 'Clean up may remove it now',
       );
       if (on) unawaited(sync.fillKeep());
     };
@@ -1026,6 +1026,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _removeTrack(Track t) async {
     final c = await controller.lastCopy(t.path);
     if (!mounted) return;
+    final back = switch (t.songUid) {
+      final uid? => widget.sync?.comesByItself(uid),
+      _ => null,
+    };
     if (c == null) {
       _snack(
         'Couldn’t check whether another device holds this file, so it '
@@ -1053,7 +1057,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
           "The file of '${t.title}' is deleted from this phone to free "
           'space; ${c.same.join(' and ')} '
           '${c.same.length == 1 ? 'holds' : 'hold'} the very same file. The '
-          'song stays in your library, and you can download it again.',
+          'song stays in your library'
+          '${back == null ? ', and you can download it again.' : '.\n\nIt will come back: $back. Settings → Devices & Sync → '
+                    'This device changes that.'}',
       confirmLabel: 'Remove',
     );
     if (!ok || !mounted) return;
@@ -1157,7 +1163,7 @@ class _SelectionBar extends StatelessWidget {
               const SizedBox(width: 4),
               Expanded(
                 child: Tooltip(
-                  message: 'Download ${grey.length} to this phone',
+                  message: 'Download ${grey.length} here',
                   child: FilledButton.icon(
                     onPressed: onKeep,
                     style: FilledButton.styleFrom(
@@ -1218,7 +1224,7 @@ class _SelectionBar extends StatelessWidget {
                 SelectionAction(
                   icon: Icons.download_rounded,
                   label: 'Download',
-                  tooltip: 'Download ${grey.length} to this phone',
+                  tooltip: 'Download ${grey.length} here',
                   onPressed: onKeep,
                 ),
               if (onConvert != null)

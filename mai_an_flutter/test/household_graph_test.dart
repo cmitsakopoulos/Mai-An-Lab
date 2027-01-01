@@ -171,7 +171,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(find.text('This phone'), findsNWidgets(2));
     expect(find.text('1224 songs, 1224 only here'), findsOneWidget);
-    expect(find.text('Keeps files as: High'), findsOneWidget);
+    expect(find.text('Stored as: High'), findsOneWidget);
     expect(find.text('Use this computer'), findsNothing);
   });
 

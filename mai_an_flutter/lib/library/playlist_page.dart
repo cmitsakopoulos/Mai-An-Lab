@@ -16,6 +16,7 @@ import '../ui/iphone_sides.dart';
 import '../ui/page_header.dart';
 import '../ui/reveal.dart';
 import '../ui/selection_bar.dart';
+import '../ui/slide_choice.dart';
 import '../ui/sweep_select.dart';
 import '../ui/tokens.dart';
 import 'browse_controller.dart';
@@ -25,6 +26,7 @@ import 'grey_actions.dart';
 import 'play_songs.dart';
 import 'playlist_actions.dart';
 import 'playlist_cover.dart';
+import 'playlist_places.dart';
 import 'playlist_sheets.dart';
 import 'smart_playlists.dart';
 import 'track_menu.dart';
@@ -651,6 +653,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
       songs: _tracks.length,
       canWrite: actions.canWrite,
       canShare: canShare(PhoneFriends.active),
+      canKeep: actions.canKeep,
       onPage: true,
     );
     if (picked == null || !mounted) return;
@@ -687,6 +690,10 @@ class _PlaylistPageState extends State<PlaylistPage> {
             );
           }
         }
+      case PlaylistDo.keepOn:
+        await keepPlaylistOn(context, actions.sync!, p);
+      case PlaylistDo.copyTo:
+        await copyPlaylistTo(context, actions.sync!, p);
       case PlaylistDo.share:
         await actions.share(context, p);
       case PlaylistDo.export:
@@ -843,17 +850,13 @@ class _PlaylistPageState extends State<PlaylistPage> {
                 style: TextStyle(color: context.tones.dim, fontSize: 13),
               ),
               const SizedBox(height: 16),
-              SegmentedButton<int>(
-                segments: [
-                  for (final n in SmartRule.sizes)
-                    ButtonSegment(value: n, label: Text('$n')),
+              SlideChoice<int>(
+                options: [
+                  for (final n in SmartRule.sizes) SlideOption(n, '$n'),
                 ],
-                selected: {size},
-                // One from elsewhere may have another size.
-                emptySelectionAllowed: true,
-                showSelectedIcon: false,
-                onSelectionChanged: (s) =>
-                    setLocal(() => size = s.firstOrNull ?? size),
+                // One from elsewhere may have another size: none is lit.
+                value: size,
+                onChanged: (n) => setLocal(() => size = n),
               ),
             ],
           ),

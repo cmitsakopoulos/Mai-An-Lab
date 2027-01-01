@@ -8,11 +8,12 @@ import '../settings/config_controller.dart';
 import '../core/haptics.dart' show HapticsConfig;
 import '../settings/groups.dart' show HapticsGroup;
 import '../ui/tokens.dart';
-import 'package:mai_an_core/catalogue.dart' show FormatProfile, StreamQuality;
+import 'package:mai_an_core/catalogue.dart'
+    show FormatProfile, KeepFrom, StreamQuality;
 
 import '../library/track_query.dart' show LibrarySort;
 import '../stream/streamer.dart' show StreamMode;
-import 'keep_here.dart' show SyncChoice;
+import 'keep_here.dart' show KeepHere, SyncChoice;
 import 'reachability.dart';
 import 'rpc.dart';
 import 'settings_meta.dart';
@@ -234,28 +235,37 @@ class RemoteSettingsService {
         {
           'id': 'companion',
           'title': 'Devices & Sync',
-          'subtitle': 'What this phone keeps, streaming and staying reachable',
+          'subtitle': 'Songs on this phone, streaming and staying reachable',
           'fields': [
             // Sync this phone (5.3 H2): the Mac may set it too, as on the
             // phone, which asks nothing either.
             {
               'key': 'companion.sync',
               'type': 'enum',
-              'label': 'Sync this phone',
+              'label': 'Songs kept here',
               'help':
-                  'Automatic keeps the songs you download, in a quality that saves space, and streams the rest. Every song keeps the whole library here. Songs I choose lets you pick the quality.',
-              'value': s.keepHere.choice.wire,
+                  'Independent keeps the songs you download and streams the rest. Mirror keeps the whole library on the phone.',
+              // Automatic is a quality: the household's default.
+              'value': s.keepHere.sameAs != null
+                  ? KeepFrom.same.name
+                  : s.keepHere.automatic
+                  ? SyncChoice.independent.wire
+                  : s.keepHere.choice.wire,
               'options': [
-                for (final c in SyncChoice.values)
+                for (final c in const [
+                  SyncChoice.independent,
+                  SyncChoice.mirror,
+                ])
                   {'value': c.wire, 'label': c.label},
+                // Chosen on the phone; here it can only be left.
+                if (s.keepHere.sameAs case final d?)
+                  {'value': KeepFrom.same.name, 'label': 'Mirror of ${d.name}'},
               ],
             },
             {
               'key': 'companion.sync_quality',
               'type': 'enum',
-              'label': 'Quality of the songs kept',
-              'help':
-                  'Made from the lossless file as a song comes to the phone; an MP3 or AAC stays as it is.',
+              'label': 'Quality',
               'value': s.keepHere.format.wire,
               'default': s.keepHere.automaticFormat.wire,
               'formats': true,
@@ -279,15 +289,22 @@ class RemoteSettingsService {
                 ],
               },
             if (s.streamer case final st?)
-              for (final metered in [false, true])
+              // Only what the choice above brings into use, under it.
+              for (final metered in [
+                if (st.mode != StreamMode.off) false,
+                if (st.mode == StreamMode.always) true,
+              ])
                 {
+                  'under': 'companion.stream_songs',
                   'key': metered
                       ? 'companion.stream_mobile'
                       : 'companion.stream_wifi',
                   'type': 'enum',
                   'label': metered
-                      ? 'Streams on mobile data as'
-                      : 'Streams on Wi-Fi as',
+                      ? 'On mobile data'
+                      : st.mode == StreamMode.always
+                      ? 'On Wi-Fi'
+                      : 'Quality',
                   'help': metered
                       ? 'Also on metered Wi-Fi, and over the relay.'
                       : 'Opus starts soonest: AAC and MP3 are made whole first.',
@@ -305,22 +322,12 @@ class RemoteSettingsService {
                         {'value': f.wire, 'label': f.shortLabel},
                   ],
                 },
-            if (s.streamer case final st?)
-              {
-                'key': 'companion.play_originals',
-                'type': 'bool',
-                'label': 'Play the original when connected',
-                'help':
-                    'Songs kept here as a small copy play from the lossless file on a computer or server, on Wi-Fi.',
-                'value': st.playOriginals,
-              },
             if (!isIPhone && reach != null)
               {
                 'key': 'companion.reachable_timer',
                 'type': 'enum',
-                'label': 'Stay reachable auto-off timer',
-                'help':
-                    'How long Stay reachable keeps the remote link open before dropping to Off.',
+                'label': 'Turn off after',
+                'help': 'How long Stay reachable stays on.',
                 'value': reach.timerMinutes,
                 'options': const [
                   {'value': 30, 'label': '30 minutes'},
@@ -334,9 +341,8 @@ class RemoteSettingsService {
               {
                 'key': 'companion.reachable_battery',
                 'type': 'enum',
-                'label': 'Stay reachable battery floor',
-                'help':
-                    'Turns Stay reachable off automatically if the phone battery drops below this level.',
+                'label': 'Turn off when the battery is',
+                'help': 'Stay reachable turns off by itself below this level.',
                 'value': reach.batteryFloor,
                 'options': [
                   for (final f in Reachability.floorChoices)
@@ -349,11 +355,11 @@ class RemoteSettingsService {
                 'type': 'bool',
                 'label': 'Stay reachable',
                 'help':
-                    'Keeps one remote QUIC connection open in the background with an Android foreground notification.',
+                    'Keeps the phone connected while you are away. It shows a notification meanwhile.',
                 'value': reach?.on ?? false,
                 'phoneOnly': true,
                 'phoneOnlyReason':
-                    'Controlled on Android via the Quick Settings tile or Hub → Devices & Sync (foreground notification).',
+                    'Turned on from the phone: its Quick Settings tile, or Hub → Devices & Sync.',
               },
           ],
         },
@@ -373,7 +379,7 @@ class RemoteSettingsService {
             'phoneOnly': true,
             'phoneOnlyReason': isIPhone
                 ? 'Manage folders on the iPhone.'
-                : 'Requires Android\'s SAF folder picker on the phone.',
+                : 'Chosen on the phone.',
           },
           {
             'key': 'storage.library_folder',
@@ -386,7 +392,7 @@ class RemoteSettingsService {
             'phoneOnly': true,
             'phoneOnlyReason': isIPhone
                 ? 'Manage folders on the iPhone.'
-                : 'Requires Android\'s SAF folder picker on the phone.',
+                : 'Chosen on the phone.',
           },
         ],
       },
@@ -412,7 +418,7 @@ class RemoteSettingsService {
           {
             'key': 'general.library_sort',
             'type': 'enum',
-            'label': 'Default library sort',
+            'label': 'Library sort',
             'help': 'Initial sort order for tracks in the phone Library.',
             'shared': true,
             'value': c.librarySort.name,
@@ -436,20 +442,20 @@ class RemoteSettingsService {
           {
             'key': 'appearance.pill_style',
             'type': 'enum',
-            'label': 'Category color style',
+            'label': 'Color style',
             'help': 'How artist, album and genre pills are tinted.',
             'value': _validPillStyles.contains(rawPill)
                 ? rawPill
                 : 'harmonised',
             'options': const [
               {'value': 'harmonised', 'label': 'Harmonised'},
-              {'value': 'multi', 'label': 'Multi-color'},
+              {'value': 'multi', 'label': 'Multi-Color'},
             ],
           },
           {
             'key': 'appearance.accent_color',
             'type': 'string',
-            'label': 'Accent color (hex)',
+            'label': 'Accent color',
             'help': 'Six-digit hex accent color such as #FFD60A or #0A84FF.',
             'shared': true,
             'value': rawAccent,
@@ -462,44 +468,37 @@ class RemoteSettingsService {
           {
             'key': 'appearance.show_jarvis',
             'type': 'bool',
-            'label': 'Show Jarvis tab',
-            'help':
-                'Shows or hides the Jarvis AI tab in the phone navigation bar.',
+            'label': 'Show Jarvis in the Hub',
             'value': c.showJarvis,
           },
           {
             'key': 'appearance.show_playlists',
             'type': 'bool',
             'label': 'Library view: Playlists',
-            'help': 'Hidden views leave the Library view bar.',
             'value': tabVisible('playlists', true),
           },
           {
             'key': 'appearance.show_genres',
             'type': 'bool',
             'label': 'Library view: Genres',
-            'help': 'Hidden views leave the Library view bar.',
             'value': tabVisible('genres', true),
           },
           {
             'key': 'appearance.show_artists',
             'type': 'bool',
             'label': 'Library view: Artists',
-            'help': 'Hidden views leave the Library view bar.',
             'value': tabVisible('artists', true),
           },
           {
             'key': 'appearance.show_albums',
             'type': 'bool',
             'label': 'Library view: Albums',
-            'help': 'Hidden views leave the Library view bar.',
             'value': tabVisible('albums', false),
           },
           {
             'key': 'appearance.show_tracks',
             'type': 'bool',
             'label': 'Library view: Tracks',
-            'help': 'Hidden views leave the Library view bar.',
             'value': tabVisible('tracks', true),
           },
           {
@@ -515,28 +514,24 @@ class RemoteSettingsService {
             'key': 'landing.show_search_history',
             'type': 'bool',
             'label': 'Search landing: Most listened tracks',
-            'help': 'What the Search tab shows before you type.',
             'value': c.landing.mostListened,
           },
           {
             'key': 'landing.show_top_artists',
             'type': 'bool',
             'label': 'Search landing: Top artists',
-            'help': 'What the Search tab shows before you type.',
             'value': c.landing.topArtists,
           },
           {
             'key': 'landing.show_top_genres',
             'type': 'bool',
             'label': 'Search landing: Top genres',
-            'help': 'What the Search tab shows before you type.',
             'value': c.landing.topGenres,
           },
           {
             'key': 'landing.show_library_stats',
             'type': 'bool',
             'label': 'Search landing: Library stats',
-            'help': 'What the Search tab shows before you type.',
             'value': c.landing.stats,
           },
         ],
@@ -637,31 +632,29 @@ class RemoteSettingsService {
             {
               'key': 'soulseek.listen_port',
               'type': 'int',
-              'label': 'Soulseek listen port',
-              'help': 'Port the Soulseek engine listens on (1024–65535).',
+              'label': 'Forwarded port',
+              'help': 'The port your VPN forwards to this phone.',
               'value': sk.listenPort > 0 ? sk.listenPort : 50300,
               'constraints': {'min': 1024, 'max': 65535, 'step': 1},
             },
             {
               'key': 'soulseek.upload_slots_wifi',
               'type': 'int',
-              'label': 'Soulseek upload slots (Wi-Fi)',
-              'help': 'Concurrent uploads allowed on Wi-Fi (1–10).',
+              'label': 'Uploads at once on Wi-Fi',
               'value': sk.uploadSlotsWifi,
               'constraints': {'min': 1, 'max': 10, 'step': 1},
             },
             {
               'key': 'soulseek.upload_slots_cellular',
               'type': 'int',
-              'label': 'Soulseek upload slots (Cellular)',
-              'help': 'Concurrent uploads allowed on mobile data (1–10).',
+              'label': 'Uploads at once on mobile data',
               'value': sk.uploadSlotsCellular,
               'constraints': {'min': 1, 'max': 10, 'step': 1},
             },
             {
               'key': 'soulseek.client_version',
               'type': 'int',
-              'label': 'Soulseek client minor version',
+              'label': 'Client version',
               'help': 'Client minor version reported at Soulseek login.',
               'value': sk.clientVersion,
               'constraints': {'min': 1, 'max': 999, 'step': 1},
@@ -669,11 +662,11 @@ class RemoteSettingsService {
             {
               'key': 'soulseek.share_folder',
               'type': 'string',
-              'label': 'Soulseek shared folder',
+              'label': 'Shared folder',
               'description': shareFolder.isEmpty ? 'Not set' : shareFolder,
               'value': shareFolder,
               'phoneOnly': true,
-              'phoneOnlyReason': 'Uses Android\'s folder picker on the phone.',
+              'phoneOnlyReason': 'Chosen on the phone.',
             },
           ],
         ],
@@ -697,7 +690,7 @@ class RemoteSettingsService {
             'value': asst.llmProvider.isEmpty ? 'gemini' : asst.llmProvider,
             'options': const [
               {'value': 'gemini', 'label': 'Google Gemini'},
-              {'value': 'ollama', 'label': 'Ollama / local server'},
+              {'value': 'ollama', 'label': 'Local server'},
             ],
           },
           {
@@ -705,7 +698,7 @@ class RemoteSettingsService {
             'type': 'secret',
             'label': 'Gemini API key',
             'help':
-                'Write-only from the computer; stored on the phone in config.toml.',
+                'Kept on the phone. The computer can replace it, never read it.',
             'isSet': asst.geminiApiKey.trim().isNotEmpty,
           },
           {
@@ -720,21 +713,21 @@ class RemoteSettingsService {
           {
             'key': 'assistant.load_models',
             'type': 'action',
-            'label': 'Gemini models',
+            'label': 'Load available models',
             'help':
                 'Lists the models your saved Gemini key can use, so the model '
                 'above becomes a list to pick from.',
-            'actionLabel': 'Load Gemini models',
+            'actionLabel': 'Load',
             'rpc': 'settings.ai_models',
           },
           {
             'key': 'assistant.test_connection',
             'type': 'action',
-            'label': 'AI connection',
+            'label': 'Test connection',
             'help':
                 'Sends one short request to the saved provider and says '
                 'whether it answered.',
-            'actionLabel': 'Test connection',
+            'actionLabel': 'Test',
             'rpc': 'settings.ai_test',
           },
           {
@@ -754,7 +747,7 @@ class RemoteSettingsService {
           {
             'key': 'assistant.ollama_endpoint',
             'type': 'string',
-            'label': 'Ollama endpoint URL',
+            'label': 'Server address',
             'value': asst.ollamaEndpoint.isEmpty
                 ? defaultOllamaEndpoint
                 : asst.ollamaEndpoint,
@@ -763,7 +756,7 @@ class RemoteSettingsService {
           {
             'key': 'assistant.ollama_model',
             'type': 'string',
-            'label': 'Ollama model',
+            'label': 'Model name',
             'value': asst.ollamaModel.isEmpty
                 ? defaultOllamaModel
                 : asst.ollamaModel,
@@ -772,7 +765,7 @@ class RemoteSettingsService {
           {
             'key': 'assistant.personality_prompt',
             'type': 'string',
-            'label': 'Instructions',
+            'label': 'Instructions for Jarvis',
             'help':
                 'Custom personality prompt for Jarvis. Leave blank for default.',
             'value': asst.personalityPrompt,
@@ -809,7 +802,7 @@ class RemoteSettingsService {
             {
               'key': 'general.check_updates',
               'type': 'bool',
-              'label': 'Check for updates daily',
+              'label': 'Check daily',
               'help':
                   'Once a day the phone asks GitHub whether a newer Mai An is '
                   'out. Nothing downloads until you tap Update.',
@@ -1037,11 +1030,18 @@ class RemoteSettingsService {
   Future<void> _persist(String key, Object? value, String type) async {
     // Companion & Reachability prefs
     if (key == 'companion.sync') {
-      await sync!.setSyncChoice(SyncChoice.parse(value));
+      if (value == KeepFrom.same.name) return;
+      final c = SyncChoice.parse(value);
+      await sync!.setKeepFrom(
+        c == SyncChoice.mirror ? KeepFrom.all : KeepFrom.chosen,
+      );
       return;
     }
     if (key == 'companion.sync_quality') {
-      await sync!.setKeepFormat(
+      if (sync!.keepHere.fixed) {
+        throw RpcException(RpcException.badArgs, KeepHere.fixedSays);
+      }
+      await sync!.pickKeepFormat(
         FormatProfile.tryParse(value) ?? sync!.keepHere.format,
       );
       return;
@@ -1054,10 +1054,6 @@ class RemoteSettingsService {
       if (StreamQuality.pickOf(value) case final f?) {
         await sync!.streamer!.setFormat(f, metered: key.endsWith('_mobile'));
       }
-      return;
-    }
-    if (key == 'companion.play_originals') {
-      await sync!.streamer!.setPlayOriginals(value == true);
       return;
     }
     if (key == 'companion.reachable_timer') {

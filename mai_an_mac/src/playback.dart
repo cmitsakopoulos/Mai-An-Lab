@@ -38,6 +38,7 @@ class MacPlayback {
     this.phoneCap,
     this.phoneMakes,
     this.onConverted,
+    this.picked,
     this.prefer,
     this.phoneName,
     this.takeBlob,
@@ -107,6 +108,9 @@ class MacPlayback {
   /// first, else the phone's converted ([phoneMakes]), else its
   /// smallest.
   final FormatProfile? Function()? phoneCap;
+
+  /// The quality picked in the page's player (5.3), null for none.
+  final FormatProfile? Function()? picked;
 
   /// The smaller copy the phone sends (5.3): Opus while it is being made
   /// (its `file.range` version 3), an iPhone or an older app AAC made whole
@@ -826,6 +830,17 @@ class MacPlayback {
     ).where((c) => !c.here && c.locationKind == 'phone').firstOrNull;
   }
 
+  /// Whether the quality picked in the page's player makes a smaller copy of
+  /// the song, which a device can send now.
+  bool _smallerPicked(List<SongCopy> all, Set<String> can) {
+    if (!(picked?.call()?.transcodes ?? false)) return false;
+    try {
+      return _plan(all, can).variant != null;
+    } on StreamFailed {
+      return false;
+    }
+  }
+
   Future<Map<String, Object?>> _prepare(
     String ref, {
     required Set<String> can,
@@ -863,7 +878,13 @@ class MacPlayback {
     }
     // A copy kept whole here plays from the cache, whether or not its
     // device is still reachable (the phone locked after a handover).
-    final kept = pin == null ? _wholeHere(all) : (_isWhole(pin) ? pin : null);
+    // Not over a smaller copy picked in the player: a pick that changes
+    // nothing looks broken.
+    final kept = pin != null
+        ? (_isWhole(pin) ? pin : null)
+        : _smallerPicked(all, can)
+        ? null
+        : _wholeHere(all);
     if (kept != null) {
       final key = streamKey(kept);
       final e = await streamCache.find(key);

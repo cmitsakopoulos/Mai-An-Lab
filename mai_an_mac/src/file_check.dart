@@ -1,8 +1,5 @@
 import 'dart:async';
-import 'dart:io';
-import 'dart:isolate';
 
-import 'package:crypto/crypto.dart';
 import 'package:mai_an_core/catalogue.dart';
 
 /// How a damaged file can be put right now.
@@ -97,13 +94,65 @@ class FileCheck {
         since.inHours >= 36;
   }
 
+  bool get _mendDue =>
+      _mendAt == null ||
+      _now().difference(_mendAt!) >= const Duration(minutes: 1);
+
+  /// The bytes file [id] had before it was found damaged, or null: it isn't.
+  String? shaOf(int id) => _bad(_state)['$id']?['sha'] as String?;
+
+  /// A person's own check (5.3) found file [id] of song [uid], whose bytes
+  /// were [sha], damaged: from now on no device counts it as a good copy.
+  void report(int id, String uid, String sha) {
+    final s = _state, bad = _bad(s);
+    if (bad.containsKey('$id')) return;
+    bad['$id'] = {'uid': uid, 'sha': sha};
+    _cat.setFileHash(id, null);
+    set(_key, {...s, 'bad': bad});
+  }
+
+  /// That check read file [id] and its bytes are right again.
+  void clear(int id) {
+    final s = _state, bad = _bad(s);
+    final had = bad.remove('$id');
+    if (had == null) return;
+    _cat.setFileHash(id, had['sha'] as String?);
+    set(_key, {...s, 'bad': bad});
+  }
+
+  /// Puts the damaged files [ids] right now, for somebody who asked: how
+  /// each can be.
+  Future<Map<int, Mend>> mendNow(Set<int> ids) async {
+    while (_running) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    _running = true;
+    try {
+      return await _mend(only: ids);
+    } finally {
+      _running = false;
+    }
+  }
+
   /// Called every few seconds. Reads a few files, or puts damaged ones
   /// right, when there is something to do.
   Future<void> tick() async {
-    if (_running || !on() || (paused?.call() ?? false)) return;
+    if (_running || (paused?.call() ?? false)) return;
+    final s = _state;
+    if (!on()) {
+      // What a person's own check found, and is coming again.
+      if (_bad(s).values.any((b) => b['state'] == Mend.coming.name) &&
+          _mendDue) {
+        await mendNow({
+          for (final e in _bad(s).entries)
+            if (e.value['state'] == Mend.coming.name) int.parse(e.key),
+        });
+        _mendAt = _now();
+      }
+      return;
+    }
     _running = true;
     try {
-      final s = _state;
       final ms = _now().millisecondsSinceEpoch;
       final last = s['at'] as int?;
       if (last == null) {
@@ -123,9 +172,7 @@ class FileCheck {
           'left': each < _least ? _least : each,
           'seen': 0,
         });
-      } else if (_bad(s).isNotEmpty &&
-          (_mendAt == null ||
-              _now().difference(_mendAt!) >= const Duration(minutes: 1))) {
+      } else if (_bad(s).isNotEmpty && _mendDue) {
         await _mend();
         _mendAt = _now();
       }
@@ -172,7 +219,17 @@ class FileCheck {
     ];
     final found = jobs.isEmpty
         ? const <int>[]
-        : await Isolate.run(() => _damagedOf(jobs));
+        : [
+            for (final j in jobs)
+              if ((await readAgain(
+                    j.path,
+                    size: j.size,
+                    mtime: j.mtime,
+                    sha: j.sha,
+                  )).how ==
+                  FileRead.damaged)
+                j.id,
+          ];
     final now = _state, bad = _bad(now);
     var fresh = 0;
     for (final r in rows) {
@@ -201,10 +258,13 @@ class FileCheck {
     if (fresh > 0 || n <= 0) onChange?.call();
   }
 
-  Future<void> _mend() async {
+  /// How each damaged file, or each of [only], was put right.
+  Future<Map<int, Mend>> _mend({Set<int>? only}) async {
     var good = 0, lost = 0;
+    final ways = <int, Mend>{};
     for (final MapEntry(key: k, value: b) in _bad(_state).entries) {
       final id = int.parse(k), sha = '${b['sha']}';
+      if (only != null && !only.contains(id)) continue;
       final r = _cat.db.select(
         'SELECT f.path, f.sha256, f.location_id, l.root FROM files f '
         'JOIN locations l ON l.id = f.location_id WHERE f.id = ?',
@@ -215,6 +275,7 @@ class FileCheck {
           : safePathAt('${r.first['root']}', '${r.first['path']}');
       if (r.isNotEmpty &&
           (away?.call(r.first['location_id'] as int) ?? false)) {
+        ways[id] = Mend.later;
         continue;
       }
       Mend how;
@@ -228,6 +289,7 @@ class FileCheck {
           how = Mend.later;
         }
       }
+      ways[id] = how;
       final now = _state, bad = _bad(now);
       if (how == Mend.done) {
         bad.remove(k);
@@ -239,9 +301,13 @@ class FileCheck {
       }
       set(_key, {...now, 'bad': bad});
     }
-    if (good > 0) onNews?.call(good, bad: false);
-    if (lost > 0) onNews?.call(lost, bad: true);
+    // Somebody who asked sees it where they asked.
+    if (only == null) {
+      if (good > 0) onNews?.call(good, bad: false);
+      if (lost > 0) onNews?.call(lost, bad: true);
+    }
     if (good + lost > 0) onChange?.call();
+    return ways;
   }
 
   /// `{at, seen, damaged, lost}`: when files were last read again and how
@@ -259,30 +325,3 @@ class FileCheck {
 }
 
 typedef _Job = ({int id, String path, int? size, double mtime, String sha});
-
-/// The [jobs] whose file is as it was in size and time, but not in bytes,
-/// or can't be read off the disk any more.
-Future<List<int>> _damagedOf(List<_Job> jobs) async {
-  final out = <int>[];
-  for (final j in jobs) {
-    final f = File(j.path);
-    if (!_same(f, j)) continue;
-    String? sha;
-    try {
-      sha = (await sha256.bind(f.openRead()).first).toString();
-    } on FileSystemException catch (e) {
-      // EIO: the disk itself fails to read it. Anything else (no
-      // permission) says nothing about the bytes.
-      if (e.osError?.errorCode != 5) continue;
-    }
-    if (sha != j.sha && _same(f, j)) out.add(j.id);
-  }
-  return out;
-}
-
-bool _same(File f, _Job j) {
-  final st = f.statSync();
-  return st.type == FileSystemEntityType.file &&
-      (j.size == null || st.size == j.size) &&
-      st.modified.millisecondsSinceEpoch / 1000 == j.mtime;
-}

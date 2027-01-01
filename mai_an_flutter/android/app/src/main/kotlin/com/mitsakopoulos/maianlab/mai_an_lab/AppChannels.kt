@@ -79,6 +79,16 @@ object AppChannels {
                     }
                     result.success(null)
                 }
+                // How full the phone is, for its row on Devices & Sync.
+                "diskRoom" -> result.success(
+                    try {
+                        val s = android.os.StatFs(
+                            android.os.Environment.getExternalStorageDirectory().path)
+                        mapOf("free" to s.availableBytes, "total" to s.totalBytes)
+                    } catch (e: Exception) {
+                        null
+                    }
+                )
                 // Companion discovery (PORT_MAP §1 row 17).
                 "defaultRouteIpv4" -> result.success(defaultRouteIpv4(app))
                 // Remote link (A5): heavy transfers say when they'd use

@@ -16,6 +16,8 @@ export 'src/sync.dart';
 export 'src/sync_link.dart';
 export 'src/sync_show.dart';
 export 'src/keep_look.dart';
+export 'src/keep_rule.dart';
+export 'src/drive_look.dart';
 export 'src/layout.dart';
 export 'src/library_health.dart';
 export 'src/roles.dart';

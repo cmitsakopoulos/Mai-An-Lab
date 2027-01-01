@@ -228,6 +228,28 @@ destination: default
     expect(mountHolding('', '/mnt'), isNull);
   });
 
+  test('gateway MAC normalisation and ARP parsing', () {
+    expect(normalizeMac('0:a:b:C:d:e'), '00:0a:0b:0c:0d:0e');
+    expect(normalizeMac('AA-BB-CC-DD-EE-FF'), 'aa:bb:cc:dd:ee:ff');
+    expect(normalizeMac('00:00:00:00:00:00'), isNull);
+    expect(normalizeMac('ff:ff:ff:ff:ff:ff'), isNull);
+    expect(normalizeMac('(incomplete)'), isNull);
+
+    const linuxArp =
+        'IP address       HW type     Flags       HW address            Mask     Device\n'
+        '192.168.1.1      0x1         0x2         aa:bb:cc:11:22:33     *        wlan0\n'
+        '192.168.1.2      0x1         0x0         00:00:00:00:00:00     *        wlan0\n';
+    expect(parseProcArp(linuxArp, '192.168.1.1'), 'aa:bb:cc:11:22:33');
+    expect(parseProcArp(linuxArp, '192.168.1.2'), isNull);
+    expect(parseProcArp(linuxArp, '10.0.0.1'), isNull);
+
+    expect(
+      parseMacArp('? (192.168.1.1) at 0:a:1f:2:3:4 on en0 ifscope [ethernet]'),
+      '00:0a:1f:02:03:04',
+    );
+    expect(parseMacArp('? (192.168.1.1) at (incomplete) on en0'), isNull);
+  });
+
   test('the disks a server\'s music can go on', () {
     const info =
         '44 1 259:6 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n'

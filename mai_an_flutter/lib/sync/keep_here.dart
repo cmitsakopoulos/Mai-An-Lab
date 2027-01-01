@@ -2,7 +2,13 @@ import 'dart:convert';
 import 'dart:io' show Platform;
 
 import 'package:mai_an_core/catalogue.dart'
-    show FormatProfile, KeepMode, StreamQuality, parseDeviceKeepFormat;
+    show
+        FormatProfile,
+        KeepFrom,
+        KeepMode,
+        KeepRule,
+        StreamQuality,
+        parseDeviceKeepFormat;
 
 /// What this device keeps (5.3 H2); in which quality is asked apart
 /// ([KeepHere.format]). Whether the rest streams, and on mobile data, is
@@ -15,11 +21,11 @@ enum SyncChoice {
     'Automatic',
     'The songs you download, in a quality that saves space. The rest streams.',
   ),
-  mirror('mirror', 'Every song', 'The whole library is kept here.'),
+  mirror('mirror', 'Mirror', 'Holds every song of the library.'),
   independent(
     'independent',
-    'Songs I choose',
-    'The songs you download. The rest streams.',
+    'Independent',
+    'Holds the songs you download. The rest streams.',
   );
 
   /// The choices of a computer or a server, which has no Automatic.
@@ -111,10 +117,12 @@ class KeepHere {
       ? SyncChoice.mirror
       : SyncChoice.independent;
 
-  /// The quality the songs that come here are kept in, from their lossless
-  /// files; an MP3 or AAC stays as it is. Files here already aren't touched
+  /// The most the songs that come here are kept in: a larger file is made
+  /// smaller, one at or below it comes as it is. Files here already aren't touched
   /// ([swapPref] does that, when asked).
-  FormatProfile get format {
+  FormatProfile get format => fixedFormat ?? _pickedFormat;
+
+  FormatProfile get _pickedFormat {
     if (automatic) return automaticFormat;
     final v = _read(qualityPref);
     if (v is String && v.isNotEmpty) return parseDeviceKeepFormat(v);
@@ -122,6 +130,24 @@ class KeepHere {
         ? parseDeviceKeepFormat(_read(_oldFormatPref))
         : FormatProfile.original;
   }
+
+  static const fixedPref = 'library_fixed';
+
+  /// The quality this phone was in when it was made Immutable (5.3): files
+  /// here keep the one they have, and new ones come in this. Null: it isn't.
+  FormatProfile? get fixedFormat => switch (_read(fixedPref)) {
+    final String v when v.isNotEmpty => parseDeviceKeepFormat(v),
+    _ => null,
+  };
+
+  bool get fixed => fixedFormat != null;
+
+  Future<void> setFixed(bool on) async {
+    if (on != fixed) await _write(fixedPref, on ? format.wire : '');
+  }
+
+  /// What is said when a quality is picked while it can't change.
+  static const fixedSays = 'Turn off Immutable first';
 
   /// The quality for a song this phone downloads itself, from Soulseek or a
   /// shop: under Automatic the file as it is. It may be the only lossless
@@ -133,6 +159,7 @@ class KeepHere {
   /// size of its copies.
   bool get qualityPicked =>
       automatic ||
+      fixed ||
       switch (_read(qualityPref)) {
         final String v => v.isNotEmpty,
         _ => false,
@@ -140,15 +167,77 @@ class KeepHere {
 
   /// Picks a quality; that ends Automatic.
   Future<void> setFormat(FormatProfile f) async {
+    if (fixed && parseDeviceKeepFormat(f) != format) {
+      throw StateError(fixedSays);
+    }
     await _write(qualityPref, parseDeviceKeepFormat(f).wire);
     await _write(autoPref, 'off');
   }
+
+  static const rulePref = 'library_rule';
+
+  Map<String, Object?> get _rule {
+    try {
+      final j = jsonDecode('${_read(rulePref) ?? '{}'}');
+      return j is Map ? j.cast() : const {};
+    } on FormatException {
+      return const {};
+    }
+  }
+
+  /// What this phone holds beside the songs marked (5.3): every song, those
+  /// of a drive or a computer, and playlists.
+  KeepRule get rule {
+    final r = KeepRule.fromJson(_rule);
+    return r.copyWith(
+      from: mode == KeepMode.all ? KeepFrom.all : r.from,
+      format: format,
+    );
+  }
+
+  /// The drive whose songs are kept here too: its name as it was then, and
+  /// its folders in the library.
+  ({String of, String name, List<String> folders})? get sameAs {
+    final j = _rule, r = rule;
+    return r.from != KeepFrom.same
+        ? null
+        : (
+            of: r.of!,
+            name: '${j['name'] ?? 'another drive'}',
+            folders: [
+              if (j['folders'] case final List<Object?> l)
+                for (final f in l) '$f',
+            ],
+          );
+  }
+
+  /// Follows a drive; null: none any more.
+  Future<void> setSame(
+    ({String of, String name, List<String> folders})? drive,
+  ) => _write(
+    rulePref,
+    jsonEncode({
+      if (drive case final d?) ...{
+        'from': KeepFrom.same.name,
+        'of': d.of,
+        'name': d.name,
+        'folders': d.folders,
+      },
+      'playlists': _rule['playlists'] ?? const <String>[],
+    }),
+  );
+
+  /// The playlists kept here, by uid. A song added to one later comes too.
+  Future<void> setPlaylists(Set<String> uids) => _write(
+    rulePref,
+    jsonEncode({..._rule, 'playlists': uids.toList()..sort()}),
+  );
 
   static const swapPref = 'library_swap';
 
   /// Whether larger files here give way to copies in [format]. Off until
   /// it is turned on.
-  bool get swap => !automatic && _read(swapPref) == 'on';
+  bool get swap => !automatic && !fixed && _read(swapPref) == 'on';
 
   Future<void> setSwap(bool on) => _write(swapPref, on ? 'on' : 'off');
 
@@ -184,7 +273,7 @@ class KeepHere {
 
   /// The quality the song [uid] is kept in.
   FormatProfile formatOf(String? uid) => switch (picked[uid]) {
-    final v? => parseDeviceKeepFormat(v),
+    final v? when !fixed => parseDeviceKeepFormat(v),
     _ => format,
   };
 

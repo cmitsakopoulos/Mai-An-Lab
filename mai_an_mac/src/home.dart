@@ -21,12 +21,20 @@ import 'store.dart';
 ///   updates/          the phone app build on offer (current.apk + .json)
 ///   cache/            AAC transcodes, scratch audio
 class MaiAnHome {
-  MaiAnHome(String root, {String? deviceName})
+  MaiAnHome(String root, {String? deviceName, this.musicDir})
     : root = Directory(root),
       _deviceName = deviceName {
     for (final d in [this.root, backups, outbox, cache, tmp]) {
       d.createSync(recursive: true);
     }
+    _restrictDir(this.root.path);
+  }
+
+  static void _restrictDir(String path) {
+    if (Platform.isWindows) return;
+    try {
+      Process.runSync('chmod', ['700', path]);
+    } catch (_) {}
   }
 
   /// `$MAIAN_HOME`, else the OS's own place: `~/Library/Application
@@ -41,6 +49,9 @@ class MaiAnHome {
   }
 
   final Directory root;
+
+  /// In place of `~/Music/MaiAn`: a test never writes in someone's music.
+  final String? musicDir;
 
   /// `companion.db`, opened (and migrated) on first use.
   late final Store store = Store.open(
@@ -191,6 +202,7 @@ class MaiAnHome {
 
   /// `~/Music/MaiAn`: where tracks sent from the phone land.
   String get defaultReceiveDir {
+    if (musicDir case final dir?) return dir;
     final env = Platform.environment;
     final home = env['HOME'] ?? env['USERPROFILE'] ?? root.path;
     return '$home/Music/MaiAn';
@@ -224,7 +236,6 @@ class Settings {
   /// The folder Soulseek shares; null: `Soulseek Share` under the music.
   String? get soulseekShareDir => _data['soulseek_share_dir'] as String?;
   String get lastClient => (_data['last_client'] as String?) ?? '';
-  String get quality => (_data['quality'] as String?) ?? 'aac_vbr_max';
   bool get notify => _data['notify'] != false;
 
   /// Artist pictures (4.2.0): off until turned on in Settings, since the

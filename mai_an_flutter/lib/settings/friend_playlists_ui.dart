@@ -8,6 +8,7 @@ import '../library/library_dialogs.dart' show confirmDelete;
 import '../sync/friends_phone.dart';
 import '../ui/anchored_menu.dart';
 import '../ui/frost.dart';
+import '../ui/slide_choice.dart';
 import '../ui/tokens.dart';
 import '../together/friend_sheets.dart' show MatchPill;
 import 'settings_page.dart' show Dim;
@@ -394,26 +395,21 @@ class _SharedState extends State<_Shared> {
                 size: 13,
               ),
               const SizedBox(height: 10),
-              SegmentedButton<bool>(
-                segments: [
-                  ButtonSegment(
-                    value: false,
-                    label: Text(
-                      _in.isEmpty
-                          ? 'From friends'
-                          : 'From friends (${_in.length})',
-                    ),
+              SlideChoice<bool>(
+                options: [
+                  SlideOption(
+                    false,
+                    _in.isEmpty
+                        ? 'From friends'
+                        : 'From friends (${_in.length})',
                   ),
-                  ButtonSegment(
-                    value: true,
-                    label: Text(
-                      _out.isEmpty ? 'Yours' : 'Yours (${_out.length})',
-                    ),
+                  SlideOption(
+                    true,
+                    _out.isEmpty ? 'Yours' : 'Yours (${_out.length})',
                   ),
                 ],
-                selected: {_yours},
-                showSelectedIcon: false,
-                onSelectionChanged: (s) => setState(() => _yours = s.first),
+                value: _yours,
+                onChanged: (v) => setState(() => _yours = v),
               ),
               const SizedBox(height: 6),
               Flexible(

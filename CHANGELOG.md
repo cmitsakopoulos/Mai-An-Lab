@@ -13,6 +13,32 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Added
 
+- **Devices & Sync polish, real internal mirrors, and interactive drive tools.**
+  Settings → Devices & Sync no longer redraws the whole page on every refresh;
+  section titles (`Devices` + ⓘ, etc.) are larger and use your devices' real
+  household names instead of "This device" or "Phone". Legacy hidden "Small
+  copies" are removed from the UI and automatically migrated into real Opus 192
+  mirror files on the internal disk; songs sitting on a mirror drive that aren't
+  on its source drive are revealed as **Mirror exceptions** in Library health,
+  `Tools → Diagnostics`, and `Check this drive`. Drive tools (`Check this drive`
+  and `Clean up`) now open and close cleanly as native fold rows with matching
+  styling and animation, no card overflow, and let you select individual songs
+  to move/copy to the mirrored drive, search for lossless replacements on
+  Soulseek, open in Library, repair, or delete. Phone-specific **Streaming**
+  (condensed from `Remote / Server`, without the vertical accent bar) and
+  **Stay reachable** controls now live inside each Phone device's expandable
+  menu under **Devices**, keeping drives independent from device controls.
+- **Post-quantum mTLS and automatic public Wi-Fi stealth.** The remote and friend
+  links now negotiate hybrid post-quantum key exchange (`X25519MLKEM768`) whenever
+  both devices support it. On unrecognized/public Wi-Fi or captive portals, paired
+  devices stay silent (no LAN discovery beacons, no plaintext token probes, no
+  exposed LAN port) and stay on the encrypted tunnel; on your trusted private
+  Wi-Fi, they automatically use the fast local link.
+- **Hub network & Sync pills.** The Hub's sync bar now shows your current network
+  and encryption state on the left (`Private Wi-Fi`, `Public Wi-Fi · Direct`,
+  `Mobile · Direct`, `USB cable`) beside a compact `Sync` pill at the same height.
+  Tap the network pill to inspect the connection or switch whether a Wi-Fi is
+  treated as private or encrypted.
 - **Play your library in other music apps** (Companion, off by default). Settings →
   This computer → Music apps lets any app that knows Subsonic, on an iPhone,
   Android, Windows or Linux, browse, search and play what the Companion holds,
@@ -28,6 +54,25 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 - **A common Soulseek search no longer freezes the page** (Companion). It was
   sent every file of every answer, close to 30 MB at a time; now only what it
   shows.
+- **See which devices share a setting.** Their icons stand beside its title; a
+  device that has something else has its icon at the corner, and a tap shows
+  where it stands. After a change, "This device" keeps it there and "Household"
+  gives it to all. Shared are the accent color, Library sort, default quality and
+  default format, and between phones also the color style, the Library's and the
+  Search page's sections, and Jarvis.
+- **An icon for each device.** Pick one in Devices & Sync; every device shows it.
+- **Selectors you can slide.** Drag the pill along and let go on your choice, or
+  tap as before. Every selector, on the phone and the Companion, now has the
+  tab bar's rounded look.
+- **Clearer names in Devices & Sync.** "This device" holds which songs are on it
+  and in which quality; "Remote / Server" holds how the rest streams.
+- **The Companion's settings look like the phone's.** The same pages in the same
+  order, names over cards with their explanation behind an ⓘ, switches in the
+  accent color, and short choices that slide. Rows use the phone's own words.
+- **"Download here".** One short name for getting a song onto the device in your
+  hand, on the phone and on the Companion.
+- **Softer menus.** The quick buttons of a held song stand in one rounded bar, and
+  the Companion's dropdowns open the app's own menu, not the desktop's.
 - **One card to choose a quality.** Pick a file type, Original, Opus, AAC or MP3,
   and then a bitrate; the size follows as you tap, and Original says what the file
   is, such as "FLAC 16/44.1 · 950 kbps · 24.4 MB". It is the same card for one
@@ -37,8 +82,39 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 - **One default format for the household**, set on the Companion: Settings →
   Soulseek → Downloads. It is Opus 192 until you choose, reaches every device at its
   next sync, and is marked on every card.
-- **MP3 as a smaller copy**, at 192, 256 or 320 kbps. As with the others, it is
-  only ever made from a lossless file.
+- **MP3 as a smaller copy**, at 192, 256 or 320 kbps.
+- **Each drive decides what it holds.** Devices & Sync has a card for every drive
+  of a computer and for the phone, the same on both, with how full it is and what
+  it mostly holds. Each is *Independent*, with the songs you put there, or a
+  *Mirror* of the whole library, of another drive or of another device, in the
+  quality you want. A mirror shows what it will take and starts when you say so;
+  it only adds. The phone can change the computer's drives, and the Companion
+  the connected phone's.
+- **Immutable** keeps a drive's quality as it is, whatever you choose elsewhere:
+  nothing on it is converted, and nothing comes in another quality. A drive of
+  FLAC stays FLAC.
+- **Check a drive** for damaged and missing files, doubles and songs with no
+  lossless file, and repair or get again what another device still has.
+- **Copies are normal music files**, with tags and covers, in your music folder.
+  A copy goes only when you delete its song from the library; files Mai An didn't
+  make are never touched.
+- **Copy once.** Put a drive, a playlist or the whole library on another drive, in
+  any quality. It says how many songs, how large and how much room there is
+  first, and goes on after a restart.
+- **Keep a playlist on a device.** A playlist's menu has "Keep on…", which also
+  brings the songs you add to it later, and "Copy once to…".
+- **Clean up a drive.** It looks for songs another device or connected drive holds
+  too, shows what it found, and deletes only once you agree, never the last
+  lossless file. On the phone it replaces Free up space.
+- **Removing a song says if it will come back**, when a drive or playlist you keep
+  there asks for it.
+- **Fewer settings for streaming and quality.** What a choice brings stands under
+  it: on Wi-Fi only there is one quality, and mobile data has its own once songs
+  stream there. "Automatic" and the switch to play the original when connected
+  are gone; the quality button in the player has "Play it from" for that.
+- **The quality you choose is the most that is sent or kept**, whatever the file
+  type. An MP3 or AAC above it is made smaller too; one at or below it goes as it
+  is.
 - **Pin what you use to the menu** (Companion). Metadata, Sound, Updates and
   Diagnostics each have a "Pin to menu" button. Right-click a pin to take it out.
 - **Search is not empty before you search** (Companion): your last searches, new
@@ -54,9 +130,6 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   that was never on the server's network only has to be paired with your phone,
   which introduces them. Both computers need this version.
   *(Untested between two networks.)*
-- **Play the original when connected** (phone, off by default). A song the phone
-  holds a smaller copy of plays the server's file instead, on Wi-Fi, and goes on
-  with the phone's own when the connection drops. *(Untested on devices.)*
 - **Accent colour, library sort and default quality are the same on all your
   devices.** Choose them on the phone or on the Companion, and the others follow
   at their next sync. A new phone takes what you had. Everything else in Settings
@@ -326,8 +399,7 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   mark; everything else streams). In which quality is a second choice, with
   what the library takes in each: the files as they are, CD, Opus 256, 192
   or 160, High, AAC 256 or AAC 192. Opus 192 is the suggestion for a phone.
-  Kept copies are made from lossless files only; an MP3 or AAC stays as it
-  is. A bar shows what is here and what is to come. It replaces
+  A bar shows what is here and what is to come. It replaces
   Local, Hybrid and Streamed. Turning on server mode asks which one; a
   headless server takes `maian serve --sync`. The Companion can set the
   phone's choice. Nothing is deleted when you change it.
@@ -881,6 +953,12 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- The quality shown in the player changes with your pick, on the phone and in the
+  Companion's player. It kept naming the original file, and its bitrate, until
+  later; and a song already here whole ignored a smaller pick.
+- **The Gemini key stays out of settings text and new backup files.**
+- **A sort picked in the Library is kept**, as one picked in Settings is.
+- **Audio & DSP on the Companion opens the equalizer**, without a page between.
 - A song removed from the phone no longer shows as waiting, or downloads again.
 - A download on your computer shows on the phone how far it is, in percent. A
   single song said "0 of 1" until it was done.

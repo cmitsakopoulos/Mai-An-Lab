@@ -11,9 +11,12 @@ import '../metadata/song_facts.dart';
 import '../metadata/workbench_controller.dart';
 import '../metadata/metadata_page.dart';
 import '../player/player_controller.dart';
+import '../sync/shared_settings_bridge.dart';
 import '../sync/state_bundles.dart';
+import '../sync/drive_here.dart';
 import '../sync/sync_manager.dart';
 import '../ui/tokens.dart';
+import 'across.dart';
 import 'assistant_settings.dart';
 import 'audio_dsp.dart';
 import 'auth_settings.dart';
@@ -48,6 +51,8 @@ class SettingsDeps {
     required this.player,
     required this.haptics,
     this.sync,
+    this.drive,
+    this.shared,
     this.bundles,
     this.workbench,
     this.songFacts,
@@ -66,6 +71,13 @@ class SettingsDeps {
 
   /// The Companion manager; null leaves Companion & Sync out (tests).
   final CompanionSyncManager? sync;
+
+  /// This phone as a drive.
+  final DriveHere? drive;
+
+  /// The settings shared with the other devices; null leaves their icons
+  /// out (tests).
+  final SharedSettingsBridge? shared;
 
   /// State bundles (export, import, the backup upload); null leaves them
   /// out (tests).
@@ -201,8 +213,7 @@ Widget hubPageBody(SettingsDeps d, SettingsPage p) => switch (p) {
             : null,
         bundles: d.bundles,
         library: d.library,
-        freeUp: d.library,
-        releasePath: (p) => d.player.value?.removePath(p),
+        drive: d.drive,
       ),
     ),
     null => const Center(child: Dim('Linking is not running.')),
@@ -281,6 +292,13 @@ class _SettingsSubpageState extends State<SettingsSubpage> {
   bool _tapped = false;
 
   @override
+  void dispose() {
+    // After this frame: it tells the widgets that are still there.
+    if (widget.deps.shared case final s?) scheduleMicrotask(s.settle);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) => PopScope(
     onPopInvokedWithResult: (didPop, _) {
       if (didPop && !_tapped) widget.deps.haptics.trigger('swipe_back');
@@ -290,13 +308,26 @@ class _SettingsSubpageState extends State<SettingsSubpage> {
         top: false,
         child: SettingsTarget(
           id: widget.target,
-          child: SubpageFrame(
-            title: widget.page.title,
-            onBack: () {
-              _tapped = true;
-              Navigator.of(context).maybePop();
-            },
-            child: _body(widget.page),
+          child: AcrossScope(
+            bridge: widget.deps.shared,
+            child: Stack(
+              children: [
+                SubpageFrame(
+                  title: widget.page.title,
+                  onBack: () {
+                    _tapped = true;
+                    Navigator.of(context).maybePop();
+                  },
+                  child: _body(widget.page),
+                ),
+                const Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: SaveForBar(),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -373,7 +404,8 @@ class GroupBody extends StatelessWidget {
         hPad,
         HeaderInsets.topOf(context) + 4,
         hPad,
-        100,
+        // Room to scroll the last row out from under [SaveForBar].
+        AcrossScope.of(context)?.pending.isNotEmpty ?? false ? 190 : 100,
       ),
       children: [
         for (final (i, c) in children.indexed) ...[

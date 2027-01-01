@@ -434,20 +434,8 @@ class AudioPlayerHandler extends BaseAudioHandler
       _errorsInRow < _maxSkipsOnError &&
       _player.nextIndex != null;
 
-  /// The row at [index] when it plays another device's file and this phone
-  /// has its own.
-  OwnFileBehind? _ownBehind(int? index) {
-    final rows = _playlist.children;
-    if (index == null || index < 0 || index >= rows.length) return null;
-    final s = rows[index];
-    return s is OwnFileBehind && (s as OwnFileBehind).playsOther
-        ? s as OwnFileBehind
-        : null;
-  }
-
   void _onPlayerError(PlayerException e) {
     final idx = e.index ?? _player.currentIndex;
-    final at = _player.position;
     final failedId = idAt(idx);
     final tag = _player.sequenceState.currentSource?.tag;
     final title = tag is MediaItem ? tag.title : '';
@@ -460,17 +448,6 @@ class AudioPlayerHandler extends BaseAudioHandler
       if (_player.currentIndex != idx ||
           idAt(_player.currentIndex) != failedId) {
         return;
-      }
-      // The other device's file broke off: on from the same place in the
-      // phone's own.
-      if (_ownBehind(idx) case final own?) {
-        own.useOwn();
-        try {
-          await _reloadAt(idx!, at: at);
-          return;
-        } catch (err) {
-          debugPrint('AudioPlayerHandler: own file after error: $err');
-        }
       }
       var action = 'stopped';
       if (_canSkipOnError) {
@@ -505,14 +482,9 @@ class AudioPlayerHandler extends BaseAudioHandler
     });
   }
 
-  Future<void> _reloadAt(int index, {Duration? at}) async {
+  Future<void> _reloadAt(int index) async {
     final wasPlaying = _player.playing;
-    await _player.setAudioSource(
-      _playlist,
-      preload: true,
-      initialIndex: index,
-      initialPosition: at,
-    );
+    await _player.setAudioSource(_playlist, preload: true, initialIndex: index);
     if (wasPlaying && !_player.playing) {
       if (Platform.isIOS) {
         await play();
@@ -966,7 +938,7 @@ class AudioPlayerHandler extends BaseAudioHandler
       processingState:
           (_player.processingState == ProcessingState.idle &&
               event.errorCode != null &&
-              (_canSkipOnError || _ownBehind(_player.currentIndex) != null))
+              _canSkipOnError)
           ? AudioProcessingState.buffering
           : const {
                   ProcessingState.idle: AudioProcessingState.idle,
@@ -1110,10 +1082,6 @@ class AudioPlayerHandler extends BaseAudioHandler
   /// null when this phone doesn't stream.
   AudioSource Function(String uid, MediaItem item)? streamSource;
 
-  /// Makes the source of one of this phone's own files, null for the plain
-  /// one ([OwnFileBehind]).
-  AudioSource? Function(String path, MediaItem item)? fileSource;
-
   /// Fetches a streamed song ahead of its turn.
   void Function(String uid)? streamAhead;
 
@@ -1149,9 +1117,6 @@ class AudioPlayerHandler extends BaseAudioHandler
     if ((streamedSong(src) ?? item.extras?[kPlayFrom]) case final String uid) {
       final make = streamSource;
       if (make != null) return make(uid, item);
-    }
-    if (src.startsWith('/') || src.startsWith('file://')) {
-      if (fileSource?.call(srcToPath(src), item) case final s?) return s;
     }
     // A bare filesystem path is a local file; AudioSource.uri would treat it
     // as a schemeless network URI and fail to load.

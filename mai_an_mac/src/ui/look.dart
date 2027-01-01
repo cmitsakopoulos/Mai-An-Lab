@@ -1,10 +1,6 @@
 /// How the page looks (`/js/look.js`): the theme, kept in this browser, and
-/// the settings that are the same on every device of the household (5.3):
-/// accent colour, library sort and default quality (`s.shared`).
+/// the accent colour, which the household shares (across.dart).
 const uiLookJs = r'''
-import {app} from '/js/state.js';
-import {post} from '/js/core.js';
-
 const keep = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (_) {} };
 const kept = k => { try { return localStorage.getItem(k); } catch (_) { return null; } };
 
@@ -43,18 +39,6 @@ export function applyAccent(hex) {
   const c = rgb(hex), d = until(c, 255, l => l >= 0.13), l = until(c, 0, x => x <= 0.42);
   [toHex(d), ink(d), toHex(l), ink(l)].forEach((v, i) => css.setProperty(names[i], v));
   keep(ACCENT_KEY, hex);
-}
-
-/// Called with every state.
-export function applyShared(s) { if (s.shared) applyAccent(s.shared.accent); }
-
-/// Chooses [value] for every device. False when it was refused.
-export async function share(key, value) {
-  const r = await post('/api/settings/share', {key, value});
-  if (!r._ok) return false;
-  if (app.S) app.S.shared = r.shared;
-  applyShared(r);
-  return true;
 }
 
 applyTheme();

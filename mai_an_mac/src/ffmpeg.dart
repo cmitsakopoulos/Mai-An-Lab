@@ -464,6 +464,29 @@ class Ffmpeg {
     }
   }
 
+  /// Writes [out] with the very sound of [sound], not encoded again, and the
+  /// tags and cover of [song].
+  Future<void> tagged(
+    String sound,
+    String song,
+    String out,
+    FormatProfile as,
+  ) async {
+    Future<ProcessResult> run(bool art) => _run([
+      ...['-y', '-hide_banner', '-loglevel', 'error'],
+      ...['-i', sound, '-i', song, '-map', '0:a:0', '-c', 'copy'],
+      if (art) ...['-map', '1:v:0?', '-disposition:v:0', 'attached_pic'],
+      ...['-map_metadata', '1'],
+      ...as.ffmpegContainerArgs(),
+      out,
+    ]);
+    var r = await run(true);
+    if (r.exitCode != 0) r = await run(false);
+    if (r.exitCode != 0) {
+      throw StateError('ffmpeg could not tag it: ${'${r.stderr}'.trim()}');
+    }
+  }
+
   /// transcoder.py `transcode_audio`: convert [src] into [cacheDir] for [q],
   /// reused while newer than the source. Cover art rides along when it can.
   Future<String> transcode(

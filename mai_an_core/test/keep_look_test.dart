@@ -116,14 +116,14 @@ void main() {
     expect(back.toJson(), l.toJson());
   });
 
-  test('a size for each quality; a song nobody has lossless keeps its own', () {
+  test('a size for each quality, of an MP3 above it too', () {
     file(box, '/m/1.flac', 'One');
     file(box, '/m/2.mp3', 'Two', codec: 'mp3', kbps: 320, size: 8 * mb);
     settle([phone, box]);
     final s = look(mode: KeepMode.all).sizes;
     expect(s['original'], 38 * mb);
-    expect(s['opus_192k'], 4800000 + 8 * mb);
-    expect(s['opus_160k'], 4000000 + 8 * mb);
+    expect(s['opus_192k'], 2 * 4800000);
+    expect(s['opus_160k'], 2 * 4000000);
     expect(s.keys, [for (final f in FormatProfile.deviceFormats) f.wire]);
   });
 

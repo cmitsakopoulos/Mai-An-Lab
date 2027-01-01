@@ -1,12 +1,15 @@
 import 'dart:convert';
 
 import 'package:mai_an_core/formats.dart';
-import 'package:mai_an_core/shared_settings.dart' show kAccentChoices;
+import 'package:mai_an_core/shared_settings.dart'
+    show kAccentChoices, kDeviceIcons;
 
+import 'ui/across.dart';
 import 'ui/app.dart';
 import 'ui/components.dart';
 import 'ui/core.dart';
 import 'ui/download_jobs.dart';
+import 'ui/drives.dart';
 import 'ui/edit.dart';
 import 'ui/format_card.dart';
 import 'ui/mac_player.dart';
@@ -50,6 +53,8 @@ import 'ui/player.dart';
 import 'ui/punch_worklet.dart';
 import 'ui/sound_graph.dart';
 import 'ui/rpc.dart';
+import 'ui/select.dart';
+import 'ui/slide.dart';
 import 'ui/song_sheet.dart';
 import 'ui/state.dart';
 
@@ -60,18 +65,16 @@ final _accentsJs =
       for (final (name, hex) in kAccentChoices) [name, hex],
     ])};\n';
 
+/// The icons a device can have.
+final _deviceIconsJs =
+    'export const DEVICE_ICONS = ${jsonEncode([
+      for (final (name, label) in kDeviceIcons) [name, label],
+    ])};\n';
+
 /// The qualities a file can be kept or streamed in, for the format card.
 final _formatsJs =
     'export const FORMATS = ${jsonEncode([
-      for (final f in FormatProfile.deviceFormats)
-        {
-          'wire': f.wire,
-          'family': f.family.name,
-          'type': f.family.label,
-          'label': f.transferLabel,
-          'says': f.transcodes ? f.subtitle : 'The same file, unchanged',
-          if (f.isLossy) 'kbps': f.bitrateKbps,
-        },
+      for (final f in FormatProfile.deviceFormats) {'wire': f.wire, 'family': f.family.name, 'type': f.family.label, 'label': f.transferLabel, 'says': f.transcodes ? f.subtitle : 'The same file, unchanged', if (f.isLossy) 'kbps': f.bitrateKbps},
     ])};\n'
     "export const DEFAULT_FORMAT = '${FormatProfile.suggested().wire}';\n";
 
@@ -80,8 +83,12 @@ final _formatsJs =
 final Map<String, String> uiModules = Map.unmodifiable({
   '/js/app.js': uiAppJs,
   '/js/accents.js': _accentsJs,
+  '/js/device_icons.js': _deviceIconsJs,
+  '/js/across.js': uiAcrossJs,
   '/js/formats.js': _formatsJs,
   '/js/format_card.js': uiFormatCardJs,
+  '/js/slide.js': uiSlideJs,
+  '/js/select.js': uiSelectJs,
   '/js/state.js': uiStateJs,
   '/js/look.js': uiLookJs,
   '/js/rpc.js': uiRpcJs,
@@ -95,6 +102,7 @@ final Map<String, String> uiModules = Map.unmodifiable({
   '/js/page_access.js': uiPageAccessJs,
   '/js/music_apps.js': uiMusicAppsJs,
   '/js/household.js': uiHouseholdJs,
+  '/js/drives.js': uiDrivesJs,
   '/js/health.js': uiHealthJs,
   '/js/friends.js': uiFriendsJs,
   '/js/party.js': uiPartyJs,

@@ -144,7 +144,22 @@ void main() {
       // With the drive there, the original is sent.
       expect((await ask('Army of Me')).sha, of('Army of Me').sha);
 
+      // The page and the phone are told of each disk; with the drive away it
+      // still says what is on it, and only that one is away.
+      await server.places.look();
+      expect(server.places.last.single['songs'], 2);
+
       unplug();
+      await server.places.look();
+      final disks = server.places.last;
+      final gone = disks.singleWhere((d) => d['here'] == false);
+      expect((gone['drive'], gone['songs']), (true, 2));
+      expect(gone['types'], {'FLAC': 1, 'MP3': 1});
+      expect(gone, isNot(contains('free')));
+      final own = disks.singleWhere((d) => !d.containsKey('name'));
+      expect((own['here'], own['songs']), (true, 0));
+      expect(own, isNot(contains('copies')));
+      expect(own['total'], greaterThan(0));
       await expectLater(ask('Army of Me'), throwsA(away));
       // What a device keeps is made from the original only.
       await expectLater(
@@ -167,12 +182,12 @@ void main() {
       expect((r['format'], r['optimised']), ('opus', true), reason: '$r');
 
       // And the server's own page plays it from there.
-      final own = server.playback
+      final page = server.playback
           .resolve(['song:${uid('Army of Me')}'], {'flac', 'opus'})
           .single;
-      expect((own['format'], own['from']), ('opus', 'mac'));
+      expect((page['format'], page['from']), ('opus', 'mac'));
       expect(
-        (await server.playback.fileFor(own['file']! as int))!.path,
+        (await server.playback.fileFor(page['file']! as int))!.path,
         startsWith(server.quick.dir.path),
       );
       // A round while it is away keeps them, also when the household wants

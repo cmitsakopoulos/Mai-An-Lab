@@ -28,7 +28,9 @@ import {renderAudio, leaveAudio, initAudio} from '/js/pages/audio.js';
 import {handleFiles, initSend} from '/js/send.js';
 import {chooseApk, initUpdates} from '/js/pages/updates.js';
 import {renderSettings, initSettings} from '/js/pages/settings.js';
-import {applyShared} from '/js/look.js';
+import {applyShared, settle} from '/js/across.js';
+import {initSlide} from '/js/slide.js';
+import {initSelect} from '/js/select.js';
 import {renderTogether} from '/js/pages/together.js';
 import {
   renderMini, renderQueue, drawNP, openQueue, closeQueue, queueWhy, queueItems,
@@ -37,7 +39,7 @@ import {
 
 const PAGE_TITLES = {
   home: 'Home', search: 'Search', library: 'Library', hub: 'Hub', downloads: 'Downloads', tools: 'Tools',
-  audio: 'Sound', settings: 'Settings',
+  audio: 'Audio & DSP', settings: 'Settings',
 };
 
 // The menu: Playlists and Metadata (with To review) open from Library;
@@ -65,7 +67,7 @@ const PAGES = {
 const PLACES = {
   metadata: {title: 'Metadata', ic: 'file', to: 'tools/metadata', from: ['Library', 'library'], nav: 'library'},
   review: {title: 'To review', to: 'tools/review', from: ['Metadata', 'tools/metadata'], nav: 'library', pin: 'metadata'},
-  audio: {title: 'Sound', ic: 'sliders', to: 'audio', from: ['Settings', 'settings/playback'], nav: 'settings'},
+  audio: {title: 'Audio & DSP', ic: 'sliders', to: 'audio', from: ['Settings', 'settings'], nav: 'settings'},
   updates: {title: 'Updates', ic: 'up', to: 'tools/updates', from: ['Settings', 'settings/updates'], nav: 'settings'},
   diagnostics: {title: 'Diagnostics', ic: 'list', to: 'tools/diagnostics', from: ['Settings', 'settings/advanced'], nav: 'settings'},
 };
@@ -486,6 +488,7 @@ function showPage(p, sub = '') {
   if (!PAGES[p]) { p = 'home'; sub = ''; }
   const prev = document.body.dataset.page;
   if (prev === 'audio' && p !== 'audio') leaveAudio();
+  if (prev === 'settings' && (p !== 'settings' || sub !== app.sub)) settle();
   if (prev === 'home' && p !== 'home') { leaveHomeSearch(); closeOmni(); }
   if (prev === 'search' && p !== 'search') leaveSearch();
   if (p !== 'home' && p !== 'search') followPhone(false);
@@ -571,6 +574,8 @@ initSend();
 initDownloads();
 initUpdates();
 initSettings();
+initSlide();
+initSelect();
 initPlayer();
 
 window.addEventListener('hashchange', route);

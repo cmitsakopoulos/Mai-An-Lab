@@ -139,6 +139,8 @@ import 'sync/server_setup_sheet.dart';
 import 'sync/settings_rpc.dart';
 import 'sync/stations_rpc.dart';
 import 'sync/sync_manager.dart';
+import 'sync/drive_here.dart';
+import 'sync/keep_rpc.dart';
 import 'sync/upkeep_rpc.dart';
 import 'sync/usb_cable.dart';
 import 'ui/frost.dart';
@@ -618,7 +620,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   );
   sync.householdLogins = householdLogins;
   settings.addListener(() => unawaited(householdLogins.reconcile()));
-  // Accent, library sort and default quality: the same on every device.
+  // What is the same on every device, until one keeps its own.
   final sharedSettings = SharedSettingsBridge(
     repository: () => sync.librarySync?.repository(),
     settings: settings,
@@ -626,8 +628,26 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     savePref: syncHost.savePref,
     onSort: (sort) => library.setSort(LibrarySort.fromConfig(sort)),
     onSmaller: () => unawaited(sync.lookAgain()),
+    streams: () {
+      final st = sync.streamer;
+      if (st == null || st.mode == StreamMode.off) {
+        return (wifi: null, metered: null);
+      }
+      String as(bool metered) =>
+          (st.quality.setting(metered: metered) ?? FormatProfile.original).wire;
+      return (
+        wifi: as(false),
+        metered: st.mode == StreamMode.always ? as(true) : null,
+      );
+    },
+    passOn: () => unawaited(sync.passOn()),
   );
   settings.addListener(() => unawaited(sharedSettings.reconcile()));
+  library.onSortPicked = (sort) => unawaited(
+    settings.update({
+      'general': {'library_sort': sort.name, 'default_sort': sort.name},
+    }),
+  );
   // Friends (PLAN_FRIENDS F1): the same on the phone as on the Companion.
   final friends = PhoneFriends(
     repository: () => sync.librarySync?.repository(),
@@ -872,6 +892,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     pref: syncHost.pref,
     savePref: syncHost.savePref,
   );
+  streamer.addListener(sharedSettings.streamsChanged);
   streamer
     ..watch = streamWatch
     ..network = (() => switch (sync.linkCost) {
@@ -882,7 +903,6 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     ..onRelayOnly = ((m) =>
         notify('Streaming', m, kind: NoticeKind.done, key: 'streaming:relay'))
     ..route = (() => sync.routeWords)
-    ..songAt = ((path) async => library.repository?.songUidAt(path))
     ..waitLink = sync.whenConnected
     ..onLinkWait = _snackAs('Sync');
   // Keep on this phone from the cache (5.0 D2.8).
@@ -960,6 +980,12 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
         ),
   ).registerRpc(sync.rpc);
   RemoteUpkeepService(library: library).registerRpc(sync.rpc);
+  final driveHere = DriveHere(
+    sync,
+    library,
+    release: (path) => player.value?.removePath(path),
+  );
+  registerKeepRpc(sync.rpc, sync, driveHere);
   RoutesRpc(() => player.value).registerRpc(sync.rpc);
   RemoteAssistantService(
     assistant: assistant,
@@ -1216,6 +1242,8 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     player: player,
     haptics: haptics,
     sync: sync,
+    drive: driveHere,
+    shared: sharedSettings,
     bundles: bundles,
     workbench: workbench,
     songFacts: songFacts,
@@ -1485,6 +1513,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
         // The streaming quality pick, from the page too (5.3).
         ..streamStatus = (() => p.streamStatus?.call())
         ..streamsAs = (() => p.streamsAs?.call(p.currentPath))
+        ..streamChanges = streamer
         ..fileType = (() {
           final uid = streamedSong(p.currentPath);
           return uid == null ? null : streamer.fileOf(uid);
@@ -1545,13 +1574,6 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
 void joinStreams(PlayerController p, SongStreamer streamer, {bool? iphone}) {
   if (p.backend case final AudioPlayerHandler h) {
     h.streamSource = (uid, item) => SongAudioSource(streamer, uid, tag: item);
-    h.fileSource = (path, item) {
-      if (streamer.playOriginals && OriginalFirstSource.suits(path)) {
-        return OriginalFirstSource(streamer, path, tag: item);
-      }
-      streamer.endOriginal(path);
-      return null;
-    };
     h.streamAhead = (uid) => unawaited(streamer.prefetch(uid));
     if (iphone ?? Platform.isIOS) h.sought = p.sought;
     p.liveBitrate = h.currentBitrate;

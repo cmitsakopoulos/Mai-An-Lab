@@ -34,6 +34,8 @@ class LibraryLayout {
   final void Function(FormatProfile format)? onFormatChange;
 
   static const _mode = 'layout', _keep = 'keep', _quality = 'keep_quality';
+  static const _of = 'layout_of', _lists = 'layout_playlists';
+  static const _perDrive = 'layout_per_drive';
 
   /// Unset reads as What I mark: Independent is the default. The old Only
   /// what I add (Streamed) folds into it (5.3 H2).
@@ -54,12 +56,25 @@ class LibraryLayout {
   String get choice => mode == KeepMode.all ? 'mirror' : 'independent';
 
   static const choices = ['mirror', 'independent'];
-  static const pickOne = 'Pick Every song or Songs I choose';
+  static const pickOne = 'Pick Mirror or Independent';
   static const pickQuality = 'Pick a quality this computer can keep';
 
   /// The quality songs are kept in here (5.2 C7); Original leaves every
   /// file as it is. Songs already here stay as they are when it changes.
-  FormatProfile get format => formatIn(settings);
+  FormatProfile get format => fixed?.call() == KeepFixed.lossless
+      ? FormatProfile.original
+      : formatIn(settings);
+
+  /// What the drive new songs are saved on takes while it is Immutable: its
+  /// quality can't be changed then.
+  KeepFixed? Function()? fixed;
+
+  void _mayChange(FormatProfile? f) {
+    if (f != null && f != format && fixed?.call() != null) {
+      throw StateError('Turn off Immutable first');
+    }
+  }
+
   static FormatProfile formatIn(Settings settings) {
     if (settings.get(_quality) case final v?) return parseDeviceKeepFormat(v);
     // Before it was asked apart, only a mirror had one of its own.
@@ -69,6 +84,7 @@ class LibraryLayout {
   }
 
   set format(FormatProfile f) {
+    _mayChange(f);
     settings.set(_quality, parseDeviceKeepFormat(f).wire);
     _changed();
   }
@@ -87,6 +103,7 @@ class LibraryLayout {
   /// Sets [choice], and [quality] when given. Nothing is deleted: Free up
   /// space does that.
   void setChoice(String choice, {FormatProfile? quality}) {
+    _mayChange(quality);
     store(settings, choice, quality: quality);
     _changed();
   }
@@ -100,11 +117,58 @@ class LibraryLayout {
   }) {
     if (!choices.contains(choice)) throw ArgumentError(pickOne);
     settings.set(_quality, (quality ?? formatIn(settings)).wire);
+    settings.set(_of, null);
     settings.set(
       _mode,
       (choice == 'mirror' ? KeepMode.all : KeepMode.picked).name,
     );
   }
+
+  /// The same choice as a rule (5.3): the one of the drive new songs are
+  /// saved on.
+  KeepRule get rule {
+    final all = mode == KeepMode.all, of = settings.get(_of);
+    return KeepRule(
+      from: all
+          ? KeepFrom.all
+          : of is String
+          ? KeepFrom.same
+          : KeepFrom.chosen,
+      of: all ? null : of as String?,
+      playlists: {
+        for (final p in (settings.get(_lists) as List?) ?? const []) '$p',
+      },
+      format: format,
+    );
+  }
+
+  set rule(KeepRule r) {
+    settings
+      ..set(_of, r.of)
+      ..set(_lists, r.playlists.isEmpty ? null : ([...r.playlists]..sort()))
+      ..set(_perDrive, true)
+      ..set(_quality, r.format.wire)
+      ..set(
+        _mode,
+        (r.from == KeepFrom.all ? KeepMode.all : KeepMode.picked).name,
+      );
+    _changed();
+  }
+
+  /// Whether the choice was made for a drive, not for the computer as a
+  /// whole. One made before keeps its meaning: every song comes that no
+  /// drive here has, and nothing is copied from one drive to another.
+  bool get perDrive => settings.get(_perDrive) == true;
+  set perDrive(bool on) => settings.set(_perDrive, on ? true : null);
+
+  /// The songs the rule asks for beside every one: marked, in a playlist, or
+  /// held by what it follows.
+  Set<String> get _asked =>
+      songsOfRule(cat, rule, marked: keep, folders: folders) ?? const {};
+
+  /// The folders of the drive a rule follows, when it is one of this
+  /// computer's.
+  Iterable<String>? Function(String of)? folders;
 
   FormatProfile? _saidFormat;
   void _changed() {
@@ -186,12 +250,13 @@ class LibraryLayout {
     try {
       final area = kept?.call();
       final dev = device();
-      final picked = mode == KeepMode.picked ? keep : const <String>{};
+      final picked = mode == KeepMode.picked ? _asked : const <String>{};
       final want = fillWanted(
         cat,
         device: dev,
         mode: mode,
         keep: picked,
+        marked: keep,
         target: format,
         kept: area,
         limit: 500,
@@ -205,7 +270,13 @@ class LibraryLayout {
       final (bytes, coming) = (look.bytes, look.coming);
       final first = !_looked;
       _looked = true;
-      look = keepLook(cat, device: dev, mode: mode, keep: keep, target: format);
+      look = keepLook(
+        cat,
+        device: dev,
+        mode: mode,
+        keep: mode == KeepMode.all ? keep : picked,
+        target: format,
+      );
       if (first ||
           (missing, better, above) != was ||
           (look.bytes, look.coming) != (bytes, coming)) {

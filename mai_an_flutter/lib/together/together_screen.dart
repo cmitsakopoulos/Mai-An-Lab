@@ -588,7 +588,13 @@ class TogetherScreenState extends State<TogetherScreen>
     return [
       // On every view: the middle of the stage stays where it is.
       if (sync != null && sync.isPaired && sync.enabled)
-        SyncPill(key: _sync, manager: sync),
+        SyncPill(
+          key: _sync,
+          manager: sync,
+          onOpenDevices: widget.onOpenPage == null
+              ? null
+              : () => _page(SettingsPage.companion),
+        ),
       AnimatedSize(
         duration: MediaQuery.disableAnimationsOf(context)
             ? Duration.zero

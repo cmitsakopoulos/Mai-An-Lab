@@ -173,8 +173,7 @@ class SourceConfig {
       other.soulseek == soulseek;
 
   @override
-  int get hashCode =>
-      Object.hash(downloads, defaultQuality, soulseek);
+  int get hashCode => Object.hash(downloads, defaultQuality, soulseek);
 }
 
 String _asStr(Object? v, String fallback) => switch (v) {

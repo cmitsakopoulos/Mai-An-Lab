@@ -2,7 +2,7 @@
 /// to browsers on other devices, makes sign-in codes, and lists the
 /// signed-in browsers so any can be signed out.
 const uiPageAccessJs = r'''
-import {$, el, fill, badge, btn, post, get, notify, sw, copyText, remote} from '/js/core.js';
+import {$, el, fill, btn, post, get, notify, sw, copyText, remote} from '/js/core.js';
 import {confirmPrompt} from '/js/components.js';
 
 let rev = null, info = null, loading = false, code = null, codeTimer = 0;
@@ -24,7 +24,6 @@ const when = iso => { const t = Date.parse(iso); return isNaN(t) ? '' : new Date
 function draw() {
   if (!info) return;
   sw('pageOn', info.on);
-  fill('pageRight', info.on ? badge('On', 'ok') : badge('Off'));
   if (!info.on) { fill('pageBody'); return; }
   const list = info.sessions || [];
   fill('pageBody',

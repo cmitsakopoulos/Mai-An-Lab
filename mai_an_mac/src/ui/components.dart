@@ -2,7 +2,7 @@
 /// confirm dialog (phone-sourced via RPC), slide-over sheet, data table,
 /// and manifest-driven form renderer.
 const uiComponentsJs = r'''
-import {el, icon, btn, badge, empty, more, closeMenu, notify, hl, post, size, notice} from '/js/core.js';
+import {el, icon, btn, badge, empty, more, closeMenu, openMenu, popper, notify, hl, post, size, notice} from '/js/core.js';
 import {getConfirmSpec, formatConfirm} from '/js/rpc.js';
 import {formatCard} from '/js/format_card.js';
 
@@ -282,7 +282,76 @@ export function dataTable({
   return el('table', {class: className}, thead, tbody);
 }
 
+// ── The phone's settings look (5.3) ──
+/// An explanation behind an ⓘ, as on the phone.
+export function infoButton(title, text) {
+  const b = el('button', {type: 'button', class: 'ghost icon info-btn', 'aria-label': 'About ' + title, 'aria-haspopup': 'dialog', 'aria-expanded': 'false'}, icon('info'));
+  return popper(b, a => {
+    const r = a.getBoundingClientRect();
+    openMenu(a, [{el: el('div', {class: 'info-pop'}, el('b', {}, title), ...String(text).split('\n\n').map(t => el('p', {}, t)))}], {x: r.left, y: r.bottom + 4});
+  });
+}
+
+/// A card of rows under its name, as the phone's SettingsSection.
+export function section(title, info, ...rows) {
+  return el('section', {class: 'set-sect'},
+    title ? el('div', {class: 'head'}, el('h2', {}, title), info ? infoButton(title, info) : null) : null,
+    el('div', {class: 'card'}, ...rows));
+}
+
+export const opened = new Set();
+
+/// A row that opens to [body] in place, as on the phone, with an icon when
+/// it has one. [id] keeps it open while the page redraws, and is where
+/// `#settings/<id>` lands.
+export function fold(id, {ic, lead, title, sub, right, onOpen}, ...body) {
+  const isOpen = opened.has(id);
+  const d = el('details', {class: 'fr' + (isOpen ? ' was-open' : ''), id: 'set-' + id, open: isOpen},
+    el('summary', {}, lead || (ic ? el('div', {class: 'thumb acc'}, icon(ic)) : null),
+      el('div', {class: 't'}, el('b', {}, title), sub ? el('small', {}, sub) : null),
+      right ? el('div', {class: 'end small mute'}, right) : null),
+    el('div', {class: 'fr-body'}, ...body));
+  d.addEventListener('toggle', () => {
+    if (!d.isConnected) return;
+    d.classList.remove('was-open');
+    if (!d.open) { opened.delete(id); return; }
+    const now = !opened.has(id);
+    opened.add(id);
+    if (now && onOpen) onOpen();
+  });
+  return d;
+}
+
+/// A row with its words, and what changes it at the end.
+export const row = (ic, title, text, ...right) => el('div', {class: 'opt'}, ic ? el('div', {class: 'thumb acc'}, icon(ic)) : null,
+  el('div', {}, el('div', {class: 't'}, title), text ? el('div', {class: 'x'}, text) : null),
+  right.some(Boolean) ? el('div', {class: 'btns'}, ...right) : null);
+
+/// A whole row that opens something.
+export const navRow = (ic, title, text, run) => el('button', {type: 'button', class: 'opt nav', onclick: run},
+  el('div', {class: 'thumb acc'}, icon(ic)), el('div', {}, el('div', {class: 't'}, title), text ? el('div', {class: 'x'}, text) : null));
+
+/// A block written as a card with its head inside, turned into a section:
+/// its words go behind the ⓘ, and each row gets the icon it names.
+export function asSection(b) {
+  for (const row of b.querySelectorAll('[data-ic]')) row.prepend(el('div', {class: 'thumb acc'}, icon(row.dataset.ic)));
+  if (!b.classList.contains('card') || b.classList.contains('syncline')) return;
+  const head = b.querySelector(':scope>.head'), sub = head && head.querySelector('.sub');
+  const card = el('div', {class: 'card'}, ...[...b.children].filter(c => c !== head));
+  b.classList.replace('card', 'set-sect');
+  if (head) {
+    const h2 = head.querySelector('h2'), right = head.querySelector('.right');
+    if (sub) b.dataset.keywords += ' ' + sub.textContent.toLowerCase();
+    head.replaceChildren(h2, ...(sub ? [infoButton(h2.textContent.trim(), sub.textContent)] : []), ...(right ? [right] : []));
+  }
+  b.append(card);
+}
+
 // ── Form from manifest (B3 Settings / B4 DSP) ──
+// Two or three short names fit side by side.
+const inSlider = o => Array.isArray(o) && o.length > 1 && o.length < 4 && o.every(x => x && x.label) && o.reduce((n, x) => n + x.label.length, 0) < 34;
+// The folds someone opened, kept over a redraw.
+const openFolds = new Set();
 /// Render manifest sections into interactive controls with ⓘ help, constraints,
 /// phone-provided confirm prompts, write-only secrets, and `phoneOnly` reasons.
 export function renderManifestForm(sections = [], {
@@ -300,13 +369,13 @@ export function renderManifestForm(sections = [], {
   const hits = text => !!text && terms.some(t => String(text).toLowerCase().includes(t));
 
   for (const sec of sections) {
-    const card = el('div', {class: 'card mf-sec'});
+    const card = el('div', {class: 'card'}), sect = el('section', {class: 'set-sect mf-sec'});
     // sec.right: nodes for the head's right side; sec.footer: a node after the rows.
-    if (sec.title) card.append(el('div', {class: 'head'},
-      el('div', {}, el('h2', {}, hl(sec.title, terms)), sec.subtitle ? el('div', {class: 'sub'}, sec.subtitle) : null),
+    if (sec.title) sect.append(el('div', {class: 'head'},
+      el('h2', {}, hl(sec.title, terms)), sec.subtitle ? infoButton(sec.title, sec.subtitle) : null,
       sec.right ? el('div', {class: 'right'}, sec.right) : null));
 
-    for (const field of (sec.fields || [])) {
+    const draw = (field, into) => {
       const key = field.key;
       const val = values[key] !== undefined ? values[key] : field.value;
       const isPhoneOnly = !!field.phoneOnly;
@@ -314,15 +383,8 @@ export function renderManifestForm(sections = [], {
       const isDisabled = disabled || isPhoneOnly || isBusy || !!field.disabled;
       const c = field.constraints || {};
 
-      const helpBtn = field.help ? el('button', {
-        type: 'button',
-        class: 'ghost icon mf-help-btn',
-        title: field.help,
-        'aria-label': 'Info: ' + (field.label || key),
-        onclick: () => {
-          helpBox.hidden = !helpBox.hidden;
-        },
-      }, icon('info')) : null;
+      const about = [field.help, isPhoneOnly ? field.phoneOnlyReason : null].filter(Boolean).join('\n\n');
+      const helpBtn = about ? infoButton(field.label || key, about) : null;
 
       // A search that matched only the help text opens it.
       const helpBox = field.help ? el('div', {class: 'mf-help', hidden: !(hits(field.help) && !hits(field.label))}, hl(field.help, terms)) : null;
@@ -331,9 +393,8 @@ export function renderManifestForm(sections = [], {
         el('div', {class: 't'},
           el('span', {}, hl(field.label || key, terms)),
           helpBtn,
-          isPhoneOnly ? badge('Phone only', 'warn') : null),
+          null),
         field.description ? el('div', {class: 'x'}, field.description) : null,
-        isPhoneOnly && field.phoneOnlyReason ? el('div', {class: 'tiny mute mf-reason'}, field.phoneOnlyReason) : null,
         helpBox);
 
       const maybeConfirm = async nextVal => {
@@ -350,7 +411,7 @@ export function renderManifestForm(sections = [], {
 
       if (isPhoneOnly && type === 'string') {
         // Its text is above; a box nobody can type in says nothing more.
-        ctl = field.description ? null : el('span', {class: 'small mute'}, val ? String(val) : 'Not set');
+        ctl = el('span', {class: 'small mute'}, 'On the phone');
       } else if (type === 'bool') {
         const input = el('input', {type: 'checkbox', checked: !!val, disabled: isDisabled});
         input.addEventListener('change', async () => {
@@ -369,6 +430,21 @@ export function renderManifestForm(sections = [], {
           onPick: async v => await maybeConfirm(v ?? '') ? onChange(key, v ?? '', field) : false,
         });
         if (isDisabled) ctl.querySelectorAll('button').forEach(b => { b.disabled = true; });
+      } else if (type === 'enum' && inSlider(field.options)) {
+        // A few short choices slide, as on the phone.
+        let now = val;
+        const seg = el('div', {class: 'seg', role: 'group', 'aria-label': field.label || key}, ...field.options.map(o => el('button', {type: 'button', disabled: isDisabled, onclick: async () => {
+          if (o.value === now || !await maybeConfirm(o.value)) return;
+          const was = now;
+          paint(o.value);
+          if (await onChange(key, o.value, field) === false) paint(was);
+        }}, o.label)));
+        const paint = v => {
+          now = v;
+          [...seg.children].forEach((b, i) => { const on = field.options[i].value === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+        };
+        paint(val);
+        ctl = seg;
       } else if (type === 'enum' || type === 'select') {
         const opts = [...(field.options || c.options || [])];
         if (val != null && val !== '' && !opts.some(o => String(typeof o === 'object' ? o.value : o) === String(val))) opts.push({value: val, label: String(val)});
@@ -389,13 +465,14 @@ export function renderManifestForm(sections = [], {
         });
         ctl = sel;
       } else if (type === 'slider' || type === 'range') {
-        const min = c.min ?? 0, max = c.max ?? 100, step = c.step ?? 1, unit = c.unit || '';
-        const out = el('span', {class: 'small num mf-val'}, String(val ?? min) + unit);
+        const min = c.min ?? 0, max = c.max ?? 100, step = c.step ?? 1, share = max <= 1;
+        const said = v => share ? Math.round(v * 100) + '%' : v + (c.unit || '');
+        const out = el('span', {class: 'small num mf-val'}, said(val ?? min));
         const range = el('input', {type: 'range', min: String(min), max: String(max), step: String(step), value: String(val ?? min), disabled: isDisabled, 'aria-label': field.label || key});
-        range.addEventListener('input', () => { out.textContent = range.value + unit; });
+        range.addEventListener('input', () => { out.textContent = said(range.value); });
         range.addEventListener('change', async () => {
           const next = Number(range.value);
-          if (!await maybeConfirm(next)) { range.value = String(val ?? min); out.textContent = range.value + unit; return; }
+          if (!await maybeConfirm(next)) { range.value = String(val ?? min); out.textContent = said(range.value); return; }
           await onChange(key, next, field);
         });
         ctl = el('div', {class: 'mf-range'}, range, out);
@@ -428,7 +505,7 @@ export function renderManifestForm(sections = [], {
         const isSet = !!(field.isSet || val === true);
         const input = el('input', {
           type: 'password',
-          placeholder: isSet ? 'Saved on phone (enter new to replace)' : (field.placeholder || 'Enter value'),
+          placeholder: isSet ? 'Saved. Type to replace' : (field.placeholder || 'Enter value'),
           autocomplete: 'off',
           disabled: isDisabled,
           style: 'min-width:190px',
@@ -452,7 +529,6 @@ export function renderManifestForm(sections = [], {
         }, 'ghost danger') : null;
         if (clearBtn) clearBtn.disabled = isDisabled;
         ctl = el('div', {class: 'mf-secret'},
-          badge(isSet ? 'Set' : 'Not set', isSet ? 'ok' : ''),
           input, saveBtn, clearBtn);
       } else if (type === 'action') {
         const b = btn(field.actionLabel || field.label || 'Run', async () => {
@@ -527,10 +603,30 @@ export function renderManifestForm(sections = [], {
         ctl = el('div', {class: 'row', style: 'gap:8px'}, reset, ctl);
       }
       const wide = ctl && ctl.classList && ctl.classList.contains('mf-long');
-      card.append(el('div', {class: 'opt mf-row' + (isPhoneOnly ? ' mf-phone-only' : '') + (wide ? ' mf-wide' : ''), id: rowIds ? 'set-' + key : null, 'data-key': key}, meta, el('div', {class: 'mf-ctl'}, ctl)));
+      into.append(el('div', {class: 'opt mf-row' + (isPhoneOnly ? ' mf-phone-only' : '') + (wide ? ' mf-wide' : '') + (field.under ? ' mf-under' : ''), id: rowIds ? 'set-' + key : null, 'data-key': key}, meta, el('div', {class: 'mf-ctl'}, ctl)));
+    };
+    for (const field of (sec.fields || [])) {
+      if (!field.rows) { draw(field, card); continue; }
+      // Switches that belong together: one row that opens, with how many are on.
+      const body = el('div', {class: 'fr-body'}), count = el('div', {class: 'end'});
+      for (const f of field.rows) draw(f, body);
+      // A search shows only some of them: no count then.
+      const say = () => { count.textContent = terms.length ? '' : body.querySelectorAll('input:checked').length + ' of ' + field.rows.length; };
+      body.addEventListener('change', say);
+      say();
+      const isOpen = openFolds.has(field.key) || terms.length > 0;
+      const fold = el('details', {class: 'fr' + (isOpen ? ' was-open' : ''), open: isOpen},
+        el('summary', {}, el('div', {class: 'thumb acc'}, icon(field.icon)), el('div', {class: 't'}, el('b', {}, hl(field.label, terms))), count), body);
+      fold.addEventListener('toggle', () => {
+        if (!fold.isConnected) return;
+        fold.classList.remove('was-open');
+        if (!terms.length) fold.open ? openFolds.add(field.key) : openFolds.delete(field.key);
+      });
+      card.append(fold);
     }
     if (sec.footer) card.append(sec.footer);
-    wrap.append(card);
+    sect.append(card);
+    wrap.append(sect);
   }
   return wrap;
 }

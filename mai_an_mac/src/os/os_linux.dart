@@ -170,6 +170,15 @@ class LinuxOs extends HostOs {
   }
 
   @override
+  Future<String?> gatewayMac(String gateway) async {
+    try {
+      return parseProcArp(await File('/proc/net/arp').readAsString(), gateway);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
   Future<List<Iface>?> interfaces() async {
     try {
       final r = await Process.run('ip', ['-j', '-4', 'addr', 'show']);
@@ -224,17 +233,23 @@ class LinuxOs extends HostOs {
 
   /// The filesystem UUID of the mount holding [path] (`findmnt`).
   @override
-  String? volumeId(String path) {
+  String? volumeId(String path) => _findmnt('UUID', path);
+
+  @override
+  String? diskName(String mount) => _findmnt('LABEL', mount);
+
+  static String? _findmnt(String column, String path) {
     try {
       final r = Process.runSync('findmnt', [
         '-n',
         '-o',
-        'UUID',
+        column,
         '--target',
         path,
       ]);
       if (r.exitCode != 0) return null;
-      final id = '${r.stdout}'.trim();
+      // A drive mounted twice at one place says it twice.
+      final id = '${r.stdout}'.trim().split('\n').first.trim();
       return id.isEmpty ? null : id;
     } catch (_) {
       return null;
@@ -491,6 +506,18 @@ String? parseOsRelease(String text) {
     }
   } catch (_) {}
   return (iface: null, gateway: null);
+}
+
+/// `/proc/net/arp` → normalised MAC of [gateway], or null when incomplete.
+String? parseProcArp(String text, String gateway) {
+  for (final line in const LineSplitter().convert(text).skip(1)) {
+    final parts = line.trim().split(RegExp(r'\s+'));
+    if (parts.length < 4 || parts[0] != gateway) continue;
+    if (parts[2] == '0x0') continue;
+    final mac = normalizeMac(parts[3]);
+    if (mac != null) return mac;
+  }
+  return null;
 }
 
 /// `ip -j -4 addr show` → IPv4 interfaces, without loopback and link-local.

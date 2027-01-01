@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:mai_an_core/provider_credentials.dart';
 import 'package:toml/toml.dart';
 
 import '../sync/remote_link.dart' show SecretVault;
@@ -48,6 +47,20 @@ class ProviderConfigVault {
 /// tables are dropped from the config file and the vault on first start.
 const removedProviderSections = {'qobuz', 'deezer'};
 
+/// What the vault keeps, by config section: never in the file itself, the raw
+/// editor or a backup.
+const _sealed = {
+  'soulseek': {'username', 'password'},
+  'assistant': {'gemini_api_key'},
+};
+
+/// Whether [values] of a section hold its secret, and not an empty default.
+bool hasSecret(Map<String, Object?> values) =>
+    switch (values['password'] ?? values['gemini_api_key']) {
+      final String s => s.isNotEmpty,
+      _ => false,
+    };
+
 /// Splits credential fields out of TOML at the parsed-key level, including
 /// inline tables, quotes and dotted keys. Non-provider settings stay portable.
 ({String config, Map<String, Map<String, Object?>> credentials})
@@ -58,13 +71,11 @@ splitProviderConfig(String text) {
     removed |= parsed.remove(section) != null;
   }
   final credentials = <String, Map<String, Object?>>{};
-  for (final MapEntry(key: source, value: keys)
-      in providerCredentialKeys.entries) {
+  for (final MapEntry(key: source, value: keys) in _sealed.entries) {
     final section = parsed[source];
     if (section is! Map) continue;
     final values = <String, Object?>{
-      for (final key
-          in (source == 'soulseek' ? const {'username', 'password'} : keys))
+      for (final key in keys)
         if (section.containsKey(key)) key: section.remove(key),
     };
     if (values.isNotEmpty) credentials[source] = values;

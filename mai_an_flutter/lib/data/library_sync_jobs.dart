@@ -132,6 +132,40 @@ List<String> wantedHereJob(
   limit: limit,
 );
 
+/// The songs a rule asks for, beside those [marked]: of a drive, whose
+/// [folders] are given, and of playlists as they are now. Not for Every song.
+List<String> ruledSongsJob(
+  Database db,
+  Map<String, Object?> rule,
+  List<String> marked,
+  List<String> folders,
+) => [
+  ...?songsOfRule(
+    catalogueOf(db),
+    KeepRule.fromJson(rule),
+    marked: marked,
+    folders: (_) => folders.isEmpty ? null : folders,
+  ),
+];
+
+/// Playlists with songs, by name: what can be kept here.
+List<({int id, String uid, String name, int songs})> keepablePlaylistsJob(
+  Database db,
+) => [
+  for (final r in db.select(
+    'SELECT p.id, p.uid, p.name, COUNT(DISTINCT e.song_id) AS n '
+    'FROM playlists p '
+    'JOIN playlist_entries e ON e.playlist_id = p.id '
+    'GROUP BY p.id ORDER BY p.name',
+  ))
+    (
+      id: r['id'] as int,
+      uid: r['uid'] as String,
+      name: r['name'] as String? ?? '',
+      songs: r['n'] as int,
+    ),
+];
+
 /// What this phone should fill (5.3 H3), as JSON (`uid`, `why`,
 /// `replaces`): the songs it should hold and has no file of, then, when
 /// [keptPrefix] says where its kept copies are (the download folder), the
@@ -145,6 +179,7 @@ List<Map<String, Object?>> fillWantedJob(
   String? keptPrefix,
   int limit, [
   Map<String, String> picked = const {},
+  List<String>? marked,
 ]) => [
   for (final w in fillWanted(
     catalogueOf(db),
@@ -152,6 +187,7 @@ List<Map<String, Object?>> fillWantedJob(
     mode: KeepMode.parse(mode),
     keep: keep.toSet(),
     target: FormatProfile.tryParse(target) ?? FormatProfile.original,
+    marked: marked?.toSet(),
     picked: {
       for (final e in picked.entries) e.key: parseDeviceKeepFormat(e.value),
     },
@@ -305,6 +341,9 @@ String keepFileHashesJob(Database db, Map<String, String> hashes) {
   return syncEngineOf(db).deviceUid;
 }
 
+List<DriveFile> driveFilesJob(Database db) =>
+    driveFiles(catalogueOf(db), {phoneLocation(db)});
+
 /// Free up space (5.0 D.5): this phone's files of songs another device also
 /// holds, the song played longest ago first, songs in [keep] passed over:
 /// paths. Each must still pass the last-copy rule when it goes.
@@ -398,6 +437,25 @@ Map<String, SharedValue> sharedSettingsJob(Database db) {
 }
 
 typedef SharedValue = ({String? value, String clock});
+
+/// Who uses what, as [SettingsAcross] JSON.
+Map<String, Object?> settingsAcrossJob(Database db) =>
+    settingsAcross(syncEngineOf(db).cat).toJson();
+
+/// Keeps a setting on this phone alone; a null [value] goes back to the
+/// household's.
+bool keepOwnSettingJob(Database db, String key, String? value) {
+  final s = SharedSetting.of(key);
+  return s != null && DeviceChoices(syncEngineOf(db).cat).keepOwn(s, value);
+}
+
+/// Tells the other devices what this phone uses ([DeviceChoices.tell]).
+bool tellSettingJob(Database db, String key, String? value) =>
+    DeviceChoices(syncEngineOf(db).cat).tell(key, value);
+
+/// The icon of the device [uid], on every device.
+bool pickDeviceIconJob(Database db, String uid, String? icon) =>
+    DeviceIcons(syncEngineOf(db).cat).pick(uid, icon);
 
 /// Chooses [value] for the whole household. Returns the choice's clock.
 String? shareSettingJob(Database db, String key, String value) {

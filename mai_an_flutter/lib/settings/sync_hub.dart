@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:mai_an_core/shared_settings.dart' show DeviceStand;
 import 'package:mai_an_core/catalogue.dart'
     show DeviceRecord, DeviceRole, SyncStep;
 import 'package:url_launcher/url_launcher.dart';
@@ -19,13 +20,14 @@ import '../sync/reachability.dart';
 import '../sync/server_setup.dart' show NearbyComputer;
 import '../sync/server_setup_sheet.dart';
 import '../sync/state_bundles.dart';
+import '../sync/drive_here.dart';
 import '../sync/sync_manager.dart';
-import '../library/free_up.dart';
 import '../library/library_dialogs.dart' show confirmDelete;
 import '../network/forget_device.dart';
 import '../ui/anchored_menu.dart';
 import '../ui/reveal.dart';
 import '../ui/tokens.dart';
+import 'across.dart';
 import 'device_card.dart';
 import 'keep_sections.dart';
 import 'settings_kit.dart';
@@ -47,8 +49,7 @@ class SyncHubGroup extends StatefulWidget {
     required this.manager,
     this.bundles,
     this.library,
-    this.freeUp,
-    this.releasePath,
+    this.drive,
     this.openSoulseekLab,
   });
   final CompanionSyncManager manager;
@@ -60,11 +61,8 @@ class SyncHubGroup extends StatefulWidget {
   /// The backup card's bundle; null leaves the card out (tests).
   final StateBundles? bundles;
 
-  /// Free up space (5.0 D.5); null leaves it out.
-  final FreeUpLibrary? freeUp;
-
-  /// Lets the player go of a file before Free up space deletes it.
-  final void Function(String path)? releasePath;
+  /// See [KeepSections.drive].
+  final DriveHere? drive;
 
   @override
   State<SyncHubGroup> createState() => SyncHubGroupState();
@@ -426,12 +424,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     spacing: 26,
     children: [
       _devicesSection(),
-      if (_hasComputer)
-        KeepSections(
-          manager: m,
-          freeUp: widget.freeUp,
-          releasePath: widget.releasePath,
-        ),
+      if (_hasComputer) KeepSections(manager: m, drive: widget.drive),
       ?_moreSection(),
     ],
   );
@@ -699,6 +692,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         const SizedBox(height: 10),
         _addCard(known),
         if (rest.isNotEmpty) ...[const SizedBox(height: 10), _restCard(rest)],
+        _selfCard(),
       ],
     );
   }
@@ -706,12 +700,45 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   static const _whichComputer =
       'If you have a server, this phone uses it first. Otherwise it uses the computer it was on last.';
 
-  static IconData _iconOf(KnownComputer? k, DeviceRecord? d, {bool? server}) =>
-      server ?? k?.isServer ?? d?.role == DeviceRole.server
-      ? Icons.dns_rounded
-      : k == null && d?.isPhone == true
-      ? Icons.smartphone_rounded
-      : Icons.computer_rounded;
+  /// The icon picked for [d], else what it is.
+  IconData _iconOf(KnownComputer? k, DeviceRecord? d, {bool? server}) {
+    for (final x in _stands) {
+      if (x.uid == (d?.uid ?? k?.uid)) return deviceIcon(x.icon);
+    }
+    return server ?? k?.isServer ?? d?.role == DeviceRole.server
+        ? Icons.dns_rounded
+        : k == null && d?.isPhone == true
+        ? Icons.smartphone_rounded
+        : Icons.computer_rounded;
+  }
+
+  List<DeviceStand> get _stands =>
+      AcrossScope.of(context)?.across.devices ?? const [];
+
+  /// This phone among the others: its icon is what they show for it.
+  Widget _selfCard() {
+    final bridge = AcrossScope.of(context), me = bridge?.across.here;
+    if (bridge == null || me == null || bridge.across.devices.length < 2) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: SettingsSection(
+        children: [
+          SettingsTile(
+            key: const ValueKey('device-self'),
+            leading: SettingsIcon(deviceIcon(me.icon)),
+            title: me.name,
+            titleColor: context.tones.text,
+            subtitle: 'This phone · tap to change its icon',
+            onTap: () => unawaited(
+              showDeviceIcons(context, bridge, uid: me.uid, name: me.name),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   /// The computer in use, with the switch and what it wants of the user.
   Widget _mainCard(KnownComputer? k, DeviceRecord? d) {
@@ -784,7 +811,19 @@ class SyncHubGroupState extends State<SyncHubGroup> {
               key: ValueKey('device-${d.uid}'),
               leading: SettingsIcon(_iconOf(null, d), color: context.tones.dim),
               title: _deviceName(null, d),
+              titleColor: context.tones.text,
               subtitle: _recordLine(d),
+              onTap: switch (AcrossScope.of(context)) {
+                final b? => () => unawaited(
+                  showDeviceIcons(
+                    context,
+                    b,
+                    uid: d.uid,
+                    name: _deviceName(null, d),
+                  ),
+                ),
+                null => null,
+              },
               trailing: !canForget(m, d.uid)
                   ? null
                   : IconButton(
@@ -966,6 +1005,15 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           onTap: () =>
               askForgetDevice(context, m, uid: uid, name: _deviceName(k, d)),
         ),
+      if (uid != null)
+        if (AcrossScope.of(context) case final b?)
+          SettingsTile.action(
+            leading: const SettingsIcon(Icons.category_rounded),
+            title: 'Change icon',
+            onTap: () => unawaited(
+              showDeviceIcons(context, b, uid: uid, name: _deviceName(k, d)),
+            ),
+          ),
       // For whoever sets up a router; the card itself says it in words.
       if (live)
         Padding(

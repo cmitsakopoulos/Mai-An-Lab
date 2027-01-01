@@ -176,7 +176,7 @@ void main() {
         findsOneWidget,
       );
 
-      final about = find.bySemanticsLabel('About What it keeps');
+      final about = find.text('Mirror');
       await tester.scrollUntilVisible(
         about,
         200,
@@ -188,15 +188,12 @@ void main() {
       expect(
         find.textContaining(
           iphone
-              ? 'Songs come on Wi-Fi or with the computer on your Personal '
-                    'Hotspot only, never over mobile data.'
-              : 'Songs come on Wi-Fi or the cable only, never over mobile '
-                    'data.',
+              ? 'They come on Wi-Fi or with the computer on your Personal '
+                    'Hotspot, never over mobile data.'
+              : 'They come on Wi-Fi or the cable, never over mobile data.',
         ),
         findsOneWidget,
       );
-      await tester.tapAt(const Offset(4, 4));
-      await tester.pumpAndSettle();
 
       m.remote = _Relayed();
       expect(
@@ -430,8 +427,8 @@ void main() {
     await tester.tapAt(const Offset(4, 4));
     await tester.pumpAndSettle();
 
-    // And Android's Streaming ⓘ, as before.
-    final info = find.bySemanticsLabel('About Streaming');
+    // And Android's Stream songs ⓘ.
+    final info = find.bySemanticsLabel('About Stream songs');
     await tester.scrollUntilVisible(
       info,
       200,
@@ -443,8 +440,7 @@ void main() {
     expect(
       find.textContaining(
         'A metered network is mobile data, or a Wi-Fi the phone marks '
-        'as metered (a hotspot, a capped plan). What is chosen for '
-        'mobile data holds there',
+        'as metered (a hotspot, a capped plan).',
       ),
       findsOneWidget,
     );

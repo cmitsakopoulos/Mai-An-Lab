@@ -189,7 +189,7 @@ void main() {
         await next(tester);
         expect(find.text('Make it yours'), findsOneWidget);
         await tester.tap(find.bySemanticsLabel('Violet'));
-        await tester.tap(find.byKey(const ValueKey('first-run-start-Search')));
+        await tester.tap(find.text('Search'));
         await tester.pump();
         expect(tester.takeException(), isNull);
         expect(find.byKey(const ValueKey('first-run-skip-all')), findsNothing);

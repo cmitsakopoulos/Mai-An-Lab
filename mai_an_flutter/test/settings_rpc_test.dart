@@ -248,7 +248,7 @@ research_mode = "hybrid"
         (f) => f['key'] == 'storage.downloads_folder',
       );
       expect(downloads['phoneOnly'], isTrue);
-      expect('${downloads['phoneOnlyReason']}', contains('SAF'));
+      expect('${downloads['phoneOnlyReason']}', contains('on the phone'));
 
       final perms = allFields.firstWhere(
         (f) => f['key'] == 'permissions.android',
@@ -389,10 +389,10 @@ research_mode = "hybrid"
         for (final f in (sec as Map)['fields'] as List) f as Map,
     ];
     final choice = fields.firstWhere((f) => f['key'] == 'companion.sync');
-    expect(choice['value'], 'automatic');
+    expect(choice['value'], 'independent');
     expect(
       [for (final o in choice['options'] as List) (o as Map)['value']],
-      ['automatic', 'mirror', 'independent'],
+      ['independent', 'mirror'],
     );
     var rev = data['rev'] as int;
 
@@ -406,6 +406,9 @@ research_mode = "hybrid"
       rev = (res['data'] as Map)['rev'] as int;
     }
 
+    // It does already, in the household's default.
+    await set('companion.sync', 'independent');
+    expect(sync.keepHere.automatic, isTrue);
     await set('companion.sync', 'mirror');
     expect(sync.keepHere.choice, SyncChoice.mirror);
     // The quality in use stays in use.
@@ -418,6 +421,12 @@ research_mode = "hybrid"
     await set('companion.sync', 'independent');
     expect(sync.keepHere.mode, KeepMode.picked);
     expect(sync.keepHere.format, FormatProfile.opus192);
+    // Another quality is this phone's own; the default is followed again.
+    await set('companion.sync_quality', 'aac_256k');
+    expect(sync.keepHere.automatic, isFalse);
+    expect(sync.keepHere.format, FormatProfile.aac256);
+    await set('companion.sync_quality', 'opus_192k');
+    expect(sync.keepHere.automatic, isTrue);
 
     final bad = await callRpc('settings.set', {
       'key': 'companion.sync',
@@ -514,7 +523,6 @@ research_mode = "hybrid"
         'companion.stream_songs',
         'companion.stream_wifi',
         'companion.stream_mobile',
-        'companion.play_originals',
       });
 
       // A fresh install's values are the advertised defaults.

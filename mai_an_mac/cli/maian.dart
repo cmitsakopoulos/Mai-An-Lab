@@ -94,7 +94,7 @@ serve options
                     The same, unless a project was chosen before
 
 send options
-  --quality Q       original | aac_256k | aac_vbr_max   (default: the page's)
+  --quality Q       original | aac_256k | aac_vbr_max   (default: original, up to what the phone keeps)
   --no-dsp          Skip analysing the tracks first
 ''';
 
@@ -283,9 +283,9 @@ bool _syncChoice(_Args a, Settings settings, {required bool server}) {
   stdout.write('''
 What does this server keep? Every device sees every song; this decides which
 files the server holds, as the original files. Settings can change it later.
-  1  Every song      new songs come here by themselves
-  2  Songs I choose  what is added here and the songs marked; the rest streams
-Choose 1 or 2 (Enter for every song): ''');
+  1  Mirror       every song; new ones come here by themselves
+  2  Independent  what is added here and the songs marked; the rest streams
+Choose 1 or 2 (Enter for Mirror): ''');
   final pick = switch (stdin.readLineSync()?.trim()) {
     '' || '1' => 'mirror',
     '2' => 'independent',

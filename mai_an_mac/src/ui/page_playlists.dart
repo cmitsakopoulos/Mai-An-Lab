@@ -10,6 +10,7 @@ import {confirmAction, openSheet} from '/js/components.js';
 import {mosaic} from '/js/covers.js';
 import {sharePlaylist} from '/js/friends.js';
 import {openEdit} from '/js/edit.js';
+import {keepPlaylistOn, copyPlaylistTo} from '/js/drives.js';
 
 let plSel = null, plData = null, plKey = '', plSearch = '', plResults = [], plDrag = null;
 let plPicked = new Set(), plAnchor = null, plUndo = null, plSub = '';
@@ -221,6 +222,10 @@ function playlistItems(p) {
     ro ? null : {label: 'Duplicate', icon: 'copy', run: () => op({op: 'duplicate', playlist: p.id}, 'Duplicating')},
     !ro && app.S?.friends?.can_send ? {label: 'Share with friends…', icon: 'send', run: () => sharePlaylist(p.id, p.name)} : null,
     {label: 'Export as M3U', icon: 'down', disabled: !n, run: () => exportM3u(p)},
+    ...(ro || !n ? [] : ['-',
+      {label: 'Keep on…', icon: 'disk', run: () => keepPlaylistOn(p)},
+      {label: 'Copy once to…', icon: 'copy', run: () => copyPlaylistTo(p)},
+    ]),
     '-',
     ro ? null : deleteItem(p),
   ];

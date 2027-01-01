@@ -473,6 +473,17 @@ enum FormatProfile {
     aacVbr,
   ];
 
+  /// Whether files a device holds can be made into [f]: what Convert copies
+  /// offers, and every quality a drive can keep its songs in (5.3).
+  static bool convertsHere(FormatProfile f) =>
+      f.transcodes &&
+      (conversionProfiles.contains(f) || deviceFormats.contains(f));
+
+  static final Set<String> conversionWires = {
+    for (final f in [...conversionProfiles, ...deviceFormats])
+      if (f.transcodes) f.wire,
+  };
+
   /// Wire-key to transfer-badge label map for all transcoding profiles
   /// (direct replacement for `_qualityLabels` in `sync_manager.dart`).
   static const Map<String, String> qualityLabels = {

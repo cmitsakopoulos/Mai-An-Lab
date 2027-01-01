@@ -9,14 +9,3 @@ String streamPath(String uid) => '$streamPathPrefix$uid';
 String? streamedSong(String path) => path.startsWith(streamPathPrefix)
     ? path.substring(streamPathPrefix.length)
     : null;
-
-/// A queue row's source that may play another device's file in place of this
-/// phone's own ([SongStreamer.playOriginals]).
-abstract interface class OwnFileBehind {
-  /// Whether the other device's file is what plays.
-  bool get playsOther;
-
-  /// From now on this phone's own file, for a stream that broke off. The
-  /// player has to load the source again.
-  void useOwn();
-}

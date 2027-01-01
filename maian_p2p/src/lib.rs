@@ -194,14 +194,50 @@ pub fn parse_id(s: &str) -> Result<EndpointId, String> {
     EndpointId::from_str(s.trim()).map_err(|e| format!("bad endpoint id {s:?}: {e}"))
 }
 
-/// A self-hosted relay's URL: http(s) with a host. None for n0's relays.
+/// TLS 1.3 crypto provider preferring post-quantum hybrid key exchange
+/// (`X25519MLKEM768`) with classical fallbacks for n0 relays and older peers.
+pub(crate) fn pq_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    static PROVIDER: OnceLock<Arc<rustls::crypto::CryptoProvider>> = OnceLock::new();
+    PROVIDER
+        .get_or_init(|| {
+            use rustls::crypto::aws_lc_rs::{self, kx_group};
+            let mut p = aws_lc_rs::default_provider();
+            p.kx_groups = vec![
+                kx_group::X25519MLKEM768,
+                kx_group::X25519,
+                kx_group::SECP256R1,
+                kx_group::SECP384R1,
+            ];
+            Arc::new(p)
+        })
+        .clone()
+}
+
+fn is_local_or_private_host(host: &str) -> bool {
+    let h = host.trim_start_matches('[').trim_end_matches(']');
+    if h.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    match h.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        Ok(std::net::IpAddr::V6(ip)) => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
+        Err(_) => false,
+    }
+}
+
+/// A self-hosted relay's URL: https:// (or http:// on loopback/LAN only)
+/// with a host. None for n0's relays.
 pub fn parse_relay(v: &Value) -> Result<Option<RelayUrl>, String> {
     let Some(s) = v["relay"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(None);
     };
     let u = RelayUrl::from_str(s).map_err(|e| format!("bad relay URL {s:?}: {e}"))?;
-    if !matches!(u.scheme(), "https" | "http") || u.host_str().unwrap_or("").is_empty() {
+    let host = u.host_str().unwrap_or("");
+    if host.is_empty() || !matches!(u.scheme(), "https" | "http") {
         return Err(format!("bad relay URL {s:?}: needs https:// and a host"));
+    }
+    if u.scheme() == "http" && !is_local_or_private_host(host) {
+        return Err(format!("bad relay URL {s:?}: public relays must use https://"));
     }
     Ok(Some(u))
 }
@@ -671,6 +707,22 @@ mod tests {
 
     // A relay nobody runs: nothing here needs the network.
     const RELAY: &str = "http://127.0.0.1:9";
+
+    #[test]
+    fn pq_provider_prefers_x25519mlkem768_and_keeps_classical_fallback() {
+        let p = pq_provider();
+        let names: Vec<_> = p.kx_groups.iter().map(|g| g.name()).collect();
+        assert_eq!(names.first().copied(), Some(rustls::NamedGroup::X25519MLKEM768));
+        assert!(names.contains(&rustls::NamedGroup::X25519));
+    }
+
+    #[test]
+    fn public_http_relays_are_refused_while_local_ones_work() {
+        assert!(parse_relay(&json!({ "relay": "https://relay.example.com" })).unwrap().is_some());
+        assert!(parse_relay(&json!({ "relay": "http://127.0.0.1:9" })).unwrap().is_some());
+        assert!(parse_relay(&json!({ "relay": "http://10.0.0.2:3340" })).unwrap().is_some());
+        assert!(parse_relay(&json!({ "relay": "http://relay.example.com" })).is_err());
+    }
 
     #[test]
     fn sweeping_tunnels_leaves_friend_endpoints_running() {

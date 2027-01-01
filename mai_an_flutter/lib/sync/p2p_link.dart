@@ -605,8 +605,27 @@ Uri p2pRelayPing(String url) {
   );
 }
 
+bool _isLocalOrPrivateRelayHost(String host) {
+  final h = host.toLowerCase();
+  if (h == 'localhost' || h == '::1') return true;
+  final ip = InternetAddress.tryParse(h);
+  if (ip == null) return false;
+  if (ip.isLoopback || ip.isLinkLocal) return true;
+  final b = ip.rawAddress;
+  if (ip.type == InternetAddressType.IPv4 && b.length == 4) {
+    return b[0] == 10 ||
+        (b[0] == 172 && b[1] >= 16 && b[1] <= 31) ||
+        (b[0] == 192 && b[1] == 168);
+  }
+  if (ip.type == InternetAddressType.IPv6 && b.length == 16) {
+    return (b[0] & 0xfe) == 0xfc; // fc00::/7 unique local
+  }
+  return false;
+}
+
 /// A self-hosted iroh-relay's URL as both sides keep it (plan A6), or null
-/// when [text] isn't one: http(s), a host, no query. Trailing slashes go.
+/// when [text] isn't one: https:// (or http:// for loopback/LAN only), a
+/// host, no query. Trailing slashes go.
 String? p2pRelayUrl(String text) {
   final u = Uri.tryParse(text.trim());
   if (u == null ||
@@ -617,6 +636,7 @@ String? p2pRelayUrl(String text) {
       u.userInfo.isNotEmpty) {
     return null;
   }
+  if (u.scheme == 'http' && !_isLocalOrPrivateRelayHost(u.host)) return null;
   return u.toString().replaceFirst(RegExp(r'/+$'), '');
 }
 

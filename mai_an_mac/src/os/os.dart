@@ -30,6 +30,25 @@ const vpnPrefixes = [
 
 bool isVpnName(String name) => vpnPrefixes.any(name.startsWith);
 
+/// Normalises a 6-octet hardware address (`aa:bb:cc:dd:ee:ff`), padding
+/// single-digit octets macOS `arp -n` omits. Null for broadcast, all-zero,
+/// or malformed strings.
+String? normalizeMac(String? raw) {
+  if (raw == null) return null;
+  final parts = raw.trim().toLowerCase().split(RegExp(r'[:\-]'));
+  if (parts.length != 6) return null;
+  final out = <String>[];
+  for (final p in parts) {
+    if (p.isEmpty || p.length > 2) return null;
+    final n = int.tryParse(p, radix: 16);
+    if (n == null) return null;
+    out.add(n.toRadixString(16).padLeft(2, '0'));
+  }
+  final mac = out.join(':');
+  if (mac == '00:00:00:00:00:00' || mac == 'ff:ff:ff:ff:ff:ff') return null;
+  return mac;
+}
+
 /// Everything the Companion asks of the operating system, in one place.
 ///
 /// The rest of `maian` never checks `Platform.is…`: it asks [HostOs.current].
@@ -109,6 +128,11 @@ abstract class HostOs {
   Future<({String? iface, String? gateway})> defaultRoute() async =>
       (iface: null, gateway: null);
 
+  /// The default gateway's hardware (MAC) address, normalised, or null when
+  /// unknown. Used to tell private/home networks apart from public Wi-Fi
+  /// without needing Location permissions or relying on ISP public IPs.
+  Future<String?> gatewayMac(String gateway) async => null;
+
   /// The IPv4 interfaces with their real prefix and broadcast, or null to
   /// fall back to dart:io's list (which knows neither).
   Future<List<Iface>?> interfaces() async => null;
@@ -124,6 +148,10 @@ abstract class HostOs {
   /// Where the disk holding [path] is mounted, or null when the OS takes a
   /// drive's folder away with the drive (macOS).
   String? mountOf(String path) => null;
+
+  /// What the disk mounted at [mount] is called, "One Touch"; null when it
+  /// has no name.
+  String? diskName(String mount) => null;
 
   /// Free and total bytes on the volume holding [path], or null.
   Future<({int free, int total})?> diskSpace(String path) async {

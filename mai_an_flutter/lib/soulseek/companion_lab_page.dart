@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import '../settings/settings_kit.dart';
 import '../ui/iphone_sides.dart';
 import '../ui/page_header.dart';
+import '../ui/slide_choice.dart';
 import '../ui/tokens.dart';
 
 import '../search/search_cards.dart';
@@ -412,22 +413,16 @@ class _CompanionLabPageState extends State<CompanionLabPage> {
                                       padding: const EdgeInsets.only(
                                         bottom: 14,
                                       ),
-                                      child: SegmentedButton<bool>(
-                                        segments: const [
-                                          ButtonSegment(
-                                            value: false,
-                                            label: Text('Private fixture'),
-                                          ),
-                                          ButtonSegment(
-                                            value: true,
-                                            label: Text('Public Soulseek'),
-                                          ),
+                                      child: SlideChoice<bool>(
+                                        options: const [
+                                          SlideOption(false, 'Private fixture'),
+                                          SlideOption(true, 'Public Soulseek'),
                                         ],
-                                        selected: {live},
-                                        onSelectionChanged: busy
+                                        value: live,
+                                        onChanged: busy
                                             ? null
                                             : (value) => setState(() {
-                                                live = value.single;
+                                                live = value;
                                                 error = null;
                                                 status = '';
                                               }),

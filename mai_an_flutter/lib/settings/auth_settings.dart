@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../scan/library_folder.dart' show storagePathsFor;
+import 'package:mai_an_core/shared_settings.dart' show SharedSetting;
 import '../sources/source_config.dart';
 import '../ui/tokens.dart';
 import 'folder_browser.dart';
@@ -147,6 +148,7 @@ class _AuthGroupState extends State<AuthGroup> {
 
   Future<void> _setQuality(String q) async {
     setState(() => _quality = q);
+    d.shared?.changing(SharedSetting.defaultQuality);
     await d.config.update({
       'general': {'default_quality': q},
     });
@@ -163,6 +165,7 @@ class _AuthGroupState extends State<AuthGroup> {
         title: 'Default quality',
         value: _quality,
         options: kDefaultQualityOptions,
+        across: (key: SharedSetting.defaultQuality.key, wire: (q) => q),
         onChanged: _setQuality,
       ),
     );

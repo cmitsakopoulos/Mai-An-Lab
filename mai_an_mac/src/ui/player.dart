@@ -115,11 +115,10 @@ export function renderMini(s) {
   const sp = app.S && app.S.stream_prefs, yours = mac && sp && sp.pick_label && (n.from === 'phone' || n.from === 'computer');
   const canQ = mac || rpcCan(app.S, 'player.copies'), stage = (n.stream && n.stream.stage) || '',
     making = stage === 'converting', waits = making || !!n.turning || stage === 'linking' || stage === 'waking' || stage === 'starting',
-    // While the copy is made the original's name stays, as on the phone.
-    // Once it is made and on its way it is the copy's.
-    into = stage === 'starting' && n.stream.into, small = (!!n.optimised || !!into) && !making, file = fileSays(n),
+    // What was chosen, from the start: the colour says it is still being made.
+    into = (making || stage === 'starting') && n.stream.into, small = !!n.optimised || !!into, file = fileSays(n),
     qWord = small ? 'SMALLER' : n.optimised || streamed(n) ? 'ORIGINAL' : 'QUALITY',
-    qType = (small ? into || n.label : file) || 'Choose';
+    qType = (small ? into || n.label || file : file) || 'Choose';
   const qb = $('miniQual');
   qb.hidden = !canQ;
   const qKey = qWord + '|' + qType;
@@ -265,7 +264,9 @@ async function openQuality(b, n) {
     ...(others ? [
       {note: 'Play it from, this time'},
       {title: 'Play it from', compact: list.length < 3, tiles: list.map(c => ({
-        label: where(c).charAt(0).toUpperCase() + where(c).slice(1), sub: c.size > 0 ? c.title + ' · ' + size(c.size).replace('.0 ', ' ') : c.title, why: c.why || null,
+        label: where(c).charAt(0).toUpperCase() + where(c).slice(1),
+        // The one playing says what it plays as.
+        sub: c.chosen && n.optimised && n.label ? n.label : c.size > 0 ? c.title + ' · ' + size(c.size).replace('.0 ', ' ') : c.title, why: c.why || null,
         icon: c.kind === 'phone' || (c.here && !n.mac) ? 'phone' : 'mac', on: !!c.chosen, run: () => pick(c),
       }))},
     ] : quality ? [] : [{note: 'It is the only copy of the song.'}]),
@@ -280,6 +281,7 @@ const fileSays = n => (n.stream && n.stream.file) || (n.optimised ? '' : n.label
 
 /// What plays, in a few words: "Opus 192", "Original · FLAC".
 function qualitySays(n) {
+  if (n.stream && n.stream.into) return n.stream.into;
   const what = (n.optimised && n.label) || fileSays(n);
   if (n.optimised) return what || 'A smaller copy';
   return (streamed(n) ? 'Original' + (what ? ' · ' : '') : '') + what || 'This song';
@@ -302,7 +304,7 @@ async function streamSmaller(b) {
 /// the copy is isn't known. While the song is on its way a light fills it
 /// from the left, by how much came. Any other wait is a light passing over. When
 /// the same song turns from the original into a smaller copy, or back ([word]), one
-/// sweep brings the new name. The words are in the menu.
+/// sweep passes over the new name. The words are in the menu.
 function paintMaking(qb, n, making, waits, word) {
   const was = qb._shown;
   qb.classList.toggle('making', making);
@@ -310,9 +312,9 @@ function paintMaking(qb, n, making, waits, word) {
   qb.classList.toggle('arrives', got != null);
   if (got != null) qb.style.setProperty('--got', Math.round(got * 100) + '%');
   qb.classList.toggle('waits', waits && !making && got == null);
-  qb._shown = {path: n.path, word};
+  qb._shown = {path: n.path, word, making};
   if (making) { qb.classList.remove('made'); return; }
-  if (!was || was.path !== n.path || was.word === word || was.word === 'QUALITY') return;
+  if (!was || was.path !== n.path || (was.word === word && !was.making) || was.word === 'QUALITY') return;
   qb.classList.add('made');
   clearTimeout(qb._t);
   qb._t = setTimeout(() => qb.classList.remove('made'), 900);

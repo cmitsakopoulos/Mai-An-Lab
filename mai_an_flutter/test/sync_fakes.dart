@@ -37,6 +37,10 @@ class FakeMac {
   final pushErrors = <String, Object>{};
   final duplicates = <String>{};
   Map<String, Object?>? networkInfo;
+
+  /// Answers for its drives, and what was asked of them.
+  Map<String, Object?> Function(Map<String, Object?> body)? drives;
+  final driveAsks = <Map<String, Object?>>[];
   int pings = 0;
 
   /// The addresses pinged, in order; how long each takes to answer; and
@@ -103,6 +107,12 @@ class FakeCompanionClient extends CompanionClient {
 
   @override
   Future<Map<String, Object?>?> network() async => mac.networkInfo;
+
+  @override
+  Future<Map<String, Object?>> drives(Map<String, Object?> body) async {
+    mac.driveAsks.add(body);
+    return mac.drives!(body);
+  }
 
   void _reach() {
     if (!mac.reachable(host, port)) {

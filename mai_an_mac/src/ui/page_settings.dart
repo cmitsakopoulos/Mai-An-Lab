@@ -22,8 +22,10 @@ import {
   linked, SVCS, notify, hl, go, notice, agoMs, size, copyText,
 } from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
-import {confirmPrompt, choosePath, renderManifestForm, openSheet} from '/js/components.js';
-import {applyTheme, setTheme, share, ACCENT} from '/js/look.js';
+import {confirmPrompt, choosePath, renderManifestForm, openSheet, asSection} from '/js/components.js';
+import {applyTheme, setTheme} from '/js/look.js';
+import {shared, change, settle, dress, flash, marks, onAcross, acrossSig} from '/js/across.js';
+import {openSelect} from '/js/select.js';
 import {ACCENTS} from '/js/accents.js';
 import {factsNow} from '/js/pages/metadata.js';
 
@@ -33,17 +35,17 @@ const REPO = 'https://github.com/cmitsakopoulos/Mai-An-Lab';
 // the phone's Settings pages, in its order and words.
 const GROUPS = [
   ['sync', null, 'refresh', 'Devices & Sync', 'All your devices have the same library. Each keeps the files you want on it.', true],
+  ['playback', 'Listening', 'eq', 'Audio & DSP', 'How the music sounds.', false],
+  ['haptics', null, 'phone', 'Haptic Feedback', 'What the phone does in your hand.', true],
   ['library', 'Library', 'folder', 'Storage', 'Where the music files are.', true],
   ['metadata', null, 'disc', 'Metadata', 'The year, genre, cover and other details of your songs.', true],
   ['online', 'Services', 'globe', 'Soulseek', 'The login, the quality of downloads, and what you share.', true],
   ['jarvis', null, 'bot', 'AI Assistant (Jarvis)', 'The assistant, and other apps that may use your library.', true],
-  ['playback', 'Listening', 'eq', 'Audio & DSP', 'How the music sounds.', false],
-  ['haptics', null, 'phone', 'Haptic Feedback', 'What the phone does in your hand.', true],
-  ['look', 'App', 'hq', 'Appearance', 'Colours, and how the library opens.', true],
+  ['look', 'App', 'hq', 'Appearance', 'Colors, and how the library opens.', true],
   ['mac', null, 'mac', 'This computer', 'Notifications, starting up, and what runs in the background.', false],
   ['permissions', null, 'lock', 'Permissions', 'What the phone lets Mai An do.', true],
-  ['updates', null, 'up', 'Updates', 'New versions, here and on the phone.', true],
   ['advanced', null, 'wrench', 'Advanced', 'Backup, the connection, and repairs.', true],
+  ['updates', null, 'up', 'Updates', 'New versions, here and on the phone.', true],
   ['about', null, 'info', 'About', 'Versions and the project.', false],
 ];
 const TITLE = Object.fromEntries(GROUPS.map(g => [g[0], g[3]]));
@@ -57,22 +59,42 @@ const PAGE_OF = {
   companion: 'sync', storage: 'library', appearance: 'look', haptics: 'haptics', accounts: 'online',
   assistant: 'jarvis', metadata: 'metadata', updates: 'updates', permissions: 'permissions',
 };
-const groupOf = (f, sec) => PAGE_OF[sec.id] || (TITLE[f.group] ? f.group : ALIAS[f.group]) || 'advanced';
-// Rows sit in cards named for what they hold.
+// On another page than the rest of its section, as on the phone.
+const ROW_PAGE = {'appearance.show_jarvis': 'jarvis'};
+const groupOf = (f, sec) => ROW_PAGE[f.key] || PAGE_OF[sec.id] || (TITLE[f.group] ? f.group : ALIAS[f.group]) || 'advanced';
+// Rows sit in cards named for what they hold, the phone's cards in its order.
 const FAMILIES = [
-  [/^companion\.sync/, 'Songs it keeps'],
-  [/^companion\.(stream_|play_)/, 'Streaming'],
+  [/^assistant\.(llm_|research_|test_)|^appearance\.show_jarvis$/, 'Jarvis'],
+  [/^assistant\.(gemini_|load_models)/, 'Gemini connection'], [/^assistant\.ollama_/, 'Local server (Ollama / LM Studio)'],
+  [/^assistant\.personality_/, 'Instructions'],
+  [/^companion\.sync/, 'Songs'],
+  [/^companion\.stream_/, 'Streaming'],
   [/^companion\./, 'Stay reachable'],
   [/^storage\./, 'Folders'],
   [/^appearance\.(glass_opacity|pill_style|accent_color)$/, 'Glass & color'],
-  [/^(general\.|appearance\.show_)/, 'Pages'],
-  [/^landing\./, 'Search page'],
+  [/^(general\.(startup|library_sort)|appearance\.show_|landing\.)/, 'Pages'],
+  [/^haptics\.(haptic_feedback_enabled|strength)$/, 'Haptic Feedback'], [/^haptics\./, 'Feel per action'],
   [/^soulseek\./, 'Soulseek'],
-  [/^assistant\.(gemini_|load_models)/, 'Gemini'], [/^assistant\.ollama_/, 'Ollama'],
 ];
-const familyOf = (f, sec) => sec.id === 'appearance' || !/^general\./.test(f.key) ? (FAMILIES.find(([re]) => re.test(f.key)) || [0, sec.title])[1] : sec.title;
+const familyOf = (f, sec) => (FAMILIES.find(([re]) => re.test(f.key)) || [0, sec.title])[1];
+const familyAt = t => FAMILIES.findIndex(x => x[1] === t);
+// Switches the phone keeps behind one row.
+const FOLDS = [
+  [/^appearance\.show_/, {key: 'library_views', label: 'Library views', icon: 'list'}],
+  [/^landing\./, {key: 'search_landing', label: 'Search before you type', icon: 'search'}],
+];
+const folded = fields => {
+  const out = [];
+  for (const f of fields) {
+    const fold = (FOLDS.find(([re]) => f.type === 'bool' && f.key !== 'appearance.show_jarvis' && re.test(f.key)) || [])[1];
+    const at = fold && out.find(x => x.key === fold.key);
+    if (at) at.rows.push(f); else out.push(fold ? {...fold, rows: [f]} : f);
+  }
+  return out;
+};
 
 // The phone's rows that are the household's logins, shown in the Logins card.
+const KEEP_KEYS = new Set(['companion.sync', 'companion.sync_quality']);
 const LOGIN_KEYS = new Set([
   'soulseek.username', 'soulseek.password',
 ]);
@@ -105,22 +127,19 @@ function renderLogins(s) {
   if (loginEditing && box.contains(document.activeElement)) return;
   loginsSig = sig;
   if (!s.providers || !L) {
-    fill('loginsRight', null);
     fill(box, el('div', {class: 'small mute'}, !s.providers
       ? 'This computer has no VPN check, so it keeps no logins.'
       : 'Logins show once the library is open.'));
     return;
   }
-  const n = Object.keys(LOGIN_FORMS).filter(k => L[k] && L[k].set).length;
-  fill('loginsRight', badge(n ? 'Set' : 'Not set', n ? 'ok' : ''));
   fill(box, ...Object.entries(LOGIN_FORMS).map(([src, form], i) => {
     const st = L[src] || {};
     if (loginEditing !== src) {
-      return el('div', {class: 'opt', style: i ? '' : 'border-top:0'},
+      return el('div', {class: 'opt'}, el('div', {class: 'thumb acc'}, icon('user')),
         el('div', {}, el('div', {class: 't'}, form.title), el('div', {class: 'x'}, loginLine(st))),
         el('div', {class: 'btns'},
-          btn(st.set ? 'Change…' : 'Add…', () => { loginEditing = src; renderLogins(app.S); }, '', st.set ? null : 'plus'),
-          st.set ? btn('Remove…', () => removeLogin(src, form.title), 'danger', 'trash') : null));
+          btn(st.set ? 'Change…' : 'Add…', () => { loginEditing = src; renderLogins(app.S); }, 'ghost'),
+          st.set ? btn('Remove…', () => removeLogin(src, form.title), 'ghost danger') : null));
     }
     const inputs = {};
     const rows = form.fields.map(([k, label, type]) => {
@@ -165,12 +184,12 @@ function renderSharing(s) {
   const sig = JSON.stringify([st.available, st.unavailable, st.shareFolder, st.shareFiles, st.shareScanning, st.shareMissing, Math.floor((st.shareScannedAtMs || 0) / 60000)]);
   if (sig === sharingSig) return;
   sharingSig = sig;
-  if (!st.available) { fill(box, el('div', {class: 'small mute'}, st.unavailable || 'Soulseek does not run on this computer.')); return; }
+  if (!st.available) { fill(box, el('div', {class: 'lf-note'}, st.unavailable || 'Soulseek does not run on this computer.')); return; }
   fill(box,
-    el('div', {class: 'opt', style: 'border-top:0'},
+    el('div', {class: 'opt'}, el('div', {class: 'thumb acc'}, icon('folder')),
       el('div', {}, el('div', {class: 't'}, 'Shared folder'), el('div', {class: 'x'}, st.shareFolder)),
-      el('div', {class: 'btns'}, btn('Change…', chooseShare))),
-    el('div', {class: 'opt'},
+      el('div', {class: 'btns'}, btn('Change…', chooseShare, 'ghost'))),
+    el('div', {class: 'opt'}, el('div', {class: 'thumb acc'}, icon('refresh')),
       el('div', {}, el('div', {class: 't'}, st.shareScanning ? 'Reading the folder…' : st.shareMissing ? 'The folder isn’t there now. Is its drive connected?' : st.shareFiles == null ? 'Not read yet' : sharedText(st.shareFiles) + (st.shareScannedAtMs ? ' · read ' + new Date(st.shareScannedAtMs).toLocaleString([], {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}) : '')),
         el('div', {class: 'x'}, 'Other Soulseek users can download what is in this folder, and nothing else. Share only music you are allowed to. Downloads need a shared folder.')),
       el('div', {class: 'btns'}, btn('Rescan', async () => {
@@ -213,6 +232,35 @@ const sections = {}; // page id → {sec, cards, link}
 const terms = () => query.trim().toLowerCase().split(/\s+/).filter(Boolean);
 const matches = (hay, ts) => ts.every(t => hay.includes(t));
 
+// Phone fields rendered directly inside the Phone device's fold in Devices.
+const DEVICE_PHONE_KEYS = /^companion\.(stream_|reachable_|stay_reachable$)/;
+const cleanPhoneLabel = f => ({
+  ...f,
+  label: String(f.label || '').replace(/^(Library view|Search landing|Soulseek|Stay reachable)(: | (?=[a-z]))/, '').replace(/^./, c => c.toUpperCase()),
+});
+
+function phoneDeviceControls(s) {
+  const can = rpcCan(s, 'settings.manifest');
+  if (!can || !manifest) return null;
+  const streaming = [], reachable = [];
+  for (const sec of (manifest.sections || [])) {
+    for (const f of (sec.fields || [])) {
+      if (/^companion\.stream_/.test(f.key)) streaming.push(cleanPhoneLabel(f));
+      else if (/^companion\.(reachable_|stay_reachable$)/.test(f.key)) reachable.push(cleanPhoneLabel(f));
+    }
+  }
+  if (!streaming.length && !reachable.length) return null;
+  const busy = [...busyKeys].filter(k => DEVICE_PHONE_KEYS.test(k));
+  return {
+    streaming,
+    reachable,
+    busyKeys,
+    onAction: runPhoneAction,
+    onChange: setPhone,
+    sig: JSON.stringify([streaming, reachable, busy]),
+  };
+}
+
 export function renderSettings(s) {
   const can = rpcCan(s, 'settings.manifest');
   if (can && !wasLive) { manifest = null; loadError = null; }
@@ -220,17 +268,16 @@ export function renderSettings(s) {
   // Read again now and then, for what was changed on the phone meanwhile.
   const stale = Date.now() - manifestAt > 45000 && !busyKeys.size && !document.hidden;
   if (can && !loading && !loadError && (!manifest || stale)) loadManifest(!!manifest);
-  renderMacBlocks(s);
+  const searching = query.trim().length > 0;
+  const on = g => searching || current === g;
+  renderMacBlocks(s, on);
   renderShared(s);
-  renderLogins(s);
-  renderSharing(s);
-  renderLibraryFiles(s); // folders and drives (To review is in Library)
-  renderMcp(s);
-  renderPageAccess(s);
-  renderMusicApps(s);
-  renderHousehold(s);
-  renderHealth(s);
-  renderBackup(s);
+  if (on('online')) { renderLogins(s); renderSharing(s); }
+  if (on('library')) renderLibraryFiles(s);
+  if (on('jarvis')) renderMcp(s);
+  if (on('mac')) { renderPageAccess(s); renderMusicApps(s); }
+  if (on('sync')) { renderHousehold(s, phoneDeviceControls(s)); renderHealth(s); }
+  if (on('advanced')) renderBackup(s);
   if (current === 'metadata' && !query) renderFacts();
   if (app.sub !== lastSub) { lastSub = app.sub; pendingSub = app.sub || ''; }
   draw();
@@ -251,6 +298,7 @@ async function loadManifest(silent = false) {
   } finally {
     manifestAt = Date.now();
     loading = false;
+    if (app.S && (query.trim().length > 0 || current === 'sync')) renderHousehold(app.S, phoneDeviceControls(app.S));
     draw();
   }
 }
@@ -285,6 +333,8 @@ function draw() {
   const S = app.S, can = rpcCan(S, 'settings.manifest'), name = phoneName(S);
   if (pendingSub) {
     const g = pageOf(pendingSub);
+    // The equalizer is a page of its own.
+    if (g === 'playback') { pendingSub = ''; go('audio'); return; }
     if (g) { current = g; if (query) { query = ''; $('setQ').value = ''; } }
   }
   const ts = terms();
@@ -300,14 +350,20 @@ function draw() {
       const f = f0.key === 'assistant.gemini_model' && geminiModels ? {...f0, type: 'enum', options: geminiModels} : f0;
       // The same on all devices: said once, with this computer's.
       if (f.shared || LOGIN_KEYS.has(f.key)) continue;
+      // Its card says these.
+      if (KEEP_KEYS.has(f.key) && rpcCan(S, 'keep.drive')) continue;
       const g = groupOf(f, sec);
+      // Streaming & Stay reachable live inside the Phone device's fold in Devices.
+      if (g === 'sync' && !ts.length && DEVICE_PHONE_KEYS.test(f.key)) continue;
       if (ts.length && !matches([f.label, f.help, f.key, sec.title, TITLE[g], ...(f.keywords || [])].join(' ').toLowerCase(), ts)) continue;
       const fam = familyOf(f, sec);
-      ((byGroup[g] = byGroup[g] || {})[fam] = byGroup[g][fam] || {title: fam, fields: []}).fields.push(
-        // Its card says it already.
-        {...f, label: String(f.label || '').replace(/^(Library view|Search landing|Soulseek|Stay reachable)(: | (?=[a-z]))/, '').replace(/^./, c => c.toUpperCase())});
+      ((byGroup[g] = byGroup[g] || {})[fam] = byGroup[g][fam] || {title: fam, fields: []}).fields.push(cleanPhoneLabel(f));
     }
   }
+
+  // Only the AI in use shows how it connects, as on the phone.
+  const ai = Object.values(byGroup.jarvis || {}).flatMap(c => c.fields).find(f => f.key === 'assistant.llm_provider');
+  const otherAi = !ai ? null : ai.value === 'gemini' ? 'Local server (Ollama / LM Studio)' : 'Gemini connection';
 
   // What every page not shown had goes back first.
   let any = false;
@@ -322,21 +378,27 @@ function draw() {
     for (const b of blocks.filter(b => b.dataset.group === g)) {
       const ok = wanted && (!b.dataset.needs || rpcCan(S, b.dataset.needs)) &&
         (!ts.length || matches((b.dataset.keywords + ' ' + TITLE[g] + ' ' + b.textContent).toLowerCase(), ts));
-      if (!ok) { home.append(b); continue; }
+      if (!ok) { if (b.parentElement !== home) home.append(b); continue; }
       const h2 = b.querySelector('.head h2');
-      if (h2) { h2.dataset.t = h2.dataset.t || h2.textContent; h2.replaceChildren(...hl(h2.dataset.t, ts)); }
+      if (h2) {
+        h2.dataset.t = h2.dataset.t || h2.textContent;
+        if (ts.length) h2.replaceChildren(...hl(h2.dataset.t, ts));
+        else if (h2.textContent !== h2.dataset.t || h2.childElementCount) h2.textContent = h2.dataset.t;
+      }
       (b.dataset.of === 'phone' ? theirs : mine).push(b);
       rows++;
     }
-    const cardsOf = wanted ? Object.values(byGroup[g] || {}) : [];
-    for (const {title, fields} of cardsOf.reverse()) {
+    const cardsOf = (wanted ? Object.values(byGroup[g] || {}) : []).filter(c => ts.length || otherAi === null || c.title !== otherAi);
+    // Jarvis itself, then where it shows.
+    for (const {fields} of cardsOf) fields.sort((a, b) => (a.key === 'appearance.show_jarvis') - (b.key === 'appearance.show_jarvis'));
+    for (const {title, fields} of cardsOf.sort((a, b) => familyAt(b.title) - familyAt(a.title))) {
       const shown = showAdvanced || ts.length ? fields : fields.filter(f => !f.advanced);
       const hidden = fields.length - shown.length;
       rows += fields.length;
       theirs.unshift(renderManifestForm([{
         // One card needs no name: the page has it.
         title: cardsOf.length > 1 && title !== TITLE[g] ? title : null,
-        fields: shown,
+        fields: folded(shown),
         footer: hidden ? el('button', {class: 'set-more', onclick: () => { showAdvanced = true; draw(); }}, 'Show ' + hidden + ' more') :
           fields.some(f => f.advanced) && !ts.length ? el('button', {class: 'set-more', onclick: () => { showAdvanced = false; draw(); }}, 'Show fewer') : null,
       }], {
@@ -348,10 +410,12 @@ function draw() {
     const parts = [...mine];
     if (theirs.length && can && manifest) parts.push(el('div', {class: 'set-on'}, icon('phone'), 'On ' + name), ...theirs);
     else {
-      for (const b of theirs) home.append(b);
-      if (wanted && !ts.length && PHONE_HAS.has(g) && name) parts.push(phoneAway(S, can, name));
+      for (const b of theirs) if (b.parentElement !== home) home.append(b);
+      if (wanted && !ts.length && PHONE_HAS.has(g) && g !== 'sync' && name) parts.push(phoneAway(S, can, name));
     }
-    cards.replaceChildren(...parts.filter(Boolean));
+    const filtered = parts.filter(Boolean);
+    const sameNodes = cards.children.length === filtered.length && filtered.every((n, i) => cards.children[i] === n);
+    if (!sameNodes) cards.replaceChildren(...filtered);
     sec.hidden = !wanted || !parts.length;
     link.classList.toggle('on', !ts.length && g === current);
     if (!ts.length && g === current) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
@@ -379,6 +443,8 @@ async function setPhone(key, value, field) {
     const res = await rpcCall('settings.set', {key, value, baseRev: manifest.rev}, {timeoutMs: 10000});
     manifest.rev = res.rev;
     updateLocalField(key, field.type === 'secret' ? {isSet: !!res.isSet} : {value: res.value});
+    // It decides which rows are under it.
+    if (key === 'companion.stream_songs') await loadManifest(true);
     notify(field.type === 'secret'
       ? (res.isSet ? field.label + ' updated on the phone' : field.label + ' cleared on the phone')
       : 'Saved on the phone');
@@ -393,6 +459,7 @@ async function setPhone(key, value, field) {
     return false;
   } finally {
     busyKeys.delete(key);
+    if (app.S && (query.trim().length > 0 || current === 'sync')) renderHousehold(app.S, phoneDeviceControls(app.S));
     draw();
   }
 }
@@ -412,6 +479,7 @@ async function runPhoneAction(key, field) {
     notify(e.message || 'The phone could not do that', {kind: 'problem'});
   } finally {
     busyKeys.delete(key);
+    if (app.S && (query.trim().length > 0 || current === 'sync')) renderHousehold(app.S, phoneDeviceControls(app.S));
     draw();
   }
 }
@@ -427,9 +495,16 @@ function resolvePending() {
   if (!t && (loading || (!manifest && !loadError && app.S && rpcCan(app.S, 'settings.manifest')))) return;
   pendingSub = '';
   if (!t || t.closest('[hidden]')) return;
-  // A row that opens: what was asked for is in it.
-  const row = t.closest('details') || (t.children.length === 1 && t.querySelector(':scope>details'));
-  if (row) row.open = true;
+  // Open every enclosing fold so nested settings (e.g. inside a Phone device) are visible.
+  let cur = t;
+  while (cur) {
+    const det = cur.closest('details');
+    if (!det) break;
+    det.open = true;
+    cur = det.parentElement;
+  }
+  const inner = t.children.length === 1 && t.querySelector(':scope>details');
+  if (inner) inner.open = true;
   const show = () => { if (t.isConnected && document.body.dataset.page === 'settings') t.scrollIntoView({block: 'nearest', behavior: 'smooth'}); };
   setTimeout(() => {
     show();
@@ -439,6 +514,7 @@ function resolvePending() {
 }
 
 function openPage(g) {
+  settle();
   query = ''; $('setQ').value = '';
   current = lastSub = app.sub = g;
   history.replaceState(null, '', '#settings/' + g);
@@ -456,25 +532,31 @@ function renderShared(s) {
   $('phoneAppSay').textContent = app.live && app.live.app_version ? app.live.name + ' has v' + versionOf(app.live.app_version).slice(1) + '.' : 'This computer can send your phone a new version.';
   $('aboutPhone').hidden = !(app.live && app.live.app_version);
   if (app.live && app.live.app_version) { $('aboutPhoneT').textContent = app.live.name; $('aboutPhoneV').textContent = versionOf(app.live.app_version); }
-  const sig = JSON.stringify(h);
-  if (!h || sig === sharedSig) return;
+  if (!h) return;
+  const sig = JSON.stringify(h) + acrossSig();
+  if (sig === sharedSig) return;
   sharedSig = sig;
-  const pick = (id, key, options, initial) => {
-    const now = h[key] ?? initial;
-    fill(id, ...options.map(([v, label]) => el('option', {value: v, selected: v === now}, label)));
-    $(id).onchange = async e => { if (!await share(key, e.target.value)) { sharedSig = ''; renderShared(app.S); } };
+  const row = id => $(id).closest('.opt');
+  const pick = (id, key, options) => {
+    const now = shared(key), at = $(id), word = v => (options.find(o => o[0] === v) || [])[1] || v;
+    fill(at, ...options.map(([v, label]) => el('option', {value: v, selected: v === now}, label)));
+    at.onchange = e => change(key, e.target.value);
+    at._marks = v => marks(key, x => x === v, true);
+    dress(row(id), key, {words: word, show: () => openSelect(at)});
   };
-  pick('shSort', 'library_sort', SORT_BY, 'date');
-  pick('shQuality', 'default_quality', QUALITY, '');
-  fill('shFormat', formatCard({label: 'Default format', value: h.smaller_format || DEFAULT_FORMAT, offers: FORMATS.filter(f => f.kbps).map(f => f.wire),
-    onPick: v => share('smaller_format', v)}));
-  const now = h.accent || ACCENT, own = !ACCENTS.some(a => a[1] === now);
-  const choose = async hex => { await share('accent', hex); renderShared(app.S); };
-  const colour = el('input', {type: 'color', value: now.toLowerCase(), 'aria-label': 'Another colour'});
-  colour.addEventListener('change', () => choose(colour.value.toUpperCase()));
-  fill('shAccent', ...ACCENTS.map(([name, hex]) => el('button', {type: 'button', class: 'acc-dot' + (hex === now ? ' on' : ''), role: 'radio', 'aria-checked': String(hex === now), title: name, 'aria-label': name, style: '--dot:' + hex, onclick: () => choose(hex)})),
-    el('span', {class: 'acc-dot own' + (own ? ' on' : ''), title: 'Another colour', style: '--dot:' + now}, colour));
+  pick('shSort', 'library_sort', SORT_BY);
+  pick('shQuality', 'default_quality', QUALITY);
+  fill('shFormat', formatCard({label: 'Default format', value: shared('smaller_format'), offers: FORMATS.filter(f => f.kbps).map(f => f.wire),
+    marks: is => marks('smaller_format', is), onPick: v => change('smaller_format', v)}));
+  dress(row('shFormat'), 'smaller_format', {words: v => (FORMATS.find(f => f.wire === v) || {label: v}).label, show: flash});
+  const now = shared('accent'), named = hex => ACCENTS.find(a => a[1] === hex), own = !named(now);
+  const colour = el('input', {type: 'color', value: now.toLowerCase(), 'aria-label': 'Another color'});
+  colour.addEventListener('change', () => change('accent', colour.value.toUpperCase()));
+  fill('shAccent', ...ACCENTS.map(([name, hex]) => el('button', {type: 'button', class: 'acc-dot' + (hex === now ? ' on' : ''), role: 'radio', 'aria-checked': String(hex === now), title: name, 'aria-label': name, style: '--dot:' + hex, onclick: () => change('accent', hex)}, marks('accent', x => x === hex))),
+    el('span', {class: 'acc-dot own' + (own ? ' on' : ''), title: 'Another color', style: '--dot:' + now}, colour, marks('accent', x => !named(x))));
+  dress(row('shAccent'), 'accent', {words: v => (named(v) || [v])[0], show: flash});
 }
+onAcross(() => { if (app.S) renderSettings(app.S); });
 const versionOf = v => 'Version ' + v.replace('+', ' (') + (v.includes('+') ? ')' : '');
 
 // ── Filling in what songs lack: its switch, and what it does now ──
@@ -491,12 +573,16 @@ async function renderFacts(body) {
 
 // ── This Mac's blocks: filled in place on every state push ──
 // This Companion's own updates from GitHub (4.3).
-let cuSig = '';
+let cuSig = '', cuRightSig = '', svcRightSig = '', pairSig = '', remoteRightSig = '';
 function renderCompanionUpdate(s) {
   const u = s.companion_update;
   if (!u) return;
   sw('cuAuto', u.auto);
-  fill('cuRight', u.available ? badge(u.latest + ' is out', 'ok') : u.latest ? badge('Up to date') : null);
+  const rSig = u.available ? 'out:' + u.latest : u.latest ? 'ok' : '';
+  if (rSig !== cuRightSig) {
+    cuRightSig = rSig;
+    fill('cuRight', u.available ? badge(u.latest + ' is out', 'ok') : u.latest ? badge('Up to date') : null);
+  }
   const checked = u.checked_at ? 'Last checked ' + agoMs(Date.parse(u.checked_at)) : 'Not checked yet';
   // Rebuilt only when something changed, so "What's new" stays open.
   const sig = JSON.stringify([u, Math.floor(Date.now() / 60000)]);
@@ -532,52 +618,65 @@ function renderCompanionUpdate(s) {
   if (u.checking || busy) $('cuBody').querySelectorAll('button').forEach(b => { if (b.textContent.startsWith('Check')) b.disabled = true; });
 }
 
-function renderMacBlocks(s) {
-  const box = $('svcs'); let on = 0;
-  SVCS.forEach(([id, title, desc, status]) => {
-    const v = !!s.services[id]; if (v) on++;
-    let tile = box.querySelector('[data-svc="' + id + '"]');
-    if (!tile) {
-      tile = el('label', {class: 'svc', 'data-svc': id, id: 'set-mac.' + id},
-        el('div', {class: 'd'}, el('div', {class: 't'}, title), el('div', {class: 'x'}, desc), el('div', {class: 's'}, el('span', {class: 'dot'}), el('span', {}))),
-        el('span', {class: 'switch'}, el('input', {type: 'checkbox', onchange: e => setService(id, e.target)}), el('span', {})));
-      box.append(tile);
+function renderMacBlocks(s, on = () => true) {
+  if (on('mac')) {
+    const box = $('svcs'); let onCount = 0;
+    SVCS.forEach(([id, title, desc, status]) => {
+      const v = !!s.services[id]; if (v) onCount++;
+      let tile = box.querySelector('[data-svc="' + id + '"]');
+      if (!tile) {
+        tile = el('label', {class: 'svc', 'data-svc': id, id: 'set-mac.' + id},
+          el('div', {class: 'd'}, el('div', {class: 't'}, title), el('div', {class: 'x'}, desc), el('div', {class: 's'}, el('span', {class: 'dot'}), el('span', {}))),
+          el('span', {class: 'switch'}, el('input', {type: 'checkbox', onchange: e => setService(id, e.target)}), el('span', {})));
+        box.append(tile);
+      }
+      const input = tile.querySelector('input');
+      if (document.activeElement !== input) input.checked = v;
+      const [cls, text] = status(s);
+      const st = tile.querySelector('.s');
+      if (st.className !== 's ' + cls) st.className = 's ' + cls;
+      if (st.lastChild.textContent !== text) st.lastChild.textContent = text;
+      tile.classList.toggle('dis', ((id === 'beacon' || id === 'usb') && !s.services.phone));
+    });
+    const sRight = onCount + '/' + SVCS.length;
+    if (sRight !== svcRightSig) { svcRightSig = sRight; fill('svcRight', badge(onCount + ' of ' + SVCS.length + ' on')); }
+    // A server: nobody sees notifications there, and "login" means the
+    // service that starts with the computer.
+    $('notifyRow').hidden = !!s.headless;
+    // A container starts with its host's Docker, not on its own.
+    $('loginRow').hidden = !!s.container;
+    $('loginT').textContent = s.headless || s.role === 'server' ? 'Start with the computer' : 'Open at login';
+    $('loginX').textContent = s.headless || s.role === 'server' ? 'Runs as a service, so the phone finds it after a restart.' : 'Start in the background when you log in to this computer.';
+    sw('notify', s.notify); sw('login', s.login_item);
+  }
+  if (on('updates')) renderCompanionUpdate(s);
+  if (on('sync')) {
+    const pSig = JSON.stringify([!!s.services.phone, s.pin, s.ips, s.port, s.name, s.remote && s.remote.id, s.remote && s.remote.relay]);
+    if (pSig !== pairSig) {
+      pairSig = pSig;
+      const addr = s.ips.length ? s.ips.map(i => i + ':' + s.port).join('  ·  ') : 'no network';
+      fill('pairCard', !s.services.phone ? el('div', {class: 'notice warn', style: 'margin-bottom:10px'}, 'Phone connection is off, so nothing can pair. Turn it on in This computer.') : null,
+        el('div', {class: 'small mute'}, 'On the phone: ' + PAIR_BY_PIN + ', then this PIN:'),
+        el('div', {class: 'pinbox'}, String(s.pin).split('').map(d => el('span', {}, d))),
+        el('div', {class: 'small mute', style: 'margin:8px 0 12px'}, 'By hand: ', el('span', {class: 'mono'}, addr)),
+        el('div', {class: 'btns'}, btn('New PIN', () => post('/api/rotate-pin'), '', 'undo')), qrPair(s));
     }
-    const input = tile.querySelector('input');
-    if (document.activeElement !== input) input.checked = v;
-    const [cls, text] = status(s);
-    const st = tile.querySelector('.s'); st.className = 's ' + cls; st.lastChild.textContent = text;
-    tile.classList.toggle('dis', ((id === 'beacon' || id === 'usb') && !s.services.phone));
-  });
-  fill('svcRight', badge(on + ' of ' + SVCS.length + ' on'));
-  // A server: nobody sees notifications there, and "login" means the
-  // service that starts with the computer.
-  $('notifyRow').hidden = !!s.headless;
-  // A container starts with its host's Docker, not on its own.
-  $('loginRow').hidden = !!s.container;
-  $('loginT').textContent = s.headless || s.role === 'server' ? 'Start with the computer' : 'Open at login';
-  $('loginX').textContent = s.headless || s.role === 'server' ? 'Runs as a service, so the phone finds it after a restart.' : 'Start in the background when you log in to this computer.';
-  sw('notify', s.notify); sw('login', s.login_item);
-  renderCompanionUpdate(s);
-  const addr = s.ips.length ? s.ips.map(i => i + ':' + s.port).join('  ·  ') : 'no network';
-  fill('pairCard', !s.services.phone ? el('div', {class: 'notice warn', style: 'margin-bottom:10px'}, 'Phone connection is off, so nothing can pair. Turn it on in This computer.') : null,
-    el('div', {class: 'small mute'}, 'On the phone: ' + PAIR_BY_PIN + ', then this PIN:'),
-    el('div', {class: 'pinbox'}, String(s.pin).split('').map(d => el('span', {}, d))),
-    el('div', {class: 'small mute', style: 'margin:8px 0 12px'}, 'By hand: ', el('span', {class: 'mono'}, addr)),
-    el('div', {class: 'btns'}, btn('New PIN', () => post('/api/rotate-pin'), '', 'undo')), qrPair(s));
-  renderRemote(s);
-  if (!$('dangerCard').childElementCount) fill('dangerCard', el('div', {class: 'opt', style: 'border-top:0;padding-top:0'},
-    el('div', {}, el('div', {class: 'x'}, 'Nothing connects here until one device is paired again with the new PIN; your other devices then come back by themselves. To shut one out, use Forget under Devices or on the Hub.')),
-    btn('Unpair…', async () => {
-      const ok = await confirmPrompt({
-        title: 'Unpair every phone and computer?',
-        message: 'Pair one device again and the others come back by themselves. If you lost a device, forget it first, or it comes back too.',
-        confirm: 'Unpair',
-        cancel: 'Cancel',
-        danger: true,
-      });
-      if (ok) post('/api/unpair');
-    }, 'danger')));
+  }
+  if (on('advanced')) {
+    renderRemote(s);
+    if (!$('dangerCard').childElementCount) fill('dangerCard', el('div', {class: 'opt', style: 'border-top:0;padding-top:0'},
+      el('div', {}, el('div', {class: 'x'}, 'Nothing connects here until one device is paired again with the new PIN; your other devices then come back by themselves. To shut one out, use Forget under Devices or on the Hub.')),
+      btn('Unpair…', async () => {
+        const ok = await confirmPrompt({
+          title: 'Unpair every phone and computer?',
+          message: 'Pair one device again and the others come back by themselves. If you lost a device, forget it first, or it comes back too.',
+          confirm: 'Unpair',
+          cancel: 'Cancel',
+          danger: true,
+        });
+        if (ok) post('/api/unpair');
+      }, 'danger')));
+  }
 }
 
 async function openRawConfig() {
@@ -633,11 +732,16 @@ function renderRemote(s) {
   const live = app.live;
   const r = s.remote, card = $('remoteCard');
   if (!r || !r.available) {
-    relayUi = null; fill('remoteRight');
+    relayUi = null;
+    if (remoteRightSig !== 'na') { remoteRightSig = 'na'; fill('remoteRight'); }
     fill('remoteCard', el('div', {class: 'small mute'}, 'Not available in this build: libmaian_p2p is missing.'));
     return;
   }
-  fill('remoteRight', r.connected ? badge('Connected' + (r.path ? ' · ' + r.path : ''), 'ok') : r.phone ? badge('Phone paired') : badge('No phone yet'));
+  const rrSig = r.connected ? 'ok:' + (r.path || '') : r.phone ? 'p' : 'n';
+  if (rrSig !== remoteRightSig) {
+    remoteRightSig = rrSig;
+    fill('remoteRight', r.connected ? badge('Connected' + (r.path ? ' · ' + r.path : ''), 'ok') : r.phone ? badge('Phone paired') : badge('No phone yet'));
+  }
   if (!relayUi || !card.contains(relayUi.root)) {
     const using = el('dd', {class: 'ell'}), home = el('dd', {class: 'mono ell'}), phone = el('dd', {}), check = el('dd', {}), checkT = el('dt', {}, 'Relay check');
     const input = el('input', {type: 'text', placeholder: 'https://relay.example.com', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Relay address', style: 'flex:1;min-width:220px'});
@@ -766,13 +870,14 @@ export function initSettings() {
     if (t) setTheme(t.dataset.t);
   });
   blocks = [...document.querySelectorAll('[data-block]')];
+  blocks.forEach(asSection);
   // The rail and one section per page, built once.
   for (const [g, over, ic, title, desc] of GROUPS) {
     const cards = el('div', {class: 'set-cards'});
     const sec = el('section', {class: 'sec set-group', id: 'sec-' + g, hidden: true},
-      el('div', {class: 'sec-head'}, el('div', {}, el('h2', {}, title), el('p', {}, desc))), cards);
-    const link = el('a', {href: '#settings/' + g, onclick: e => { e.preventDefault(); openPage(g); }},
-      icon(ic), el('span', {}, title), el('span', {class: 'count num'}));
+      el('div', {class: 'sec-head'}, el('h2', {title: desc}, title)), cards);
+    const link = el('a', {href: '#settings/' + g, onclick: e => { e.preventDefault(); g === 'playback' ? go('audio') : openPage(g); }},
+      el('span', {class: 'rail-ic r-' + g}, icon(ic)), el('span', {}, title), el('span', {class: 'count num'}));
     sections[g] = {sec, cards, link};
     $('setGroups').append(sec);
     if (over) $('setRail').append(el('div', {class: 'rail-h'}, over));

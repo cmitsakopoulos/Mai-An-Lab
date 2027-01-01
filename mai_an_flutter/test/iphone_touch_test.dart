@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_lab/ui/slide_track.dart';
 import 'package:mai_an_lab/ui/sliding_segmented.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 
@@ -68,7 +69,7 @@ void main() {
           final pill = t.getRect(
             find
                 .descendant(
-                  of: find.byType(FractionallySizedBox),
+                  of: find.byKey(SlideTrack.pillKey),
                   matching: find.byType(DecoratedBox),
                 )
                 .first,

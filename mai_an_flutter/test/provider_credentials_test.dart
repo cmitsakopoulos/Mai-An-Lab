@@ -152,6 +152,34 @@ void main() {
     expect(clear, isNot(contains('fixture-deezer-arl')));
   });
 
+  test('the Gemini key is sealed, and in no raw text or backup', () async {
+    config.writeAsStringSync(
+      '[assistant]\ngemini_api_key = "fixture-gemini"\nllm_enabled = true\n',
+    );
+    final store = ConfigStore(
+      temp.path,
+      providerVault: ProviderConfigVault(
+        File('${temp.path}/provider_credentials.sealed'),
+        _FixtureVault(),
+      ),
+    );
+    // A backup made before the key was moved leaves it out as well.
+    expect(
+      splitProviderConfig(config.readAsStringSync()).config,
+      isNot(contains('fixture-gemini')),
+    );
+    String key(String text) => AppConfig.parse(text).assistant.geminiApiKey;
+    expect(key(await store.read()), 'fixture-gemini');
+    expect(config.readAsStringSync(), isNot(contains('fixture-gemini')));
+    // The raw editor saves a text without it: it stays.
+    await store.writeRaw('[assistant]\nllm_enabled = false\n');
+    expect(key(await store.read()), 'fixture-gemini');
+    await store.update({
+      'assistant': {'gemini_api_key': ''},
+    });
+    expect(key(await store.read()), isEmpty);
+  });
+
   test(
     'malformed legacy TOML is omitted instead of exported in the clear',
     () async {

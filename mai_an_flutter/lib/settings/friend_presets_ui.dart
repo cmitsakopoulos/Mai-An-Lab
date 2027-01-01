@@ -8,6 +8,7 @@ import '../core/notify.dart';
 import '../library/library_dialogs.dart' show confirmDelete;
 import '../sync/friends_phone.dart';
 import '../ui/frost.dart';
+import '../ui/slide_choice.dart';
 import '../ui/tokens.dart';
 import 'settings_page.dart' show Dim;
 
@@ -209,24 +210,19 @@ class _PresetsState extends State<_Presets> {
                 size: 13,
               ),
               const SizedBox(height: 10),
-              SegmentedButton<bool>(
-                segments: [
-                  ButtonSegment(
-                    value: false,
-                    label: Text(
-                      _in.isEmpty ? 'Received' : 'Received (${_in.length})',
-                    ),
+              SlideChoice<bool>(
+                options: [
+                  SlideOption(
+                    false,
+                    _in.isEmpty ? 'Received' : 'Received (${_in.length})',
                   ),
-                  ButtonSegment(
-                    value: true,
-                    label: Text(
-                      _out.isEmpty ? 'Sent' : 'Sent (${_out.length})',
-                    ),
+                  SlideOption(
+                    true,
+                    _out.isEmpty ? 'Sent' : 'Sent (${_out.length})',
                   ),
                 ],
-                selected: {_sent},
-                showSelectedIcon: false,
-                onSelectionChanged: (s) => setState(() => _sent = s.first),
+                value: _sent,
+                onChanged: (v) => setState(() => _sent = v),
               ),
               const SizedBox(height: 6),
               Flexible(

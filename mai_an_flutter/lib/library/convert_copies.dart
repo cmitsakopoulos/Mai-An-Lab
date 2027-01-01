@@ -18,10 +18,13 @@ import 'library_controller.dart';
 /// Replace a copy on the chosen device, keeping the original until its
 /// verified replacement is in the catalogue.
 class ConvertCopies {
-  ConvertCopies(this.library, this.say);
+  ConvertCopies(this.library, this.say, {this.fixed});
 
   final LibraryController library;
   final void Function(String) say;
+
+  /// Whether this phone is Immutable: files here keep their quality.
+  final bool Function()? fixed;
   bool _working = false;
 
   Future<void> show(
@@ -32,6 +35,10 @@ class ConvertCopies {
   }) async {
     final repo = library.repository;
     if (repo == null || !repo.writable || _working) return;
+    if (host == null && (fixed?.call() ?? false)) {
+      say('This phone is Immutable: files here keep their quality.');
+      return;
+    }
     final songs = <String, Track>{};
     for (final track in tracks) {
       final uid = track.songUid ?? await repo.songUidAt(track.path);

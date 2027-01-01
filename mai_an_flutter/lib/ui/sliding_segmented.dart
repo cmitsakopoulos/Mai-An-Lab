@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'frost.dart';
+import 'slide_track.dart';
 import 'tokens.dart';
 
 class Segment<T> {
@@ -31,7 +32,8 @@ class Segment<T> {
 }
 
 /// One capsule, equal-width segments, and a single pill that slides (and
-/// recolours) to the selected one. Shared by the Library view bar, the
+/// recolours) to the selected one, tapped or dragged there ([SlideTrack]).
+/// Shared by the Library view bar, the
 /// Search mode bar, and the floating bottom tab bar.
 class SlidingSegmented<T> extends StatelessWidget {
   const SlidingSegmented({
@@ -77,68 +79,44 @@ class SlidingSegmented<T> extends StatelessWidget {
     final tall = Theme.of(context).platform == TargetPlatform.iOS;
     final n = segments.length;
     final index = segments.indexWhere((s) => s.value == selected);
-    final shown = index >= 0 && n > 0;
-    final pillColor = shown ? segments[index].color ?? accent : accent;
-    final cells = Row(
-      children: [
-        for (final s in segments)
-          Expanded(
-            child: _Cell(
-              label: s.label,
-              icon: s.icon,
-              badge: s.badge,
-              active: s.value == selected,
-              color: s.color ?? accent,
-              fontSize: fontSize,
-              iconSize: iconSize,
-              hPad: hPad,
-              iconOnly: iconOnly,
-              inactive: inactiveInk,
-              onTap: () => onSelect(s.value),
-              onMenu: s.onMenu,
-            ),
-          ),
-      ],
+    return SlideTrack(
+      count: n,
+      index: index,
+      onSelect: (i) => onSelect(segments[i].value),
+      cell: (i, lit) {
+        final s = segments[i];
+        return _Cell(
+          label: s.label,
+          icon: s.icon,
+          badge: s.badge,
+          active: lit,
+          color: s.color ?? accent,
+          fontSize: fontSize,
+          iconSize: iconSize,
+          hPad: hPad,
+          iconOnly: iconOnly,
+          inactive: inactiveInk,
+          onTap: () => onSelect(s.value),
+          onMenu: s.onMenu,
+        );
+      },
+      pill: (lit, held) => SlidePill(
+        color: lit < 0 ? accent : segments[lit].color ?? accent,
+        held: held,
+      ),
+      frame: (pill, cells) => _frame(context, pill, cells, tall: tall),
     );
+  }
+
+  Widget _frame(
+    BuildContext context,
+    Widget pill,
+    Widget cells, {
+    required bool tall,
+  }) {
     final content = SizedBox(
       height: height - 6,
-      child: Stack(
-        children: [
-          AnimatedAlign(
-            duration: Tokens.motionBase,
-            curve: Tokens.curveIn,
-            alignment: Alignment(
-              n < 2 || !shown ? -1 : -1 + 2 * index / (n - 1),
-              0,
-            ),
-            child: FractionallySizedBox(
-              widthFactor: n == 0 ? 1 : 1 / n,
-              heightFactor: 1,
-              child: AnimatedOpacity(
-                duration: Tokens.motionFast,
-                opacity: shown ? 1 : 0,
-                child: TweenAnimationBuilder<Color?>(
-                  tween: ColorTween(end: pillColor),
-                  duration: Tokens.motionBase,
-                  builder: (context, c, _) => DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: c!.withValues(alpha: 0.22),
-                      border: Border.all(
-                        color: context.tones.tintEdge(c),
-                        width: Tokens.edgeWidth,
-                      ),
-                      borderRadius: BorderRadius.circular(
-                        Tokens.radiusPill - 3,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          if (!tall) cells,
-        ],
-      ),
+      child: Stack(fit: StackFit.expand, children: [pill, if (!tall) cells]),
     );
 
     final Widget capsule;
@@ -175,6 +153,31 @@ class SlidingSegmented<T> extends StatelessWidget {
       ],
     );
   }
+}
+
+/// The tinted pill under what is chosen, the same on every selector. A
+/// finger on it brightens it.
+class SlidePill extends StatelessWidget {
+  const SlidePill({super.key, required this.color, this.held = false});
+  final Color color;
+  final bool held;
+
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<Color?>(
+    tween: ColorTween(end: color),
+    duration: Tokens.motionBase,
+    builder: (context, c, _) => AnimatedContainer(
+      duration: Tokens.motionFast,
+      decoration: BoxDecoration(
+        color: c!.withValues(alpha: held ? 0.34 : 0.22),
+        border: Border.all(
+          color: context.tones.tintEdge(c),
+          width: Tokens.edgeWidth,
+        ),
+        borderRadius: BorderRadius.circular(Tokens.radiusPill - 3),
+      ),
+    ),
+  );
 }
 
 class _Cell extends StatelessWidget {

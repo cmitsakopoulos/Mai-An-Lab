@@ -8,6 +8,7 @@ final uiPageLibraryJs =
       for (final format in FormatProfile.conversionProfiles) {'wire': format.wire, 'label': format.shortLabel, 'subtitle': format.subtitle},
     ])};\n'
     r'''
+import {share} from '/js/across.js';
 import {coverArt, artistArt, mosaic, forgetCover} from '/js/covers.js';
 import {app} from '/js/state.js';
 import {
@@ -335,8 +336,17 @@ function startSort(s) {
   [LB.sort, LB.desc] = SHARED_SORT[want] || SHARED_SORT.date;
 }
 
+/// Keeps a sort picked here as one picked in Settings is, where it is one of
+/// those.
+function keepSort(v) {
+  const key = Object.keys(SHARED_SORT).find(k => SHARED_SORT[k][0] === v);
+  if (!key || key === LB.start) return;
+  LB.start = key;
+  share('library_sort', key);
+}
+
 function setSort(v, desc) {
-  if (LB.sort === v) LB.desc = !LB.desc; else { LB.sort = v; LB.desc = desc; }
+  if (LB.sort === v) LB.desc = !LB.desc; else { LB.sort = v; LB.desc = desc; keepSort(v); }
   LB.sel.clear();
   renderLibrary(app.S);
 }
@@ -391,7 +401,7 @@ function drawLib() {
     return el('th', {
       class: (cls || '') + (sortable ? ' sort' : '') + (on ? ' on' + (LB.desc ? ' desc' : '') : ''),
       'aria-sort': on ? (LB.desc ? 'descending' : 'ascending') : null,
-      onclick: sortable ? () => { if (LB.sort === key) LB.desc = !LB.desc; else { LB.sort = key; LB.desc = key === 'quality'; } renderLibrary(app.S); } : null,
+      onclick: sortable ? () => { if (LB.sort === key) LB.desc = !LB.desc; else { LB.sort = key; LB.desc = key === 'quality' || key === 'added'; keepSort(key); } renderLibrary(app.S); } : null,
     }, label);
   };
   const head = el('thead', {}, el('tr', {}, th('#', null, 'i'), th('Title', 'title'), th('Artist', 'artist'), th('Album', 'album'), th('Where', 'quality', 'wh'), th(byPlayed ? 'Played' : 'Added', byPlayed ? 'played' : 'added', 'w'), th('Time', 'time', 'd'), el('th', {class: 'x'})));
@@ -536,7 +546,7 @@ function drawSelbar() {
   for (const id of ['selNext', 'selLast']) { $(id).disabled = !!why; $(id).title = why || ''; }
   if ($('selPull')) {
     const L = (app.S && app.S.layout) || {};
-    $('selPull').title = L.mode === 'all' ? 'This computer mirrors every song: they come on their own' : 'Download the selected songs to this computer, from a device that has them, over Wi-Fi or the cable';
+    $('selPull').title = L.mode === 'all' ? 'This computer keeps every song: they come on their own' : 'Download the selected songs to this computer, from a device that has them, over Wi-Fi or the cable';
   }
   if ($('selDel')) {
     const canDel = rpcCan(app.S, 'library.delete_tracks');
@@ -549,21 +559,21 @@ function drawSelbar() {
 /// folders or drives, not only the phone's).
 const macHas = row => (row.w || []).some(c => c.k !== 'phone' && c.k !== 'computer');
 
-/// "Download to this computer" (5.0 D.3, 5.3 H4; it said Keep on for a
+/// "Download here" (5.0 D.3, 5.3 H4; it said Keep on for a
 /// while): marked songs come here on their own, from whichever device has
 /// them (the phone, another computer), over Wi-Fi or the cable. For songs
-/// that are here the same mark is "Always keep": Free up space leaves them.
+/// that are here the same mark is "Always keep": Clean up leaves them.
 function keepItem(paths, many) {
   const rows = paths.map(p => LB.rows.find(x => x.p === p)).filter(Boolean);
   const on = rows.length && rows.every(r => r.kp);
   const L = (app.S && app.S.layout) || {};
   if (rows.length && rows.every(macHas)) {
-    return {label: on ? 'Stop always keeping' : 'Always keep on this computer', icon: on ? 'undo' : 'pin',
-      title: 'Free up space leaves songs you always keep alone',
+    return {label: on ? 'Stop always keeping' : 'Always keep here', icon: on ? 'undo' : 'pin',
+      title: 'Clean up leaves songs you always keep alone',
       run: () => keepHere(paths, !on, many ? null : rows[0])};
   }
-  return {label: on ? 'Cancel download' : many ? 'Download ' + nTracks(rows.length) + ' to this computer' : 'Download to this computer', icon: on ? 'undo' : 'down',
-    title: L.mode === 'all' ? 'This computer mirrors every song: it comes on its own' : 'From a device that has it, over Wi-Fi or the cable',
+  return {label: on ? 'Cancel download' : many ? 'Download ' + nTracks(rows.length) + ' here' : 'Download here', icon: on ? 'undo' : 'down',
+    title: L.mode === 'all' ? 'This computer keeps every song: it comes on its own' : 'From a device that has it, over Wi-Fi or the cable',
     run: () => keepHere(paths, !on, many ? null : rows[0])};
 }
 
@@ -573,10 +583,10 @@ async function keepHere(paths, on, row) {
   if (!r._ok) return;
   const rows = row ? [row] : paths.map(p => LB.rows.find(x => x.p === p));
   const here = rows.length > 0 && rows.every(r => r && macHas(r));
-  notify(!on ? (here ? 'Free up space may remove ' + (paths.length === 1 ? 'it' : 'them') + ' now' : 'Download cancelled')
+  notify(!on ? (here ? 'Clean up may remove ' + (paths.length === 1 ? 'it' : 'them') + ' now' : 'Download cancelled')
     : r.mode === 'all' ? 'This computer keeps every song: it comes on its own'
-    : here ? 'Always kept: Free up space leaves ' + (paths.length === 1 ? 'it' : 'them') + ' alone'
-    : 'Downloading ' + nTracks(paths.length) + ' to this computer, over Wi-Fi or the cable');
+    : here ? 'Always kept: Clean up leaves ' + (paths.length === 1 ? 'it' : 'them') + ' alone'
+    : 'Downloading ' + nTracks(paths.length) + ' here, over Wi-Fi or the cable');
   libraryChanged();
 }
 
@@ -719,6 +729,7 @@ async function removeFromMac(paths, what) {
     message: (go.length === 1
       ? 'The file is deleted from this computer to free space; another device holds the very same file, and the song stays in your library.'
       : 'The files are deleted from this computer to free space; another device holds the very same file of each, and the songs stay in your library.')
+      + ((c.back || []).length ? '\n\n' + (go.length === 1 ? 'It' : 'Some') + ' will come back: ' + c.back.join(' and ') + (c.back.length === 1 ? ' keeps ' : ' keep ') + (go.length === 1 ? 'it' : 'them') + '. Settings → Devices & Sync changes that.' : '')
       + (kept.length ? '\n\n' + nTracks(kept.length) + (kept.length === 1 ? ' stays' : ' stay') + ' here. ' + whyKept(kept) + '\nTo be rid of ' + (kept.length === 1 ? 'it' : 'those') + ', delete ' + (kept.length === 1 ? 'it' : 'them') + ' from your library.' : ''),
     confirm: 'Remove',
     cancel: 'Cancel',
@@ -846,7 +857,7 @@ function rowMenu(b, i) {
       icon: 'folder',
       children: [
         keepItem(paths, many),
-        !many && t.al && L.mode !== 'all' ? {label: 'Download album “' + t.al + '” to this computer', icon: 'folder', title: 'Its songs come here from a device that has them, over Wi-Fi or the cable', run: () => keepAlbumHere(t.al, t.a)} : null,
+        !many && t.al && L.mode !== 'all' ? {label: 'Download album “' + t.al + '” here', icon: 'folder', title: 'Its songs come here from a device that has them, over Wi-Fi or the cable', run: () => keepAlbumHere(t.al, t.a)} : null,
         '-',
         hasMac && converts ? {label: 'Convert…', icon: 'file', run: () => convertCopies(b, paths)} : null,
         !many && t.al && converts ? {label: 'Convert album…', icon: 'disc', run: () => convertGroup(b, {album: t.al, artist: t.aa || t.a})} : null,

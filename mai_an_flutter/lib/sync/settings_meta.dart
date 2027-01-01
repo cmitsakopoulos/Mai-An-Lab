@@ -103,8 +103,8 @@ const kSettingMeta = <String, SettingMeta>{
   // Devices & Sync
   'companion.sync': SettingMeta(
     'sync',
-    keywords: ['automatic', 'mirror', 'independent', 'keep', 'storage'],
-    def: 'automatic',
+    keywords: ['mirror', 'independent', 'keep', 'storage'],
+    def: 'independent',
   ),
   'companion.sync_quality': SettingMeta(
     'sync',
@@ -125,11 +125,6 @@ const kSettingMeta = <String, SettingMeta>{
     'sync',
     keywords: ['stream', 'quality', 'metered', 'mobile data', 'opus', 'mp3'],
     def: 'opus_192k',
-  ),
-  'companion.play_originals': SettingMeta(
-    'sync',
-    keywords: ['original', 'lossless', 'flac', 'quality', 'server', 'mirror'],
-    def: false,
   ),
   'companion.reachable_timer': SettingMeta(
     'sync',

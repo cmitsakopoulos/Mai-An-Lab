@@ -143,6 +143,7 @@ object LinkWatch {
             } else null,
             "validated" to caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
             "metered" to !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
+            "captive_portal" to caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL),
             "iface" to lp?.interfaceName,
         )
     }

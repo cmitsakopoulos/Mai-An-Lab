@@ -137,8 +137,8 @@ const PAGES = {
           ? 'A server usually keeps every song, so the other devices can stream any of them from it. Pick what fits; Settings can change it later, and pick a smaller quality.'
           : 'Every device sees every song. Pick which files this computer holds; Settings can change it later, and pick a smaller quality.',
         el('div', {class: 'wl-choices', role: 'group', 'aria-label': 'Sync this computer'},
-          choice('mirror', 'Every song', 'New songs come here by themselves.'),
-          choice('independent', 'Songs I choose', 'What you add here and the songs you mark. The rest streams.')),
+          choice('mirror', 'Mirror', 'Holds every song. New ones come here by themselves.'),
+          choice('independent', 'Independent', 'Holds what you add here and the songs you mark. The rest streams.')),
         server ? el('div', {class: 'wl-note'}, 'Picking one opens the control page.') : null),
     };
   },

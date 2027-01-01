@@ -153,6 +153,30 @@ void main() {
     expect((f['stream']! as Map)['file'], 'FLAC 24/96');
   });
 
+  test('another quality is told at once, also while paused', () async {
+    final changes = ValueNotifier(0);
+    String? as;
+    p.playing = false;
+    share
+      ..streamsAs = (() => as)
+      ..streamChanges = changes
+      ..attach(sent.add);
+    sent.clear();
+    as = 'Opus 192';
+    changes.value++;
+    await settle();
+    expect(sent.single['label'], 'Opus 192');
+    as = null;
+    changes.value++;
+    await settle();
+    expect(sent.last.containsKey('label'), isFalse);
+    share.detach();
+    as = 'Opus 192';
+    changes.value++;
+    await settle();
+    expect(sent, hasLength(2));
+  });
+
   test('changes are debounced into one frame', () async {
     share.attach(sent.add);
     sent.clear();

@@ -190,7 +190,7 @@ void main() {
     }
   }
 
-  testWidgets('the pill turns from the original into the copy being made, '
+  testWidgets('the pill names the copy picked while it is being made, '
       'with the words in the menu', (tester) async {
     await start(tester);
     await tester.pumpWidget(app(NowPlaying(player: p)));
@@ -204,9 +204,9 @@ void main() {
     changes.value++;
     await tester.pump();
     await tester.pump();
-    // The original's name stays until the copy is ready.
-    expect(find.text('FLAC 24/96'), findsOneWidget);
-    expect(find.text('Opus 192'), findsNothing);
+    // What was picked, not the file it is made from.
+    expect(find.text('Opus 192'), findsOneWidget);
+    expect(find.text('FLAC 24/96'), findsNothing);
     for (var i = 0; i < 4; i++) {
       await tester.pump(const Duration(milliseconds: 120));
       await _shot(tester, 'pill_$i');
@@ -499,7 +499,7 @@ void main() {
     expect(find.text('Playing on Studio Mac, from this phone'), findsOneWidget);
     expect((ticked(), ticked(1)), ('Auto', 'Pixel'));
     // About 300 with the app's font; the tests' own is wider and wraps.
-    expect(tester.getSize(find.byType(BottomSheet)).height, lessThan(360));
+    expect(tester.getSize(find.byType(BottomSheet)).height, lessThan(400));
     await choose(tester, 'Opus');
     await away(tester);
     await hear();

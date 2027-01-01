@@ -253,6 +253,7 @@ impl Friends {
                 .address_lookup(DnsAddressLookup::n0_dns())
                 .relay_mode(RelayMode::Custom(RelayMap::from(u.clone()))),
         }
+        .crypto_provider(crate::pq_provider())
         .secret_key(secret)
         .alpns(vec![ALPN.to_vec()]);
         if relay_only {
@@ -459,6 +460,7 @@ impl Friends {
         let last_error = s.last_error.lock().unwrap().clone();
         json!({
             "id": self.endpoint.id().to_string(),
+            "pq": true,
             "relay": self.relay.as_ref().map(|u| u.to_string()),
             "relay_only": self.relay_only,
             "online": self.is_online(),

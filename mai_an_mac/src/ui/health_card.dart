@@ -17,7 +17,7 @@ export function renderHealth(s) {
   const page = document.body.dataset.page;
   if (document.hidden || !['home', 'hub', 'settings'].includes(page)) return;
   drawSync(s);
-  const now = [(s.live || {}).up, (s.household || {}).rev, (s.household || {}).busy, (s.backup || {}).rev, (s.library || {}).tracks, s.drive_away].join('|');
+  const now = [(s.live || {}).up, (s.household || {}).rev, (s.household || {}).busy, (s.backup || {}).rev, (s.library || {}).tracks, (s.places || []).some(p => !p.here)].join('|');
   if (!loading && (now !== key || Date.now() - at > 30000)) load(now);
 }
 
@@ -42,6 +42,15 @@ export function healthNeeds(i) {
   }
   if (!i.backup.at) add('warn', 'The library database has no backup', 'Playlists, plays and edits are only in it, not in the music files.', ['Set up', 'settings/backup']);
   else if (i.backup.failed) add('warn', 'The last backup failed', i.backup.failed, ['Backups', 'settings/backup']);
+  for (const e of (i.exceptions || [])) {
+    const from = e.drive_name || ((app.S && app.S.name) ? app.S.name + '’s own disk' : 'This computer’s own disk');
+    const detail = [
+      e.movable ? songs(e.movable) + ' can move to ' + e.source_name : null,
+      e.lossy_only ? songs(e.lossy_only) + ' lossy (' + e.source_name + ' takes lossless only)' : null,
+      !e.source_here ? e.source_name + ' isn’t connected' : null,
+    ].filter(Boolean).join(' · ') || 'Songs on this mirror that aren’t on ' + e.source_name + ' yet.';
+    add(e.movable ? 'warn' : 'info', songs(e.n) + ' on ' + from + ' not on ' + e.source_name, detail, ['Diagnostics', 'tools/diagnostics']);
+  }
   if (l.review) add('info', n(l.review, 'pair') + ' to look at', 'Songs that may be the same one. You decide.', ['Review', 'tools/review']);
   return out;
 }
@@ -173,6 +182,7 @@ function body(i) {
   ];
 }
 
+let healthSig = '', healthRightSig = '', stepsSig = '';
 function draw() {
   if (!info || !info.library) return;
   // Home shows only music, so a damaged library or an unplugged drive is
@@ -180,9 +190,22 @@ function draw() {
   app.libraryAlarm = info.drive_away || healthNeeds(info).some(x => x.level === 'bad');
   if (app.paintSettingsBadge) app.paintSettingsBadge();
   drawSync();
-  if (document.body.dataset.page === 'settings') stepsChanged();
+  const sSig = JSON.stringify((info.devices || []).map(d => [d.uid, d.behind, d.state, d.synced_at ? Math.floor(d.synced_at / 60000) : 0]));
+  if (sSig !== stepsSig) {
+    stepsSig = sSig;
+    if (document.body.dataset.page === 'settings') stepsChanged();
+  }
   if (!$('healthSetBody')) return;
-  fill('healthSetRight', badge(...healthSays(info)));
+  const says = healthSays(info);
+  const rSig = JSON.stringify(says);
+  if (rSig !== healthRightSig) {
+    healthRightSig = rSig;
+    fill('healthSetRight', badge(...says));
+  }
+  const expanded = !!$('set-health')?.open;
+  const hSig = JSON.stringify([info, open, expanded ? Math.floor(Date.now() / 60000) : 0]);
+  if (hSig === healthSig) return;
+  healthSig = hSig;
   fill('healthSetBody', ...body(info));
 }
 ''';

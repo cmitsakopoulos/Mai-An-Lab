@@ -310,7 +310,7 @@ class RemoteMaintenanceService {
       if (portable.credentials.isNotEmpty) {
         throw const RpcException(
           RpcException.badArgs,
-          'Use Authentication settings to change provider credentials',
+          'Logins and keys are changed in their own settings, not here',
         );
       }
       await config.saveText(portable.config);

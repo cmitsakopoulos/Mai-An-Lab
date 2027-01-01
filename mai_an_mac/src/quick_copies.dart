@@ -10,8 +10,8 @@ import 'lite_copies.dart';
 /// A small copy of every song of this computer, on its own disk (5.3):
 /// what plays while the drive with the music is unplugged or asleep. The
 /// drive then holds the lossless files, and is asked for them only when
-/// they are what is wanted. A song that is here only as an MP3 or AAC is
-/// copied as it is: it is small already, and is never converted.
+/// they are what is wanted. A song whose file is no larger than that anyway
+/// is copied as it is.
 ///
 /// They are made in the household's default format, one at a time, giving
 /// way to songs being played, and go once their song's file is gone from the
@@ -23,9 +23,8 @@ class QuickCopies {
     required this.dir,
     required this.here,
     required this.on,
-    this.turnOn,
+    this.turnOff,
     this.otherDisk,
-    this.server,
     required this.room,
     required this.away,
     FormatProfile Function()? format,
@@ -41,14 +40,13 @@ class QuickCopies {
   /// This computer's id in the catalogue.
   final String Function() here;
 
-  /// Whether they are wanted ([setting]). Null: never said, so a server
-  /// whose music is on another disk than its own starts them.
+  /// Whether they are wanted ([setting]): only where they were kept before
+  /// each drive had a rule of its own.
   final bool? Function() on;
-  final void Function()? turnOn;
+  final void Function()? turnOff;
 
   /// Whether some music here is on another disk than this computer's own.
   final bool Function()? otherDisk;
-  final bool Function()? server;
   final DiskRoom room;
 
   /// Whether location `id`'s drive is away.
@@ -118,7 +116,8 @@ class QuickCopies {
   /// Whether the copy of [c] is here as it is wanted now.
   bool _made(SongCopy c) => switch (of(c)) {
     null => false,
-    final q => q.as == null || q.as == format,
+    // As it is: only while nothing smaller is wanted.
+    final q => q.as == format || (q.as == null && !copyAbove(c, format)),
   };
 
   File _asIs(String key, String path) {
@@ -129,7 +128,7 @@ class QuickCopies {
 
   /// One file of each song here, the lossless one when there is one. Known
   /// by its hash, so one not hashed yet waits.
-  List<SongCopy> _wanted() {
+  List<SongCopy> wanted() {
     final me = here();
     final best = <int, SongCopy>{};
     for (final r in _cat.db.select(
@@ -162,10 +161,6 @@ class QuickCopies {
 
   Future<void> _round() async {
     offered = (otherDisk?.call() ?? false) || (offered && on() == true);
-    if (on() == null && offered && makes && (server?.call() ?? false)) {
-      turnOn?.call();
-      log?.call("Keeping a quick copy of each song on this computer's disk");
-    }
     if (on() != true) {
       // Only when they were turned off: a drive that is away says nothing.
       if (on() == false && dir.existsSync()) {
@@ -174,7 +169,7 @@ class QuickCopies {
       }
       return _say(null, done: 0, songs: 0, bytes: 0, needs: 0);
     }
-    final all = _wanted();
+    final all = wanted();
     final missing = <SongCopy>[];
     var need = 0, have = 0, size = 0;
     for (final c in all) {
@@ -190,11 +185,11 @@ class QuickCopies {
     }
     _say(waits, done: have, songs: all.length, bytes: size, needs: need);
     _prune(all);
-    final off = <int>{}, wanted = format;
+    final off = <int>{}, asked = format;
     for (final c in missing) {
       if (_stopped || on() != true) return;
       // Another was chosen meanwhile: the next round makes that.
-      if (format != wanted) return soon();
+      if (format != asked) return soon();
       final key = streamKey(c), at = _locationOf[c.fileId]!;
       if (c.sha == null || _cant.contains(key) || off.contains(at)) continue;
       if (away(at)) {
@@ -224,7 +219,7 @@ class QuickCopies {
   }
 
   Future<File?> _make(SongCopy c, String key, String path) async {
-    if (!c.lossless) {
+    if (!copyAbove(c, format)) {
       final to = _asIs(key, c.path);
       dir.createSync(recursive: true);
       final part = File('${to.path}.part');
@@ -239,11 +234,13 @@ class QuickCopies {
     final copy = await _small.stream(key, path, ffmpeg!.background, format: as);
     await copy.done;
     _small.dropOthers(key, as);
+    final before = _asIs(key, c.path);
+    if (before.existsSync()) before.deleteSync();
     return copy.file;
   }
 
   /// About what the copy of [c] takes.
-  int _about(SongCopy c) => c.lossless
+  int _about(SongCopy c) => copyAbove(c, format)
       ? ((c.duration ?? 240) * format.bitrateKbps! * 125).round()
       : c.size ?? 0;
 
@@ -271,6 +268,15 @@ class QuickCopies {
     this.bytes = bytes ?? this.bytes;
     this.needs = needs ?? this.needs;
     if ((waits, this.done, this.songs, this.bytes) != was) onChange?.call();
+  }
+
+  /// The copies here are music files of this computer now ([QuickMove]): what
+  /// is left goes, and no more are made.
+  void leave() {
+    turnOff?.call();
+    if (dir.existsSync()) dir.deleteSync(recursive: true);
+    offered = false;
+    _say(null, done: 0, songs: 0, bytes: 0, needs: 0);
   }
 
   Map<String, Object?> toPage() => {

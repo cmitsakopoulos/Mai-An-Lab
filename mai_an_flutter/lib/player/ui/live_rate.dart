@@ -14,11 +14,13 @@ import 'player_transport.dart';
 ///
 /// It asks every other second, and only while the song plays and [active].
 /// Paused, the last number stays. On an iPhone it goes after a seek and when
-/// the player doesn't know; on Android it stays until the next one.
+/// the player doesn't know; on Android it stays until the next one. It goes
+/// with the copy it was of.
 class LiveRate extends ValueNotifier<int?> {
   LiveRate(this.player) : _at = player.position.value, super(null) {
     _listening = Listenable.merge([player, player.onScreen, ?player.computer])
       ..addListener(_look);
+    player.swaps.addListener(_swapped);
     if (_clears) {
       player.position.addListener(_moved);
       player.seeks.addListener(_forget);
@@ -82,6 +84,14 @@ class LiveRate extends ValueNotifier<int?> {
     value = null;
   }
 
+  /// Another copy of the same song plays: what was learnt is of the one
+  /// before.
+  void _swapped() {
+    _least = _most = 0;
+    if (_varies == _path) _varies = null;
+    _forget();
+  }
+
   /// A seek says so itself ([PlayerController.seeks]). What is left is the song
   /// starting over by itself, or time that went by unseen. Less than a second
   /// back is the player correcting its time, as it does while a song loads.
@@ -116,6 +126,7 @@ class LiveRate extends ValueNotifier<int?> {
     _disposed = true;
     _timer?.cancel();
     _listening.removeListener(_look);
+    player.swaps.removeListener(_swapped);
     if (_clears) {
       player.position.removeListener(_moved);
       player.seeks.removeListener(_forget);

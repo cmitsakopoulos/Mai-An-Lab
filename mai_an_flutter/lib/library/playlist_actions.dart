@@ -24,6 +24,7 @@ import 'm3u.dart';
 import 'play_songs.dart';
 import 'playlist_cover.dart';
 import 'playlist_page.dart';
+import 'playlist_places.dart';
 import 'playlist_sheets.dart';
 import 'smart_playlists.dart';
 
@@ -62,6 +63,10 @@ class PlaylistActions {
   static PlaylistActions? current;
 
   bool get canWrite => browse.library.canWrite;
+
+  /// Whether a playlist's songs can be kept or copied somewhere: there is a
+  /// computer to bring them from.
+  bool get canKeep => sync?.isPaired ?? false;
 
   // ── playing ──────────────────────────────────────────────────────────────
 
@@ -376,6 +381,7 @@ class PlaylistActions {
       songs: p.present,
       canWrite: canWrite,
       canShare: canShare(PhoneFriends.active),
+      canKeep: canKeep,
     );
     if (picked == null || !context.mounted) return;
     switch (picked) {
@@ -385,6 +391,10 @@ class PlaylistActions {
         await edit(context, p);
       case PlaylistDo.duplicate:
         await duplicate(context, p);
+      case PlaylistDo.keepOn:
+        await keepPlaylistOn(context, sync!, p);
+      case PlaylistDo.copyTo:
+        await copyPlaylistTo(context, sync!, p);
       case PlaylistDo.share:
         await share(context, p);
       case PlaylistDo.export:

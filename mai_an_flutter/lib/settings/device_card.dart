@@ -109,7 +109,7 @@ class DeviceBadge extends StatelessWidget {
 }
 
 /// One device: its icon, its name and how it is reached; its switch, and
-/// under that the arrow that opens what can be done with it.
+/// beside that the arrow that opens what can be done with it.
 class DeviceCard extends StatefulWidget {
   const DeviceCard({
     super.key,
@@ -208,16 +208,11 @@ class _DeviceCardState extends State<DeviceCard> {
             ),
           ),
           const SizedBox(width: 12),
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ?widget.control,
-              if (opens) ...[
-                if (widget.control != null) const SizedBox(height: 6),
-                ExpandChevron(expanded: _open, accent: accent, size: 24),
-              ],
-            ],
-          ),
+          ?widget.control,
+          if (opens) ...[
+            if (widget.control != null) const SizedBox(width: 6),
+            ExpandChevron(expanded: _open, accent: accent, size: 24),
+          ],
         ],
       ),
     );

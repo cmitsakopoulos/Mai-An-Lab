@@ -43,6 +43,12 @@ class DiskRoom {
     return fits ? null : s.free;
   }
 
+  /// What can still be put on the disk of [path], keeping the [reserve].
+  Future<int?> free(String path) async {
+    final s = await _space(there(path));
+    return s == null ? null : max(0, s.free - reserve(s.total));
+  }
+
   /// [path], or the nearest folder above it that is there.
   static String there(String path) {
     var d = Directory(path);

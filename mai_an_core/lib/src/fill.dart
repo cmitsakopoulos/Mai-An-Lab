@@ -79,6 +79,9 @@ int formatTier(FormatProfile f) {
   return _lossless(f.bitDepth ?? 16, f.sampleRate ?? f.maxSampleRate ?? 44100);
 }
 
+/// The [fileTier] every lossless file is at or above.
+const losslessTier = 1 << 30;
+
 int _lossless(int bits, int rate) => (1 << 30) + bits * 100000 + rate ~/ 10;
 
 /// Whether quality [a] is clearly above [b]: lossy bitrates within 15% are
@@ -89,14 +92,15 @@ bool clearlyAbove(int a, int b) {
 }
 
 /// Whether converting a file with facts [q] to [f] makes it smaller:
-/// [f] converts, and the file is clearly above what [f] makes. A lossy copy
-/// is made from lossless files only: from an MP3 or an AAC it would lose
-/// twice, so such a file plays and is kept as it is.
+/// [f] converts, and the file is clearly above what [f] makes, whatever its
+/// type. The quality chosen is the most that is sent: an MP3 of 320 kbps is
+/// twice the data of the Opus 160 somebody asked for. A file at or under it
+/// goes as it is, for a conversion would only lose.
 /// A lossless file whose bit depth or sample rate isn't known yet counts
 /// as above a lossless [f]: converting one that wasn't costs time, not
 /// quality.
 bool aboveFormat(Map<String, Object?> q, FormatProfile f) {
-  if (!f.transcodes || (f.isLossy && !isLosslessFile(q))) return false;
+  if (!f.transcodes) return false;
   if (!f.isLossy &&
       isLosslessFile(q) &&
       (q['bit_depth'] == null || q['sample_rate'] == null)) {
@@ -106,10 +110,10 @@ bool aboveFormat(Map<String, Object?> q, FormatProfile f) {
 }
 
 /// Whether a device that keeps its songs as [f] has a file with facts [q]
-/// converted: a lossless one above [f]. An MP3 or AAC is kept as it is,
-/// whatever [f]: a second conversion loses what the first left.
+/// converted: one above [f], as when it streams. The device it comes from
+/// keeps its own.
 bool convertsToKeep(Map<String, Object?> q, FormatProfile f) =>
-    isLosslessFile(q) && aboveFormat(q, f);
+    aboveFormat(q, f);
 
 /// Whether a kept file with facts [old], which the fill just replaced by a
 /// better copy kept as [keptAs], may be deleted: a lossy one may; a
@@ -140,6 +144,7 @@ List<FillWant> fillWanted(
   Set<String> keep = const {},
   FormatProfile target = FormatProfile.original,
   Map<String, FormatProfile> picked = const {},
+  Set<String>? marked,
   KeptArea? kept,
   int limit = 200,
 }) {
@@ -149,6 +154,7 @@ List<FillWant> fillWanted(
       device: device,
       mode: mode,
       keep: keep,
+      marked: marked,
       limit: limit,
     ))
       FillWant(u, FillWhy.missing),
@@ -204,8 +210,8 @@ List<FillWant> fillWanted(
   return out;
 }
 
-/// How many songs this device holds only as kept copies clearly above
-/// [target]: what Convert copies would make smaller (5.3 H3). Zero when
+/// How many songs this device holds only as lossless kept copies clearly
+/// above [target]: what Convert copies would make smaller (5.3 H3). Zero when
 /// [target] keeps the original.
 int keptAbove(
   Catalogue cat, {
@@ -224,7 +230,11 @@ int keptAbove(
     'AND COALESCE(l.device, l.uid) = ?',
     [kept.location, like, device],
   )) {
-    if (convertsToKeep(f, target) && seen.add(f['song_id'] as int)) n++;
+    if (isLosslessFile(f) &&
+        convertsToKeep(f, target) &&
+        seen.add(f['song_id'] as int)) {
+      n++;
+    }
   }
   return n;
 }

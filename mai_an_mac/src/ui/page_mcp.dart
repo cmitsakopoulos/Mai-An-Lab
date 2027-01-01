@@ -2,7 +2,7 @@
 /// on this Mac (Claude Desktop, Claude Code…) use the library, shows how to
 /// connect one, and who used it lately.
 const uiMcpJs = r'''
-import {$, el, fill, badge, btn, post, get, notify, agoMs, copyText, sw} from '/js/core.js';
+import {$, el, fill, btn, post, get, notify, agoMs, copyText, sw} from '/js/core.js';
 import {confirmPrompt} from '/js/components.js';
 
 let rev = null, info = null, loading = false;
@@ -32,7 +32,6 @@ function snippet(title, text, note) {
 function draw() {
   if (!info) return;
   sw('mcpOn', info.on);
-  fill('mcpRight', info.on ? badge('On', 'ok') : badge('Off'));
   if (!info.on) { fill('mcpBody'); return; }
   const cmd = [info.command, ...info.args];
   const desktop = '{\n  "mcpServers": {\n    "mai-an": {\n      "command": ' + JSON.stringify(info.command) + ',\n      "args": ' + JSON.stringify(info.args).replace(/","/g, '", "') + '\n    }\n  }\n}';

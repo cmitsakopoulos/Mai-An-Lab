@@ -278,13 +278,12 @@ void main() {
     expect(node(again)['behind'], isNotNull);
   });
 
-  test('Stream from first and stream quality (5.3 R10, Q2.2)', () async {
+  test('streams from the server first, in the quality picked (5.3 Q2.2)', () async {
     final (mac, macUi) = await startComputer('Studio Mac');
     final (server, _) = await startComputer(
       'Home Server',
       role: DeviceRole.server,
     );
-    expect(mac.streamFirst, 'server');
     final q0 = mac.streamQuality;
     expect(q0.onMetered, isNull);
     expect(mac.streamPreferred, isNull, reason: 'no server paired yet');
@@ -293,26 +292,6 @@ void main() {
     await server.peers.syncAll();
     await mac.peers.syncAll();
     expect(mac.streamPreferred, server.home.sync.deviceUid);
-
-    for (final body in [
-      const <String, Object?>{},
-      {'originals_metered': 'yes'},
-    ]) {
-      final (bad, _) = await postUi(macUi.port, '/api/stream-prefs', body);
-      expect(bad, 400, reason: '$body');
-    }
-    mac.settings.set(StreamQuality.pickPref, 'original');
-    final (ok, r) = await postUi(macUi.port, '/api/stream-prefs', {
-      'first': 'best',
-      'originals_metered': true,
-    });
-    expect(
-      (ok, r['first'], r['originals_metered'], r['pick']),
-      (200, 'best', true, null),
-    );
-    expect(mac.streamPreferred, isNull);
-    final q = mac.streamQuality;
-    expect((q.onMetered, q.pick), (FormatProfile.original, null));
 
     // The page player's pick (5.3): kept, said in its list; the setting's
     // own quality, or null, goes back to it.

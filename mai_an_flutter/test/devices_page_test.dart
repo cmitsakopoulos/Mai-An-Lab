@@ -1,5 +1,6 @@
 // Devices & Sync as one page: a card for each device, the music on this
 // phone, and the rest. With SHOT and FONTS set it leaves pictures.
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -8,7 +9,13 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show DeviceRecord, DeviceRole, FormatProfile, KeepLook, StreamCache;
+    show
+        DeviceRecord,
+        DeviceRole,
+        FormatProfile,
+        KeepFrom,
+        KeepLook,
+        StreamCache;
 import 'package:mai_an_lab/core/progress_notify.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/player/queue_store.dart' show Prefs;
@@ -18,6 +25,8 @@ import 'package:mai_an_lab/stream/streamer.dart';
 import 'package:mai_an_lab/sync/app_sync_host.dart';
 import 'package:mai_an_lab/sync/companion_client.dart' show FeatureRow;
 import 'package:mai_an_lab/sync/keep_here.dart' show SyncChoice;
+import 'package:mai_an_lab/settings/drive_rows.dart' show DriveTile;
+import 'package:mai_an_lab/sync/drive_here.dart';
 import 'package:mai_an_lab/sync/known_computers.dart';
 import 'package:mai_an_lab/sync/offload_library.dart';
 import 'package:mai_an_lab/sync/reachability.dart';
@@ -36,11 +45,101 @@ class _Analysed implements OffloadLibrary {
   Future<void> rebuildSimilarityGraph() async {}
 }
 
+/// Two drives' answers.
+Map<String, Object?> _drives(Map<String, Object?> b) => switch (b['do']) {
+  'options' => {
+    'sources': [
+      if (b['key'] == 'own')
+        {'of': 'loc:one', 'name': 'One Touch', 'songs': 1256, 'drive': 'one'}
+      else
+        {
+          'of': 'loc:own',
+          'name': "This computer's own disk",
+          'songs': 1271,
+          'drive': 'own',
+        },
+      {'of': 'dev:pixel', 'name': 'Pixel 8', 'songs': 212},
+    ],
+    'playlists': [
+      {'uid': 'l1', 'name': 'Morning', 'songs': 32, 'on': true},
+      {'uid': 'l2', 'name': 'Gym', 'songs': 25},
+    ],
+    'library': 1271,
+    'look': const <String, Object?>{},
+    'formats': [for (final f in FormatProfile.deviceFormats) f.wire],
+  },
+  'rule' => {
+    'rule': {'from': b['from'], 'of': b['of'], 'format': b['format']},
+    'rule_label': 'Mirror of the whole library',
+    'format_label': 'Opus 192',
+    'places': const <Object?>[],
+  },
+  'once' => {
+    'songs': 1040,
+    'have': 231,
+    'bytes': 5600000000,
+    'free': 64000000000,
+  },
+  'fixed' => {'fixed': ?b['accepts'], 'places': const <Object?>[]},
+  'look' => {
+    'clean': {
+      'what': 'clean',
+      'running': true,
+      'done': 840,
+      'total': 1256,
+      'rows': [
+        for (final (i, t) in [
+          ('Sleep Monëy', 'Yeat'),
+          ('Blessed Hellride', 'Black Label Society'),
+          ('4 My People', 'Missy Elliott'),
+          ('Come On Home', 'Franz Ferdinand'),
+        ].indexed)
+          {
+            'title': t.$1,
+            'artist': t.$2,
+            'marks': [
+              {'name': 'Pixel 8', 'ok': i != 1},
+              {'name': "This computer's own disk", 'ok': false},
+            ],
+          },
+      ],
+    },
+  },
+  'looked' => {
+    'clean': {'what': 'clean', 'result': _gone, 'at': 0},
+    'check': {
+      'what': 'check',
+      'at': DateTime.now().millisecondsSinceEpoch,
+      'result': {
+        'seen': 1278,
+        'damaged': {'n': 2, 'nowhere': 1, 'songs': _some},
+        'missing': {'n': 1, 'nowhere': 0, 'songs': _some},
+        'doubles': {'n': 3, 'bytes': 94000000, 'songs': _some},
+        'lossy': {'n': 6, 'songs': _some},
+      },
+    },
+  },
+  _ => const {'files': 212, 'bytes': 6100000000, 'kept': 0},
+};
+
+const _some = [
+  {'title': 'Gbg', 'artist': 'M24, Stickz'},
+  {'title': 'Authentic', 'artist': '36'},
+];
+
+const _gone = {
+  'files': 212,
+  'bytes': 6100000000,
+  'where': {'Pixel 8': 212},
+  'songs': _some,
+};
+
 void main() {
   late Directory dir;
   late FakeMac server;
   late AppSyncHost host;
   late CompanionSyncManager m;
+  late DriveHere drive;
   final nav = GlobalKey<NavigatorState>(), shot = GlobalKey();
 
   setUp(() async {
@@ -49,7 +148,8 @@ void main() {
     server = FakeMac()
       ..name = 'OptiPlex'
       ..uid = 'srv'
-      ..role = 'server';
+      ..role = 'server'
+      ..drives = _drives;
     host = AppSyncHost(
       prefs: Prefs(dir.path),
       navigator: nav,
@@ -84,6 +184,51 @@ void main() {
             .subtract(const Duration(days: 5, hours: 1))
             .millisecondsSinceEpoch,
       ),
+    );
+    // As its last ping said.
+    await host.savePref(
+      'companion_places',
+      jsonEncode({
+        'name': server.name,
+        'places': [
+          {
+            'key': 'own',
+            'locs': ['own'],
+            'drive': false,
+            'here': true,
+            'songs': 1271,
+            'bytes': 7310000000,
+            'types': {'OPUS': 1256, 'FLAC': 9, 'AAC': 4, 'MP3': 2},
+            'folders': ['/home/me/Music/MaiAn'],
+            'free': 64000000000,
+            'total': 124000000000,
+            'rule': {'from': 'same', 'of': 'loc:one', 'format': 'opus_192k'},
+            'rule_label': 'Mirror of One Touch',
+            'format_label': 'Opus 192',
+            'accepts': ['quality'],
+            'work': {'left': 0},
+          },
+          {
+            'name': 'One Touch',
+            'key': 'one',
+            'locs': ['one'],
+            'into': true,
+            'drive': true,
+            'here': true,
+            'songs': 1256,
+            'bytes': 57660000000,
+            'types': {'FLAC': 1278},
+            'folders': ['/mnt/onetouch/Music'],
+            'free': 870000000000,
+            'total': 931000000000,
+            'rule': {'from': 'chosen', 'format': 'original'},
+            'rule_label': 'Independent',
+            'format_label': 'Original',
+            'accepts': ['lossless', 'quality'],
+            'work': {'left': 0},
+          },
+        ],
+      }),
     );
     m.household = [
       DeviceRecord(
@@ -169,7 +314,11 @@ void main() {
           ),
           home: Scaffold(
             appBar: AppBar(title: const Text('Devices & Sync')),
-            body: SyncHubGroup(manager: m, library: _Analysed()),
+            body: SyncHubGroup(
+              manager: m,
+              library: _Analysed(),
+              drive: drive = DriveHere(m, null),
+            ),
           ),
         ),
       ),
@@ -184,6 +333,9 @@ void main() {
     await m.stop();
     await t.pump(const Duration(seconds: 20));
   }
+
+  Finder driveRow(String name) =>
+      find.byWidgetPredicate((w) => w is DriveTile && w.title == name);
 
   DeviceLink linkOf(WidgetTester t, String name) => t
       .widget<DeviceCard>(
@@ -250,55 +402,236 @@ void main() {
     await drain(t);
   });
 
-  testWidgets('what it keeps and streaming open where they stand', (t) async {
+  testWidgets('the disks the music is on, and which one is not plugged in', (
+    t,
+  ) async {
+    await page(t);
+    await t.scrollUntilVisible(
+      driveRow('One Touch'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await t.pumpAndSettle();
+    expect(find.textContaining('of music on OptiPlex'), findsOneWidget);
+    expect(find.text('Mostly Opus · 1,271 songs'), findsOneWidget);
+    expect(find.text('FLAC · 1,256 songs'), findsOneWidget);
+    expect(find.text('61 / 931 GB'), findsOneWidget);
+    expect(find.text('Not connected'), findsNothing);
+    await save(t, 'disks');
+
+    // One opens to the controls its computer's own page has.
+    Future<void> tap(String label) async {
+      final f = find.text(label).last;
+      await t.ensureVisible(f);
+      await t.pumpAndSettle();
+      await t.tap(f);
+      await t.pumpAndSettle();
+    }
+
+    Future<void> looked() async {
+      await t.pump(const Duration(milliseconds: 700));
+      await t.pumpAndSettle();
+    }
+
+    // A mirror: what it mirrors, its quality, and how far it is. Nothing of
+    // the other mode.
+    await tap('OptiPlex’s own disk');
+    expect(server.driveAsks.single, {'do': 'options', 'key': 'own'});
+    expect(find.text('Mirror of'), findsOneWidget);
+    expect(find.text('Up to date'), findsOneWidget);
+    expect(find.text('Clean up'), findsNothing);
+    await save(t, 'drive');
+    // Another one to mirror starts only once Start is pressed.
+    await tap('Mirror of');
+    await tap('The whole library');
+    expect(find.text('1,040 more, 5.6 GB'), findsOneWidget);
+    await save(t, 'drive_mirror');
+    expect(server.driveAsks.where((b) => b['do'] == 'rule'), isEmpty);
+    await tap('Start');
+    expect(server.driveAsks.where((b) => b['do'] == 'rule').single, {
+      'do': 'rule',
+      'key': 'own',
+      'from': 'all',
+      'format': 'opus_192k',
+    });
+    await tap('OptiPlex’s own disk');
+
+    // Independent: copying, cleaning up, and Immutable with what it takes.
+    await t.ensureVisible(driveRow('One Touch'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('One Touch').first);
+    await t.pumpAndSettle();
+    expect(find.text('Mirror of'), findsNothing);
+    await tap('Copy songs here');
+    await save(t, 'drive_copy');
+    await tap('Copy songs here');
+    final quiet = server.driveAsks.length;
+    await tap('Mirror');
+    expect(find.text('Clean up'), findsNothing);
+    expect(
+      server.driveAsks.skip(quiet).where((b) => b['check'] != true),
+      isEmpty,
+    );
+    await tap('Independent');
+
+    // It looks only when asked, says what it found, and then asks.
+    await t.ensureVisible(find.text('Clean up'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Clean up'));
+    for (var i = 0; i < 5; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('840 of 1,256 songs'), findsOneWidget);
+    await save(t, 'drive_looking');
+    await looked();
+    expect(find.text('212 files, 6.1 GB, also on Pixel 8'), findsOneWidget);
+    expect(find.text('3 files double'), findsOneWidget);
+    await t.ensureVisible(find.text('Close'));
+    await t.pumpAndSettle();
+    await save(t, 'drive_clean');
+    await tap('Delete 212 files');
+    await tap('Cancel');
+    expect(server.driveAsks.where((b) => b['do'] == 'clean'), isEmpty);
+    await tap('Close');
+    await t.ensureVisible(find.text('6 songs without a lossless file'));
+    await t.pumpAndSettle();
+    await save(t, 'drive_check');
+    await tap('Immutable');
+    expect(server.driveAsks.last, {
+      'do': 'fixed',
+      'accepts': 'auto',
+      'key': 'one',
+    });
+
+    // Away from the computer they are said, and can't be changed.
+    m.goodbye('sleep');
+    await t.pumpAndSettle();
+    expect(find.text('Clean up'), findsNothing);
+    expect(
+      find.text('Connect to OptiPlex to change this drive.'),
+      findsOneWidget,
+    );
+    expect(t.takeException(), isNull);
+    await drain(t);
+  });
+
+  testWidgets('a drive that is not plugged in says so and is not counted', (
+    t,
+  ) async {
+    final c = jsonDecode('${host.pref('companion_places')}') as Map;
+    (c['places'] as List).last
+      ..['here'] = false
+      ..remove('free')
+      ..remove('total');
+    await host.savePref('companion_places', jsonEncode(c));
+    await page(t);
+    await t.scrollUntilVisible(
+      driveRow('One Touch'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await t.pumpAndSettle();
+    expect(find.text('Not connected'), findsOneWidget);
+    expect(find.textContaining("One Touch isn't connected"), findsOneWidget);
+    await save(t, 'away');
+    await drain(t);
+  });
+
+  testWidgets('this phone follows a drive of the computer', (t) async {
     await page(t);
     Future<void> tap(String label) async {
-      await t.ensureVisible(find.text(label).last);
+      final f = find.text(label).last;
+      await t.ensureVisible(f);
       await t.pumpAndSettle();
-      await t.tap(find.text(label).last);
+      await t.tap(f);
+      await t.pumpAndSettle();
+    }
+
+    expect(find.text('Clean up'), findsNothing);
+    await tap('Mirror');
+    await save(t, 'same');
+    // The first drive is suggested; nothing comes before Start.
+    await tap('Mirror of');
+    await tap('One Touch');
+    expect(m.keepHere.sameAs, isNull);
+    await tap('Mirror of');
+    await tap('The whole library');
+    expect(m.keepHere.choice, isNot(SyncChoice.mirror));
+    await tap('Mirror of');
+    await tap('One Touch');
+    await drive.ask({'do': 'rule', 'from': 'same', 'of': 'loc:one'});
+    await t.pumpAndSettle();
+    expect(m.keepHere.sameAs?.of, 'loc:one');
+    expect(m.keepHere.sameAs?.folders, ['one']);
+    expect(m.keepHere.rule.from, KeepFrom.same);
+    expect(m.keepHere.choice, isNot(SyncChoice.mirror));
+    expect(find.text('21 songs left to copy'), findsOneWidget);
+    await save(t, 'same_on');
+    await tap('Independent');
+    expect(m.keepHere.sameAs, isNull);
+    await drain(t);
+  });
+
+  testWidgets('what it keeps and streaming open where they stand', (t) async {
+    await page(t);
+    Future<void> tap(String label, {bool first = false}) async {
+      final f = first ? find.text(label).first : find.text(label).last;
+      await t.ensureVisible(f);
+      await t.pumpAndSettle();
+      await t.tap(f);
       await t.pumpAndSettle();
       // A quality stands a moment before it counts.
       await t.pump(const Duration(seconds: 1));
       await t.pumpAndSettle();
     }
 
-    await tap('What it keeps');
-    expect(find.text('Songs I choose'), findsOneWidget);
-    expect(find.text('Auto'), findsOneWidget);
-    expect(find.text('Shrink songs already here'), findsNothing);
+    Future<void> quality() async {
+      final f = find.byKey(const ValueKey('drive-quality')).first;
+      await t.ensureVisible(f);
+      await t.pumpAndSettle();
+      await t.tap(find.descendant(of: f, matching: find.text('Quality')));
+      await t.pumpAndSettle();
+    }
+
+    // Both are there without opening anything; no Automatic to puzzle over.
+    expect(find.text('Independent'), findsOneWidget);
+    expect(find.text('Automatic'), findsNothing);
+    expect(find.text('Make larger songs smaller'), findsNothing);
+    expect(m.keepHere.automatic, isTrue);
     await save(t, 'keeps');
-    // The quality is a pick like any other.
-    await tap('Quality');
+    await quality();
+    expect(find.text('Auto'), findsNothing);
     await save(t, 'quality');
-    await tap('Original');
+    // The other one is what songs stream in.
+    await tap('Original', first: true);
     expect(m.keepHere.choice, SyncChoice.independent);
     expect(m.keepHere.format, FormatProfile.original);
-    // Named, the one Automatic takes is a pick too.
-    await tap('Auto');
-    expect(m.keepHere.automatic, isTrue);
+    // The household's default is followed again once it is picked.
     await tap('Opus');
-    expect(m.keepHere.automatic, isFalse);
+    expect(m.keepHere.automatic, isTrue);
     expect(m.keepHere.format, FormatProfile.opus192);
-    await tap('Every song');
+    await drive.ask({'do': 'rule', 'from': 'all'});
+    await t.pumpAndSettle();
     expect(m.keepHere.choice, SyncChoice.mirror);
     expect(m.keepHere.format, FormatProfile.opus192);
     await save(t, 'keeps_every');
-    await tap('What it keeps');
-    await tap('Streaming');
-    // Only once songs stream over mobile data at all.
-    expect(find.text('On Wi-Fi'), findsOneWidget);
+    await quality();
+    // One quality for Wi-Fi alone; two once songs stream on mobile data.
+    expect(find.text('Quality'), findsNWidgets(2));
     expect(find.text('On mobile data'), findsNothing);
-    await m.streamer!.setMode(StreamMode.always);
-    await t.pumpAndSettle();
+    await save(t, 'streaming_wifi');
+    await tap('Always');
+    expect(m.streamer!.mode, StreamMode.always);
+    expect(find.text('Quality'), findsOneWidget);
+    expect(find.text('On Wi-Fi'), findsOneWidget);
     await tap('On mobile data');
     await save(t, 'streaming_data');
     await tap('AAC');
     expect(m.streamer!.quality.onMetered, FormatProfile.aac192);
     expect(m.streamer!.quality.unmetered, FormatProfile.original);
-    // Off until asked for; the phone's own files play as ever.
-    expect(m.streamer!.playOriginals, isFalse);
-    await tap('Play the original when connected');
-    expect(m.streamer!.playOriginals, isTrue);
+    await tap('Off');
+    expect(find.text('On Wi-Fi'), findsNothing);
+    expect(find.text('On mobile data'), findsNothing);
     await save(t, 'streaming');
     expect(t.takeException(), isNull);
     await drain(t);
@@ -354,7 +687,7 @@ void main() {
     );
     expect(find.byIcon(Icons.close_rounded), findsNothing);
     // Only about sharing, so not here yet; nothing else goes.
-    expect(find.text('What it keeps'), findsNothing);
+    expect(find.text('Songs kept here'), findsNothing);
     expect(find.text('Analysis on the computer'), findsNothing);
     expect(find.text('Add a computer'), findsOneWidget);
     expect(find.text('Other devices'), findsNothing);
@@ -395,7 +728,12 @@ void main() {
   ]) {
     testWidgets('fits $size at text $text', (t) async {
       await page(t, size: size, text: text);
-      for (final name in ['OptiPlex', 'What it keeps', 'Streaming']) {
+      for (final name in [
+        'OptiPlex',
+        'Independent',
+        'New songs go to',
+        'Streamed songs',
+      ]) {
         final f = find.text(name);
         await t.scrollUntilVisible(
           f,

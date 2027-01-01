@@ -237,13 +237,22 @@ void main() {
       expect(plan([hiRes], mac()).optimised, isFalse);
     });
 
-    test('leaves an AAC or MP3 as it is, whatever was chosen', () {
-      expect(plan([aac320], mac(cap: FormatProfile.aac192)).variant, isNull);
-      expect(plan([aac320], mac(cap: FormatProfile.mp3At192)).variant, isNull);
-      expect(plan([aac320], mac(cap: small)).variant, isNull);
+    test('makes an AAC or MP3 smaller too, when it is above the choice', () {
+      expect(
+        plan([aac320], mac(cap: FormatProfile.aac192)).variant,
+        'aac_192k',
+      );
+      expect(
+        plan([aac320], mac(cap: FormatProfile.mp3At192)).variant,
+        'mp3_192k',
+      );
+      expect(plan([aac320], mac(cap: small)).variant, 'opus_192k');
+      // At or below it, it goes as it is.
       expect(plan([aac256], mac(cap: small)).variant, isNull);
-      // Next to the lossless file, the 320 one is good enough to send.
-      expect(plan([hiRes, aac320], mac(cap: small)).copy, aac320);
+      expect(plan([aac320], mac(cap: FormatProfile.high)).variant, isNull);
+      // The lossless file is what a copy is made from.
+      final both = plan([hiRes, aac320], mac(cap: small));
+      expect((both.copy, both.variant), (hiRes, 'opus_192k'));
       // One of 128 isn't.
       expect(plan([hiRes, mp3low], mac(cap: small)).variant, 'opus_192k');
     });
@@ -384,9 +393,13 @@ void main() {
       );
       m = mine.menu(relayed: false, metered: true, pinned: true);
       expect(ticked(m), isNull);
-      // An MP3 or AAC plays as it is: nothing else to choose.
-      m = dflt.menu(relayed: true, metered: false, copy: aac320);
-      expect((m.picks.single.title, ticked(m)), ('Original', 'Original'));
+      // Only what is smaller than the song's own file is offered.
+      m = dflt.menu(relayed: true, metered: false, copy: aac256);
+      expect(ticked(m), 'Original');
+      expect(
+        m.picks.map((e) => e.quality),
+        isNot(anyElement(anyOf(FormatProfile.aac256, FormatProfile.high))),
+      );
       // A phone makes one: that is what comes, whatever was asked.
       m = const StreamQuality(smaller: FormatProfile.mp3At320).menu(
         relayed: false,

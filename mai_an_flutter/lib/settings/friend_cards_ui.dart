@@ -7,6 +7,7 @@ import 'package:mai_an_core/friends.dart'
 import '../core/notify.dart';
 import '../sync/friends_phone.dart';
 import '../ui/frost.dart';
+import '../ui/slide_choice.dart';
 import '../ui/tokens.dart';
 import '../together/friend_sheets.dart' show MatchPill;
 import 'settings_page.dart' show Dim;
@@ -418,24 +419,19 @@ class _InboxState extends State<_Inbox> {
                 size: 13,
               ),
               const SizedBox(height: 10),
-              SegmentedButton<bool>(
-                segments: [
-                  ButtonSegment(
-                    value: false,
-                    label: Text(
-                      _in.isEmpty ? 'Received' : 'Received (${_in.length})',
-                    ),
+              SlideChoice<bool>(
+                options: [
+                  SlideOption(
+                    false,
+                    _in.isEmpty ? 'Received' : 'Received (${_in.length})',
                   ),
-                  ButtonSegment(
-                    value: true,
-                    label: Text(
-                      _out.isEmpty ? 'Sent' : 'Sent (${_out.length})',
-                    ),
+                  SlideOption(
+                    true,
+                    _out.isEmpty ? 'Sent' : 'Sent (${_out.length})',
                   ),
                 ],
-                selected: {_sent},
-                showSelectedIcon: false,
-                onSelectionChanged: (s) => setState(() => _sent = s.first),
+                value: _sent,
+                onChanged: (v) => setState(() => _sent = v),
               ),
               const SizedBox(height: 6),
               Flexible(

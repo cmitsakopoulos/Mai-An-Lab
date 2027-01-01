@@ -6,6 +6,7 @@ import '../core/text_fold.dart';
 import '../data/library_repository.dart';
 import '../ui/anchored_menu.dart';
 import '../ui/frost.dart';
+import '../ui/slide_choice.dart';
 import '../ui/tokens.dart';
 import 'smart_playlists.dart';
 import 'track_row.dart';
@@ -71,6 +72,8 @@ enum PlaylistDo {
   stopFilling,
   edit,
   duplicate,
+  keepOn,
+  copyTo,
   share,
   export,
   delete,
@@ -85,6 +88,7 @@ Future<PlaylistDo?> showPlaylistMenu(
   required int songs,
   required bool canWrite,
   required bool canShare,
+  bool canKeep = false,
   bool onPage = false,
 }) {
   final byHand = canWrite && rule?.live != true;
@@ -127,6 +131,12 @@ Future<PlaylistDo?> showPlaylistMenu(
         'Export as M3U',
         on: songs > 0,
       ),
+    ],
+    [
+      if (canKeep && songs > 0) ...[
+        _row(PlaylistDo.keepOn, Icons.download_for_offline_rounded, 'Keep on…'),
+        _row(PlaylistDo.copyTo, Icons.drive_file_move_outline, 'Copy once to…'),
+      ],
     ],
     [
       if (canWrite)
@@ -713,15 +723,11 @@ class _SmartBuilderState extends State<_SmartBuilder> {
       const SizedBox(height: 18),
       Text('SONGS', style: _label),
       const SizedBox(height: 8),
-      SegmentedButton<int>(
-        segments: [
-          for (final n in SmartRule.sizes)
-            ButtonSegment(value: n, label: Text('$n')),
-        ],
-        selected: {_size},
-        showSelectedIcon: false,
-        onSelectionChanged: (s) => setState(() {
-          _size = s.first;
+      SlideChoice<int>(
+        options: [for (final n in SmartRule.sizes) SlideOption(n, '$n')],
+        value: _size,
+        onChanged: (n) => setState(() {
+          _size = n;
           _suggest();
         }),
       ),

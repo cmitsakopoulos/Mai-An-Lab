@@ -1,0 +1,1714 @@
+{
+ "groups": [
+  "playback",
+  "library",
+  "downloads",
+  "discovery",
+  "jarvis",
+  "look",
+  "sync",
+  "mac",
+  "system",
+  "advanced"
+ ],
+ "sections": [
+  {
+   "id": "companion",
+   "title": "Devices & Sync",
+   "subtitle": "Songs on this phone, streaming and staying reachable",
+   "fields": [
+    {
+     "key": "companion.sync",
+     "type": "enum",
+     "label": "Songs kept here",
+     "help": "Independent keeps the songs you download and streams the rest. Mirror keeps the whole library on the phone.",
+     "value": "independent",
+     "options": [
+      {
+       "value": "independent",
+       "label": "Independent"
+      },
+      {
+       "value": "mirror",
+       "label": "Mirror"
+      }
+     ],
+     "group": "sync",
+     "keywords": [
+      "mirror",
+      "independent",
+      "keep",
+      "storage"
+     ],
+     "default": "independent"
+    },
+    {
+     "key": "companion.sync_quality",
+     "type": "enum",
+     "label": "Quality",
+     "value": "opus_192k",
+     "default": "opus_192k",
+     "formats": true,
+     "usual": "opus_192k",
+     "options": [
+      {
+       "value": "original",
+       "label": "Original"
+      },
+      {
+       "value": "flac_16",
+       "label": "CD"
+      },
+      {
+       "value": "opus_256k",
+       "label": "Opus 256"
+      },
+      {
+       "value": "opus_192k",
+       "label": "Opus 192"
+      },
+      {
+       "value": "opus_160k",
+       "label": "Opus 160"
+      },
+      {
+       "value": "aac_320k",
+       "label": "High"
+      },
+      {
+       "value": "aac_256k",
+       "label": "AAC 256"
+      },
+      {
+       "value": "aac_192k",
+       "label": "AAC 192"
+      },
+      {
+       "value": "mp3_320k",
+       "label": "MP3 320"
+      },
+      {
+       "value": "mp3_256k",
+       "label": "MP3 256"
+      },
+      {
+       "value": "mp3_192k",
+       "label": "MP3 192"
+      }
+     ],
+     "group": "sync",
+     "keywords": [
+      "quality",
+      "format",
+      "opus",
+      "aac",
+      "cd",
+      "convert",
+      "smaller"
+     ]
+    },
+    {
+     "key": "companion.stream_songs",
+     "type": "enum",
+     "label": "Stream songs",
+     "help": "Whether songs not on this phone stream, and over mobile data.",
+     "value": "always",
+     "options": [
+      {
+       "value": "off",
+       "label": "Off"
+      },
+      {
+       "value": "wifi",
+       "label": "Wi-Fi only"
+      },
+      {
+       "value": "always",
+       "label": "Always"
+      }
+     ],
+     "group": "sync",
+     "keywords": [
+      "stream",
+      "mobile data",
+      "cellular",
+      "wifi"
+     ],
+     "default": "wifi"
+    },
+    {
+     "key": "companion.stream_wifi",
+     "type": "enum",
+     "label": "On Wi-Fi",
+     "help": "Opus starts soonest: AAC and MP3 are made whole first.",
+     "value": "original",
+     "formats": true,
+     "usual": "opus_192k",
+     "options": [
+      {
+       "value": "original",
+       "label": "Original"
+      },
+      {
+       "value": "opus_256k",
+       "label": "Opus 256"
+      },
+      {
+       "value": "opus_192k",
+       "label": "Opus 192"
+      },
+      {
+       "value": "opus_160k",
+       "label": "Opus 160"
+      },
+      {
+       "value": "aac_320k",
+       "label": "High"
+      },
+      {
+       "value": "aac_256k",
+       "label": "AAC 256"
+      },
+      {
+       "value": "aac_192k",
+       "label": "AAC 192"
+      },
+      {
+       "value": "mp3_320k",
+       "label": "MP3 320"
+      },
+      {
+       "value": "mp3_256k",
+       "label": "MP3 256"
+      },
+      {
+       "value": "mp3_192k",
+       "label": "MP3 192"
+      }
+     ],
+     "group": "sync",
+     "keywords": [
+      "stream",
+      "quality",
+      "format",
+      "opus",
+      "aac",
+      "mp3",
+      "wifi"
+     ],
+     "default": "original",
+     "under": "companion.stream_songs"
+    },
+    {
+     "key": "companion.stream_mobile",
+     "type": "enum",
+     "label": "On mobile data",
+     "help": "Also on metered Wi-Fi, and over the relay.",
+     "value": "opus_192k",
+     "formats": true,
+     "usual": "opus_192k",
+     "options": [
+      {
+       "value": "original",
+       "label": "Original"
+      },
+      {
+       "value": "opus_256k",
+       "label": "Opus 256"
+      },
+      {
+       "value": "opus_192k",
+       "label": "Opus 192"
+      },
+      {
+       "value": "opus_160k",
+       "label": "Opus 160"
+      },
+      {
+       "value": "aac_320k",
+       "label": "High"
+      },
+      {
+       "value": "aac_256k",
+       "label": "AAC 256"
+      },
+      {
+       "value": "aac_192k",
+       "label": "AAC 192"
+      },
+      {
+       "value": "mp3_320k",
+       "label": "MP3 320"
+      },
+      {
+       "value": "mp3_256k",
+       "label": "MP3 256"
+      },
+      {
+       "value": "mp3_192k",
+       "label": "MP3 192"
+      }
+     ],
+     "group": "sync",
+     "keywords": [
+      "stream",
+      "quality",
+      "format",
+      "opus",
+      "aac",
+      "mp3",
+      "wifi"
+     ],
+     "default": "opus_192k",
+     "under": "companion.stream_songs"
+    },
+    {
+     "key": "companion.stay_reachable",
+     "type": "bool",
+     "label": "Stay reachable",
+     "help": "Keeps the phone connected while you are away. It shows a notification meanwhile.",
+     "value": false,
+     "phoneOnly": true,
+     "phoneOnlyReason": "Turned on from the phone: its Quick Settings tile, or Hub → Devices & Sync.",
+     "group": "sync",
+     "keywords": [
+      "remote",
+      "away",
+      "background",
+      "notification",
+      "quic"
+     ],
+     "default": false
+    }
+   ]
+  },
+  {
+   "id": "storage",
+   "title": "Storage",
+   "subtitle": "Library and download folders",
+   "fields": [
+    {
+     "key": "storage.downloads_folder",
+     "type": "string",
+     "label": "Download folder",
+     "description": "Default app downloads folder",
+     "value": "Download/Mai An",
+     "phoneOnly": true,
+     "phoneOnlyReason": "Chosen on the phone.",
+     "group": "downloads",
+     "keywords": [
+      "directory",
+      "path",
+      "save",
+      "location"
+     ]
+    },
+    {
+     "key": "storage.library_folder",
+     "type": "string",
+     "label": "Library folder",
+     "description": "Managed through Android storage access on the phone.",
+     "value": "",
+     "phoneOnly": true,
+     "phoneOnlyReason": "Chosen on the phone.",
+     "group": "library",
+     "keywords": [
+      "music folder",
+      "directory",
+      "path",
+      "scan",
+      "location"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "appearance",
+   "title": "Appearance & pages",
+   "subtitle": "Theme, glass opacity, startup tab and visible views",
+   "fields": [
+    {
+     "key": "general.startup_page",
+     "type": "enum",
+     "label": "Startup page",
+     "help": "Which tab opens first when launching Mai An on the phone.",
+     "value": "Library",
+     "options": [
+      {
+       "value": "Library",
+       "label": "Library"
+      },
+      {
+       "value": "Search",
+       "label": "Search"
+      },
+      {
+       "value": "Jarvis",
+       "label": "Hub"
+      }
+     ],
+     "group": "library",
+     "keywords": [
+      "launch",
+      "open",
+      "start",
+      "home",
+      "first page"
+     ],
+     "default": "Library"
+    },
+    {
+     "key": "general.library_sort",
+     "type": "enum",
+     "label": "Library sort",
+     "help": "Initial sort order for tracks in the phone Library.",
+     "shared": true,
+     "value": "date",
+     "options": [
+      {
+       "value": "date",
+       "label": "Date Added"
+      },
+      {
+       "value": "artist",
+       "label": "Artist (A–Z)"
+      },
+      {
+       "value": "album",
+       "label": "Album (A–Z)"
+      },
+      {
+       "value": "track",
+       "label": "Track (A–Z)"
+      }
+     ],
+     "group": "library",
+     "keywords": [
+      "order",
+      "sort",
+      "date added"
+     ],
+     "default": "date"
+    },
+    {
+     "key": "appearance.glass_opacity",
+     "type": "slider",
+     "label": "Glass opacity",
+     "help": "Opacity of frosted glass cards and navigation surfaces.",
+     "value": 0.5,
+     "constraints": {
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.05
+     },
+     "group": "look",
+     "keywords": [
+      "glass",
+      "transparency",
+      "blur",
+      "theme"
+     ],
+     "default": 0.46
+    },
+    {
+     "key": "appearance.pill_style",
+     "type": "enum",
+     "label": "Color style",
+     "help": "How artist, album and genre pills are tinted.",
+     "value": "harmonised",
+     "options": [
+      {
+       "value": "harmonised",
+       "label": "Harmonised"
+      },
+      {
+       "value": "multi",
+       "label": "Multi-Color"
+      }
+     ],
+     "group": "look",
+     "keywords": [
+      "colour",
+      "color",
+      "genre",
+      "category",
+      "theme"
+     ],
+     "default": "harmonised"
+    },
+    {
+     "key": "appearance.accent_color",
+     "type": "string",
+     "label": "Accent color",
+     "help": "Six-digit hex accent color such as #FFD60A or #0A84FF.",
+     "shared": true,
+     "value": "#FFD60A",
+     "constraints": {
+      "pattern": "^#[0-9a-fA-F]{6}$",
+      "patternError": "Use a hex color like #FFD60A",
+      "maxLength": 7
+     },
+     "group": "look",
+     "keywords": [
+      "colour",
+      "color",
+      "accent",
+      "theme",
+      "hex"
+     ],
+     "default": "#FFD60A"
+    },
+    {
+     "key": "appearance.show_jarvis",
+     "type": "bool",
+     "label": "Show Jarvis in the Hub",
+     "value": true,
+     "group": "jarvis",
+     "keywords": [
+      "assistant",
+      "tab",
+      "hide",
+      "show"
+     ],
+     "default": true
+    },
+    {
+     "key": "appearance.show_playlists",
+     "type": "bool",
+     "label": "Library view: Playlists",
+     "value": true,
+     "group": "library",
+     "keywords": [
+      "tab",
+      "view",
+      "hide",
+      "show"
+     ],
+     "default": true
+    },
+    {
+     "key": "appearance.show_genres",
+     "type": "bool",
+     "label": "Library view: Genres",
+     "value": true,
+     "group": "library",
+     "keywords": [
+      "tab",
+      "view",
+      "hide",
+      "show"
+     ],
+     "default": true
+    },
+    {
+     "key": "appearance.show_artists",
+     "type": "bool",
+     "label": "Library view: Artists",
+     "value": true,
+     "group": "library",
+     "keywords": [
+      "tab",
+      "view",
+      "hide",
+      "show"
+     ],
+     "default": true
+    },
+    {
+     "key": "appearance.show_albums",
+     "type": "bool",
+     "label": "Library view: Albums",
+     "value": false,
+     "group": "library",
+     "keywords": [
+      "tab",
+      "view",
+      "hide",
+      "show"
+     ],
+     "default": false
+    },
+    {
+     "key": "appearance.show_tracks",
+     "type": "bool",
+     "label": "Library view: Tracks",
+     "value": true,
+     "group": "library",
+     "keywords": [
+      "tab",
+      "view",
+      "hide",
+      "show"
+     ],
+     "default": true
+    },
+    {
+     "key": "landing.new_releases",
+     "type": "bool",
+     "label": "Search landing: New releases",
+     "help": "Looks online once a day for new releases by your artists. Off until you switch it on.",
+     "value": false,
+     "group": "discovery",
+     "keywords": [
+      "search",
+      "landing",
+      "new",
+      "releases"
+     ],
+     "default": false
+    },
+    {
+     "key": "landing.show_search_history",
+     "type": "bool",
+     "label": "Search landing: Most listened tracks",
+     "value": true,
+     "group": "discovery",
+     "keywords": [
+      "search",
+      "landing",
+      "history",
+      "most played"
+     ],
+     "default": true
+    },
+    {
+     "key": "landing.show_top_artists",
+     "type": "bool",
+     "label": "Search landing: Top artists",
+     "value": true,
+     "group": "discovery",
+     "keywords": [
+      "search",
+      "landing",
+      "artists"
+     ],
+     "default": true
+    },
+    {
+     "key": "landing.show_top_genres",
+     "type": "bool",
+     "label": "Search landing: Top genres",
+     "value": true,
+     "group": "discovery",
+     "keywords": [
+      "search",
+      "landing",
+      "genres"
+     ],
+     "default": true
+    },
+    {
+     "key": "landing.show_library_stats",
+     "type": "bool",
+     "label": "Search landing: Library stats",
+     "value": true,
+     "group": "discovery",
+     "keywords": [
+      "search",
+      "landing",
+      "stats",
+      "statistics"
+     ],
+     "default": true
+    }
+   ]
+  },
+  {
+   "id": "haptics",
+   "title": "Haptic Feedback",
+   "subtitle": "Tactile feedback on the phone",
+   "fields": [
+    {
+     "key": "haptics.haptic_feedback_enabled",
+     "type": "bool",
+     "label": "Haptic feedback",
+     "help": "Tactile feedback for gestures and actions.",
+     "value": true,
+     "group": "system",
+     "keywords": [
+      "vibration",
+      "vibrate",
+      "feedback",
+      "tactile"
+     ],
+     "default": true
+    },
+    {
+     "key": "haptics.strength",
+     "type": "slider",
+     "label": "Strength",
+     "help": "Scales every pattern.",
+     "value": 1.0,
+     "constraints": {
+      "min": 0.2,
+      "max": 1.0,
+      "step": 0.1
+     },
+     "group": "system",
+     "keywords": [
+      "vibration",
+      "haptic",
+      "strength",
+      "intensity"
+     ],
+     "default": 1.0
+    },
+    {
+     "key": "haptics.long_press_pattern",
+     "type": "enum",
+     "label": "Long press",
+     "help": "Holding a track or row. None turns this one off.",
+     "default": "thud",
+     "value": "thud",
+     "options": [
+      {
+       "value": "none",
+       "label": "None"
+      },
+      {
+       "value": "soft",
+       "label": "Soft tick"
+      },
+      {
+       "value": "tick",
+       "label": "Tick"
+      },
+      {
+       "value": "click",
+       "label": "Click"
+      },
+      {
+       "value": "double",
+       "label": "Double click"
+      },
+      {
+       "value": "thud",
+       "label": "Thud"
+      },
+      {
+       "value": "rise",
+       "label": "Rise"
+      },
+      {
+       "value": "fall",
+       "label": "Fall"
+      },
+      {
+       "value": "spin",
+       "label": "Spin"
+      },
+      {
+       "value": "heartbeat",
+       "label": "Heartbeat"
+      },
+      {
+       "value": "success",
+       "label": "Success"
+      }
+     ],
+     "group": "system",
+     "keywords": [
+      "vibration",
+      "vibrate",
+      "feedback",
+      "tactile",
+      "pattern",
+      "feel"
+     ]
+    },
+    {
+     "key": "haptics.swipe_queue_pattern",
+     "type": "enum",
+     "label": "Add to queue",
+     "help": "Swiping a track into the queue. None turns this one off.",
+     "default": "double",
+     "value": "double",
+     "options": [
+      {
+       "value": "none",
+       "label": "None"
+      },
+      {
+       "value": "soft",
+       "label": "Soft tick"
+      },
+      {
+       "value": "tick",
+       "label": "Tick"
+      },
+      {
+       "value": "click",
+       "label": "Click"
+      },
+      {
+       "value": "double",
+       "label": "Double click"
+      },
+      {
+       "value": "thud",
+       "label": "Thud"
+      },
+      {
+       "value": "rise",
+       "label": "Rise"
+      },
+      {
+       "value": "fall",
+       "label": "Fall"
+      },
+      {
+       "value": "spin",
+       "label": "Spin"
+      },
+      {
+       "value": "heartbeat",
+       "label": "Heartbeat"
+      },
+      {
+       "value": "success",
+       "label": "Success"
+      }
+     ],
+     "group": "system",
+     "keywords": [
+      "vibration",
+      "vibrate",
+      "feedback",
+      "tactile",
+      "pattern",
+      "feel"
+     ]
+    },
+    {
+     "key": "haptics.select_pattern",
+     "type": "enum",
+     "label": "Select & toggle",
+     "help": "Picking rows, shuffle, Auto-Play. None turns this one off.",
+     "default": "tick",
+     "value": "tick",
+     "options": [
+      {
+       "value": "none",
+       "label": "None"
+      },
+      {
+       "value": "soft",
+       "label": "Soft tick"
+      },
+      {
+       "value": "tick",
+       "label": "Tick"
+      },
+      {
+       "value": "click",
+       "label": "Click"
+      },
+      {
+       "value": "double",
+       "label": "Double click"
+      },
+      {
+       "value": "thud",
+       "label": "Thud"
+      },
+      {
+       "value": "rise",
+       "label": "Rise"
+      },
+      {
+       "value": "fall",
+       "label": "Fall"
+      },
+      {
+       "value": "spin",
+       "label": "Spin"
+      },
+      {
+       "value": "heartbeat",
+       "label": "Heartbeat"
+      },
+      {
+       "value": "success",
+       "label": "Success"
+      }
+     ],
+     "group": "system",
+     "keywords": [
+      "vibration",
+      "vibrate",
+      "feedback",
+      "tactile",
+      "pattern",
+      "feel"
+     ]
+    },
+    {
+     "key": "haptics.playlist_edit_pattern",
+     "type": "enum",
+     "label": "Playlist changes",
+     "help": "Adding to or removing from playlists. None turns this one off.",
+     "default": "rise",
+     "value": "rise",
+     "options": [
+      {
+       "value": "none",
+       "label": "None"
+      },
+      {
+       "value": "soft",
+       "label": "Soft tick"
+      },
+      {
+       "value": "tick",
+       "label": "Tick"
+      },
+      {
+       "value": "click",
+       "label": "Click"
+      },
+      {
+       "value": "double",
+       "label": "Double click"
+      },
+      {
+       "value": "thud",
+       "label": "Thud"
+      },
+      {
+       "value": "rise",
+       "label": "Rise"
+      },
+      {
+       "value": "fall",
+       "label": "Fall"
+      },
+      {
+       "value": "spin",
+       "label": "Spin"
+      },
+      {
+       "value": "heartbeat",
+       "label": "Heartbeat"
+      },
+      {
+       "value": "success",
+       "label": "Success"
+      }
+     ],
+     "group": "system",
+     "keywords": [
+      "vibration",
+      "vibrate",
+      "feedback",
+      "tactile",
+      "pattern",
+      "feel"
+     ]
+    },
+    {
+     "key": "haptics.swipe_back_pattern",
+     "type": "enum",
+     "label": "Swipe back",
+     "help": "Leaving a page with a swipe. None turns this one off.",
+     "default": "fall",
+     "value": "fall",
+     "options": [
+      {
+       "value": "none",
+       "label": "None"
+      },
+      {
+       "value": "soft",
+       "label": "Soft tick"
+      },
+      {
+       "value": "tick",
+       "label": "Tick"
+      },
+      {
+       "value": "click",
+       "label": "Click"
+      },
+      {
+       "value": "double",
+       "label": "Double click"
+      },
+      {
+       "value": "thud",
+       "label": "Thud"
+      },
+      {
+       "value": "rise",
+       "label": "Rise"
+      },
+      {
+       "value": "fall",
+       "label": "Fall"
+      },
+      {
+       "value": "spin",
+       "label": "Spin"
+      },
+      {
+       "value": "heartbeat",
+       "label": "Heartbeat"
+      },
+      {
+       "value": "success",
+       "label": "Success"
+      }
+     ],
+     "group": "system",
+     "keywords": [
+      "vibration",
+      "vibrate",
+      "feedback",
+      "tactile",
+      "pattern",
+      "feel"
+     ]
+    },
+    {
+     "key": "haptics.eq_drag_pattern",
+     "type": "enum",
+     "label": "EQ & sliders",
+     "help": "Each step while dragging. None turns this one off.",
+     "default": "soft",
+     "value": "soft",
+     "options": [
+      {
+       "value": "none",
+       "label": "None"
+      },
+      {
+       "value": "soft",
+       "label": "Soft tick"
+      },
+      {
+       "value": "tick",
+       "label": "Tick"
+      },
+      {
+       "value": "click",
+       "label": "Click"
+      },
+      {
+       "value": "double",
+       "label": "Double click"
+      },
+      {
+       "value": "thud",
+       "label": "Thud"
+      },
+      {
+       "value": "rise",
+       "label": "Rise"
+      },
+      {
+       "value": "fall",
+       "label": "Fall"
+      },
+      {
+       "value": "spin",
+       "label": "Spin"
+      },
+      {
+       "value": "heartbeat",
+       "label": "Heartbeat"
+      },
+      {
+       "value": "success",
+       "label": "Success"
+      }
+     ],
+     "group": "system",
+     "keywords": [
+      "vibration",
+      "vibrate",
+      "feedback",
+      "tactile",
+      "pattern",
+      "feel"
+     ]
+    },
+    {
+     "key": "haptics.route_pick_pattern",
+     "type": "enum",
+     "label": "Roadmap: look at a road",
+     "help": "Tapping another way to go. None turns this one off.",
+     "default": "tick",
+     "value": "tick",
+     "options": [
+      {
+       "value": "none",
+       "label": "None"
+      },
+      {
+       "value": "soft",
+       "label": "Soft tick"
+      },
+      {
+       "value": "tick",
+       "label": "Tick"
+      },
+      {
+       "value": "click",
+       "label": "Click"
+      },
+      {
+       "value": "double",
+       "label": "Double click"
+      },
+      {
+       "value": "thud",
+       "label": "Thud"
+      },
+      {
+       "value": "rise",
+       "label": "Rise"
+      },
+      {
+       "value": "fall",
+       "label": "Fall"
+      },
+      {
+       "value": "spin",
+       "label": "Spin"
+      },
+      {
+       "value": "heartbeat",
+       "label": "Heartbeat"
+      },
+      {
+       "value": "success",
+       "label": "Success"
+      }
+     ],
+     "group": "system",
+     "keywords": [
+      "vibration",
+      "vibrate",
+      "feedback",
+      "tactile",
+      "pattern",
+      "feel"
+     ]
+    },
+    {
+     "key": "haptics.route_take_pattern",
+     "type": "enum",
+     "label": "Roadmap: take a road",
+     "help": "Changing where the queue goes. None turns this one off.",
+     "default": "click",
+     "value": "click",
+     "options": [
+      {
+       "value": "none",
+       "label": "None"
+      },
+      {
+       "value": "soft",
+       "label": "Soft tick"
+      },
+      {
+       "value": "tick",
+       "label": "Tick"
+      },
+      {
+       "value": "click",
+       "label": "Click"
+      },
+      {
+       "value": "double",
+       "label": "Double click"
+      },
+      {
+       "value": "thud",
+       "label": "Thud"
+      },
+      {
+       "value": "rise",
+       "label": "Rise"
+      },
+      {
+       "value": "fall",
+       "label": "Fall"
+      },
+      {
+       "value": "spin",
+       "label": "Spin"
+      },
+      {
+       "value": "heartbeat",
+       "label": "Heartbeat"
+      },
+      {
+       "value": "success",
+       "label": "Success"
+      }
+     ],
+     "group": "system",
+     "keywords": [
+      "vibration",
+      "vibrate",
+      "feedback",
+      "tactile",
+      "pattern",
+      "feel"
+     ]
+    },
+    {
+     "key": "haptics.download_done_pattern",
+     "type": "enum",
+     "label": "Download finished",
+     "help": "When downloads complete. None turns this one off.",
+     "default": "success",
+     "value": "success",
+     "options": [
+      {
+       "value": "none",
+       "label": "None"
+      },
+      {
+       "value": "soft",
+       "label": "Soft tick"
+      },
+      {
+       "value": "tick",
+       "label": "Tick"
+      },
+      {
+       "value": "click",
+       "label": "Click"
+      },
+      {
+       "value": "double",
+       "label": "Double click"
+      },
+      {
+       "value": "thud",
+       "label": "Thud"
+      },
+      {
+       "value": "rise",
+       "label": "Rise"
+      },
+      {
+       "value": "fall",
+       "label": "Fall"
+      },
+      {
+       "value": "spin",
+       "label": "Spin"
+      },
+      {
+       "value": "heartbeat",
+       "label": "Heartbeat"
+      },
+      {
+       "value": "success",
+       "label": "Success"
+      }
+     ],
+     "group": "system",
+     "keywords": [
+      "vibration",
+      "vibrate",
+      "feedback",
+      "tactile",
+      "pattern",
+      "feel"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "accounts",
+   "title": "Soulseek",
+   "subtitle": "Soulseek credentials. Secrets are write-only and never read back.",
+   "fields": [
+    {
+     "key": "general.default_quality",
+     "type": "enum",
+     "label": "Default quality",
+     "help": "Preferred audio tier for downloads.",
+     "shared": true,
+     "value": "cd",
+     "options": [
+      {
+       "value": "",
+       "label": "Ask every time"
+      },
+      {
+       "value": "mp3",
+       "label": "MP3 320 kbps"
+      },
+      {
+       "value": "cd",
+       "label": "FLAC 16-bit / 44.1 kHz (CD)"
+      },
+      {
+       "value": "hires",
+       "label": "Hi-Res FLAC (24-bit)"
+      }
+     ],
+     "group": "downloads",
+     "keywords": [
+      "flac",
+      "mp3",
+      "hi-res",
+      "hires",
+      "bitrate",
+      "format",
+      "tier"
+     ],
+     "default": ""
+    },
+    {
+     "key": "soulseek.enabled",
+     "type": "bool",
+     "label": "Use Soulseek",
+     "help": "Search and download from Soulseek.",
+     "value": true,
+     "group": "downloads",
+     "keywords": [
+      "soulseek",
+      "slsk",
+      "p2p",
+      "peer"
+     ],
+     "default": false
+    },
+    {
+     "key": "soulseek.username",
+     "type": "string",
+     "label": "Soulseek username",
+     "value": "demo_listener",
+     "constraints": {
+      "maxLength": 120
+     },
+     "group": "downloads",
+     "keywords": [
+      "soulseek",
+      "account",
+      "login",
+      "user"
+     ]
+    },
+    {
+     "key": "soulseek.password",
+     "type": "secret",
+     "label": "Soulseek password",
+     "help": "Stored on the phone only; never sent back to the computer.",
+     "isSet": true,
+     "group": "downloads",
+     "keywords": [
+      "soulseek",
+      "account",
+      "login",
+      "password"
+     ]
+    },
+    {
+     "key": "soulseek.listen_port",
+     "type": "int",
+     "label": "Forwarded port",
+     "help": "The port your VPN forwards to this phone.",
+     "value": 50300,
+     "constraints": {
+      "min": 1024,
+      "max": 65535,
+      "step": 1
+     },
+     "group": "downloads",
+     "keywords": [
+      "soulseek",
+      "port",
+      "vpn",
+      "forward",
+      "network"
+     ]
+    },
+    {
+     "key": "soulseek.upload_slots_wifi",
+     "type": "int",
+     "label": "Uploads at once on Wi-Fi",
+     "value": 3,
+     "constraints": {
+      "min": 1,
+      "max": 10,
+      "step": 1
+     },
+     "group": "downloads",
+     "keywords": [
+      "soulseek",
+      "upload",
+      "share",
+      "wifi"
+     ],
+     "default": 3,
+     "advanced": true
+    },
+    {
+     "key": "soulseek.upload_slots_cellular",
+     "type": "int",
+     "label": "Uploads at once on mobile data",
+     "value": 1,
+     "constraints": {
+      "min": 1,
+      "max": 10,
+      "step": 1
+     },
+     "group": "downloads",
+     "keywords": [
+      "soulseek",
+      "upload",
+      "share",
+      "mobile data",
+      "cellular"
+     ],
+     "default": 1,
+     "advanced": true
+    },
+    {
+     "key": "soulseek.client_version",
+     "type": "int",
+     "label": "Client version",
+     "help": "Client minor version reported at Soulseek login.",
+     "value": 20261201,
+     "constraints": {
+      "min": 1,
+      "max": 999,
+      "step": 1
+     },
+     "group": "downloads",
+     "keywords": [
+      "soulseek",
+      "version",
+      "login"
+     ],
+     "default": 20261201,
+     "advanced": true
+    },
+    {
+     "key": "soulseek.share_folder",
+     "type": "string",
+     "label": "Shared folder",
+     "description": "Not set",
+     "value": "",
+     "phoneOnly": true,
+     "phoneOnlyReason": "Chosen on the phone.",
+     "group": "downloads",
+     "keywords": [
+      "soulseek",
+      "share",
+      "upload",
+      "folder"
+     ],
+     "default": ""
+    }
+   ]
+  },
+  {
+   "id": "assistant",
+   "title": "AI Assistant (Jarvis)",
+   "subtitle": "LLM provider, Gemini key, Ollama endpoint and research mode",
+   "fields": [
+    {
+     "key": "assistant.llm_enabled",
+     "type": "bool",
+     "label": "Jarvis",
+     "value": true,
+     "group": "jarvis",
+     "keywords": [
+      "assistant",
+      "ai",
+      "llm",
+      "agent"
+     ],
+     "default": true
+    },
+    {
+     "key": "assistant.llm_provider",
+     "type": "enum",
+     "label": "AI provider",
+     "value": "gemini",
+     "options": [
+      {
+       "value": "gemini",
+       "label": "Google Gemini"
+      },
+      {
+       "value": "ollama",
+       "label": "Local server"
+      }
+     ],
+     "group": "jarvis",
+     "keywords": [
+      "assistant",
+      "ai",
+      "gemini",
+      "ollama",
+      "provider"
+     ],
+     "default": "gemini"
+    },
+    {
+     "key": "assistant.gemini_api_key",
+     "type": "secret",
+     "label": "Gemini API key",
+     "help": "Kept on the phone. The computer can replace it, never read it.",
+     "isSet": true,
+     "group": "jarvis",
+     "keywords": [
+      "assistant",
+      "ai",
+      "gemini",
+      "key",
+      "api"
+     ]
+    },
+    {
+     "key": "assistant.gemini_model",
+     "type": "string",
+     "label": "Gemini model",
+     "value": "gemini-2.5-flash",
+     "constraints": {
+      "maxLength": 120
+     },
+     "group": "jarvis",
+     "keywords": [
+      "assistant",
+      "ai",
+      "gemini",
+      "model"
+     ]
+    },
+    {
+     "key": "assistant.load_models",
+     "type": "action",
+     "label": "Load available models",
+     "help": "Lists the models your saved Gemini key can use, so the model above becomes a list to pick from.",
+     "actionLabel": "Load",
+     "rpc": "settings.ai_models",
+     "group": "jarvis",
+     "keywords": [
+      "assistant",
+      "gemini",
+      "models",
+      "refresh"
+     ]
+    },
+    {
+     "key": "assistant.test_connection",
+     "type": "action",
+     "label": "Test connection",
+     "help": "Sends one short request to the saved provider and says whether it answered.",
+     "actionLabel": "Test",
+     "rpc": "settings.ai_test",
+     "group": "jarvis",
+     "keywords": [
+      "assistant",
+      "test",
+      "connection",
+      "check"
+     ]
+    },
+    {
+     "key": "assistant.research_mode",
+     "type": "enum",
+     "label": "Web research",
+     "value": "hybrid",
+     "options": [
+      {
+       "value": "hybrid",
+       "label": "Smart hybrid (recommended)"
+      },
+      {
+       "value": "weights",
+       "label": "Training weights only"
+      },
+      {
+       "value": "web_snippets",
+       "label": "Web search snippets"
+      },
+      {
+       "value": "google_grounding",
+       "label": "Google Search grounding"
+      }
+     ],
+     "group": "jarvis",
+     "keywords": [
+      "assistant",
+      "research",
+      "web",
+      "grounding",
+      "search"
+     ],
+     "default": "hybrid"
+    },
+    {
+     "key": "assistant.ollama_endpoint",
+     "type": "string",
+     "label": "Server address",
+     "value": "http://localhost:11434/v1",
+     "constraints": {
+      "maxLength": 240
+     },
+     "group": "jarvis",
+     "keywords": [
+      "assistant",
+      "ollama",
+      "local",
+      "server",
+      "url"
+     ]
+    },
+    {
+     "key": "assistant.ollama_model",
+     "type": "string",
+     "label": "Model name",
+     "value": "llama3.2",
+     "constraints": {
+      "maxLength": 120
+     },
+     "group": "jarvis",
+     "keywords": [
+      "assistant",
+      "ollama",
+      "local",
+      "model"
+     ]
+    },
+    {
+     "key": "assistant.personality_prompt",
+     "type": "string",
+     "label": "Instructions for Jarvis",
+     "help": "Custom personality prompt for Jarvis. Leave blank for default.",
+     "value": "",
+     "constraints": {
+      "maxLength": 2000
+     },
+     "multiline": true,
+     "presets": [
+      {
+       "label": "Default Jarvis",
+       "value": "You are Jarvis, a concise, sophisticated AI assistant embedded in the Mai An Lab high-fidelity music app. Address the user as 'sir'."
+      },
+      {
+       "label": "Casual Mate",
+       "value": "You are a chill, passionate music enthusiast mate who loves introducing hidden gems. Speak casually and address the user as 'mate'."
+      },
+      {
+       "label": "Sarcastic Critic",
+       "value": "You are a witty, slightly sarcastic audiophile and music critic. Give funny commentary on tracks and address the user as 'chief'."
+      },
+      {
+       "label": "ZAX AI (NCR)",
+       "value": "You are a ZAX AI Supercomputer from the Fallout universe. You are an unwavering patriot of the New California Republic (NCR), delivering music analysis with wasteland analytical precision and NCR civic pride. Address the user as 'Citizen'."
+      },
+      {
+       "label": "Reset to Default",
+       "value": ""
+      }
+     ],
+     "group": "jarvis",
+     "keywords": [
+      "assistant",
+      "personality",
+      "prompt",
+      "persona",
+      "tone"
+     ],
+     "default": ""
+    }
+   ]
+  },
+  {
+   "id": "metadata",
+   "title": "Library & Metadata",
+   "subtitle": "Missing details and library behaviour",
+   "fields": [
+    {
+     "key": "general.fill_song_details",
+     "type": "bool",
+     "label": "Fill in missing details",
+     "help": "Looks songs up by name on MusicBrainz, Deezer and iTunes, and fills in missing details, covers and artist pictures, and covers for search results. Music files are not changed. Left to a computer that does it.",
+     "value": false,
+     "group": "discovery",
+     "keywords": [
+      "metadata",
+      "song",
+      "fill",
+      "cover",
+      "artwork",
+      "picture"
+     ],
+     "default": false
+    }
+   ]
+  },
+  {
+   "id": "updates",
+   "title": "Updates",
+   "subtitle": "New versions of Mai An from GitHub",
+   "fields": [
+    {
+     "key": "general.check_updates",
+     "type": "bool",
+     "label": "Check daily",
+     "help": "Once a day the phone asks GitHub whether a newer Mai An is out. Nothing downloads until you tap Update.",
+     "value": true,
+     "group": "system",
+     "keywords": [
+      "update",
+      "updates",
+      "github",
+      "version",
+      "release",
+      "new"
+     ],
+     "default": true
+    }
+   ]
+  },
+  {
+   "id": "permissions",
+   "title": "Android Permissions & System",
+   "subtitle": "OS-level consents managed directly on the phone",
+   "fields": [
+    {
+     "key": "permissions.android",
+     "type": "action",
+     "label": "Notifications, microphone & storage access",
+     "actionLabel": "Manage on phone",
+     "phoneOnly": true,
+     "phoneOnlyReason": "Android OS permissions must be granted directly on the phone.",
+     "group": "system",
+     "keywords": [
+      "permission",
+      "notifications",
+      "microphone",
+      "storage",
+      "access"
+     ]
+    },
+    {
+     "key": "permissions.vpn_consent",
+     "type": "action",
+     "label": "VPN consent",
+     "actionLabel": "Manage on phone",
+     "phoneOnly": true,
+     "phoneOnlyReason": "Android VPN consent dialogs can only be approved on the phone.",
+     "group": "system",
+     "keywords": [
+      "vpn",
+      "permission",
+      "consent",
+      "soulseek"
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -28,7 +28,6 @@ import 'package:mai_an_lab/settings/config_controller.dart';
 import 'package:mai_an_lab/settings/groups.dart' show AdvancedGroup;
 import 'package:mai_an_lab/settings/settings_page.dart';
 import 'package:mai_an_lab/settings/settings_kit.dart';
-import 'package:mai_an_lab/library/free_up.dart';
 import 'package:mai_an_lab/network/hub_network.dart';
 import 'package:mai_an_lab/settings/device_card.dart';
 import 'package:mai_an_lab/settings/sync_hub.dart';
@@ -36,6 +35,7 @@ import 'package:mai_an_lab/stream/streamer.dart';
 import 'package:mai_an_lab/sync/app_sync_host.dart';
 import 'package:mai_an_lab/sync/companion_client.dart'
     show CompanionAuthError, CompanionHttpError, FeatureRow;
+import 'package:mai_an_lab/sync/drive_here.dart';
 import 'package:mai_an_lab/sync/keep_here.dart';
 import 'package:mai_an_lab/sync/library_sync.dart';
 import 'package:mai_an_lab/sync/offload_library.dart';
@@ -230,14 +230,14 @@ void main() {
     WidgetTester tester, {
     StateBundles? bundles,
     OffloadLibrary? library,
-    FreeUpLibrary? freeUp,
+    DriveHere? drive,
     bool network = false,
   }) async {
     final hub = SyncHubGroup(
       manager: m,
       bundles: bundles,
       library: library,
-      freeUp: freeUp,
+      drive: drive,
     );
     tester.view.physicalSize = const Size(390 * 3, 844 * 3);
     tester.view.devicePixelRatio = 3;
@@ -498,13 +498,13 @@ void main() {
         )
         .last;
     await tester.scrollUntilVisible(
-      find.text('Streaming'),
+      find.text('Streamed songs'),
       200,
       scrollable: scroll,
     );
-    await tester.ensureVisible(find.text('Streaming'));
+    await tester.ensureVisible(find.text('Streamed songs'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Streaming'));
+    await tester.tap(find.text('Streamed songs'));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('Clear streamed songs'),
@@ -512,7 +512,6 @@ void main() {
       scrollable: scroll,
     );
     await tester.pumpAndSettle();
-    expect(find.text('Usage unavailable'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Isobel'),
       -200,
@@ -594,28 +593,20 @@ void main() {
       pref: (k) => streamPrefs[k],
       savePref: (k, v) async => streamPrefs[k] = v,
     );
-    final free = _FreeUp();
-    await pumpHub(tester, freeUp: free);
+    final drive = DriveHere(m, null);
+    await pumpHub(tester, drive: drive);
     await connect(tester);
     await tester.scrollUntilVisible(
-      find.text('What it keeps'),
+      find.text('Independent'),
       200,
       scrollable: find.byType(Scrollable).first,
     );
     // The connection's snackbar leaves first (it may cover the section).
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
-    expect(find.text('MUSIC ON THIS PHONE'), findsOneWidget);
-    // Automatic by default, said without opening it.
+    expect(find.text('THIS DEVICE'), findsOneWidget);
+    // The household's default until another is picked, which needs no word.
     expect(m.keepHere.choice, SyncChoice.automatic);
-    expect(find.text('Automatic: the songs you download'), findsOneWidget);
-    expect(find.text('Every song'), findsNothing);
-    await tester.ensureVisible(find.text('What it keeps'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('What it keeps'));
-    await tester.pumpAndSettle();
-    // Automatic is the quality until another is picked.
-    expect(find.text('Auto'), findsOneWidget);
     // None of the old words are left.
     for (final old in [
       'Local',
@@ -626,15 +617,17 @@ void main() {
       'Keep files here as',
       'HOW YOUR LIBRARY WORKS',
       'Mirror at lower res',
-      'Mirror',
-      'Independent',
+      'Songs I choose',
+      'Songs kept here',
+      'Automatic',
+      'Auto',
     ]) {
       expect(find.text(old), findsNothing, reason: old);
     }
     await m.keepHere.mark(['u1', 'u2'], on: true);
 
-    Future<void> choose(String label) async {
-      final f = find.text(label).last;
+    Future<void> choose(String label, {bool first = false}) async {
+      final f = first ? find.text(label).first : find.text(label).last;
       await tester.ensureVisible(f);
       await tester.pumpAndSettle();
       await tester.tap(f);
@@ -644,20 +637,26 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await choose('Every song');
+    await choose('Mirror');
+    // Nothing comes before it is started.
+    expect(m.keepHere.choice, SyncChoice.automatic);
+    await drive.ask({'do': 'rule', 'from': 'all'});
+    await tester.pumpAndSettle();
     expect(m.keepHere.choice, SyncChoice.mirror);
     expect(host.prefs[KeepHere.modePref], 'all');
     // A choice is only what's held: Stream songs stays Always.
     expect(streamPrefs[StreamMode.pref], 'always');
-    // What went would come back.
-    expect(find.text('Free up space'), findsNothing);
-
     // Every quality, one suggested; the one in use stays.
     expect(m.keepHere.format, FormatProfile.opus192);
-    await choose('Quality');
-    await choose('Original');
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('drive-quality')).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('drive-quality')).first);
+    await tester.pumpAndSettle();
+    await choose('Original', first: true);
     expect(m.keepHere.format, FormatProfile.original);
-    expect(find.text('Shrink songs already here'), findsNothing);
+    expect(find.text('Make larger songs smaller'), findsNothing);
     for (final t in ['Original', 'CD', 'Opus', 'AAC', 'MP3']) {
       expect(find.text(t), findsWidgets, reason: t);
     }
@@ -674,37 +673,23 @@ void main() {
     expect(host.prefs[KeepHere.qualityPref], 'opus_192k');
     expect(streamPrefs[StreamMode.pref], 'always');
 
-    // The files here are left alone until it is asked for.
-    expect(m.keepHere.swap, isFalse);
-    await choose('Shrink songs already here');
+    // A mirror in another quality makes its copies again; songs chosen one
+    // by one keep their file.
     expect(m.keepHere.swap, isTrue);
-    await choose('Shrink songs already here');
+    expect(find.text('Make larger songs smaller'), findsNothing);
+    await choose('Independent');
     expect(m.keepHere.swap, isFalse);
-
-    // The quality is its own: Independent keeps it.
-    await choose('Songs I choose');
     expect(m.keepHere.choice, SyncChoice.independent);
     expect(m.keepHere.mode, KeepMode.picked);
     expect(m.keepHere.format, FormatProfile.opus192);
 
-    // Back to Automatic, a quality like the others.
-    await choose('Auto');
-    expect(m.keepHere.choice, SyncChoice.automatic);
-    expect(find.text('Shrink songs already here'), findsNothing);
-
-    // Free up space (5.0 D.5): how much, then the run, marks kept.
-    final tile = find.text('Free up space');
-    await tester.ensureVisible(tile);
-    await tester.tap(tile);
-    await tester.pumpAndSettle();
-    expect(find.text('All that can go'), findsOneWidget);
-    await tester.tap(find.text('All that can go'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'Free up space'));
-    await tester.pumpAndSettle();
-    expect(free.asked, [3 << 30]);
-    expect(free.keep, {'u1', 'u2'});
-    expect(notices, noticed('Freed 3.0 GB (2 files)', containing: true));
+    // Immutable: the quality is said, not picked.
+    await choose('Immutable');
+    expect(m.keepHere.fixed, isTrue);
+    expect(find.text('Stays Opus 192'), findsOneWidget);
+    expect(find.text('Accepts'), findsNothing);
+    await choose('Immutable');
+    expect(m.keepHere.fixed, isFalse);
     await drain(tester);
   });
 
@@ -1366,25 +1351,4 @@ void main() {
       await drain(tester);
     });
   });
-}
-
-class _FreeUp implements FreeUpLibrary {
-  final asked = <int>[];
-  Set<String>? keep;
-
-  @override
-  Future<({int here, int files, int could, int couldFiles})?> freeUpCheck(
-    Set<String> keep,
-  ) async => (here: 10 << 30, files: 100, could: 3 << 30, couldFiles: 30);
-
-  @override
-  Future<({int bytes, int files, int kept, String? failed})> freeUp(
-    int bytes, {
-    Set<String> keep = const {},
-    void Function(String path)? release,
-  }) async {
-    asked.add(bytes);
-    this.keep = keep;
-    return (bytes: 3 << 30, files: 2, kept: 0, failed: null);
-  }
 }

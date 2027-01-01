@@ -17,6 +17,7 @@ import '../sync/p2p_link.dart' show P2pLib;
 import '../sync/qr_scan_page.dart';
 import '../sync/sync_manager.dart';
 import '../sync/update_check.dart';
+import '../ui/slide_choice.dart';
 import '../ui/tokens.dart';
 import 'first_run_permissions.dart';
 import 'onboarding.dart';
@@ -820,18 +821,13 @@ class FirstRunPageState extends State<FirstRunPage> {
         const SizedBox(height: 28),
         _note('Open Mai-An on'),
         const SizedBox(height: 10),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
+        SlideChoice<String>(
+          key: const ValueKey('first-run-start'),
+          value: _startup,
+          onChanged: (key) => setState(() => _startup = key),
+          options: [
             for (final (key, label) in kOnboardingStartups)
-              ChoiceChip(
-                key: ValueKey('first-run-start-$key'),
-                avatar: Icon(_startIcons[key], size: 18),
-                label: Text(label),
-                selected: key == _startup,
-                onSelected: (_) => setState(() => _startup = key),
-              ),
+              SlideOption(key, label, icon: _startIcons[key]),
           ],
         ),
         const SizedBox(height: 28),

@@ -3,6 +3,7 @@ import 'package:mai_an_core/song_match.dart' show firstLook, kShownFields;
 
 import '../core/notify.dart';
 import '../library/library_pictures.dart';
+import '../ui/look_feed.dart';
 import '../ui/tokens.dart';
 import 'song_facts.dart';
 
@@ -61,24 +62,6 @@ String factsLine(FactsView v) {
     _ => 'All songs checked$on',
   };
 }
-
-/// How far it is: [n] of [of]. The bar glides to where it gets.
-Widget factsProgress(BuildContext context, int n, int of) => ClipRRect(
-  borderRadius: BorderRadius.circular(3),
-  child: TweenAnimationBuilder<double>(
-    tween: Tween(end: of <= 0 ? 0 : (n / of).clamp(0, 1).toDouble()),
-    duration: MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : Tokens.motionSlow,
-    curve: Tokens.curveIn,
-    builder: (context, at, _) => LinearProgressIndicator(
-      value: at,
-      minHeight: 5,
-      backgroundColor: context.tones.edge,
-      semanticsLabel: 'Songs checked',
-    ),
-  ),
-);
 
 /// Has [facts] do what [body] says; what goes wrong is said. True when it
 /// worked.
@@ -274,7 +257,7 @@ class _FactsHomeCardState extends State<FactsHomeCard> {
             if (facts.ask == FactsAsk.first && v != null)
               Padding(
                 padding: const EdgeInsets.only(top: 10),
-                child: factsProgress(context, v.looked, v.firstOf),
+                child: LookProgress(v.looked, v.firstOf),
               ),
             if (facts.ask != FactsAsk.turnOn && v != null && v.art.isNotEmpty)
               Padding(

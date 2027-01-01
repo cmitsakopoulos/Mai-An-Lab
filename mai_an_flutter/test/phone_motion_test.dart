@@ -22,6 +22,7 @@ import 'package:mai_an_lab/search/search_screen.dart';
 import 'package:mai_an_lab/settings/config_controller.dart';
 import 'package:mai_an_lab/settings/settings_page.dart';
 import 'package:mai_an_lab/ui/page_header.dart';
+import 'package:mai_an_lab/ui/slide_track.dart';
 import 'package:mai_an_lab/ui/sliding_segmented.dart';
 
 import 'fake_backend.dart';
@@ -82,7 +83,7 @@ void main() {
       final pill = find
           .descendant(
             of: find.byType(SlidingSegmented<AppTab>),
-            matching: find.byType(FractionallySizedBox),
+            matching: find.byKey(SlideTrack.pillKey),
           )
           .first;
       final start = t.getCenter(pill).dx;

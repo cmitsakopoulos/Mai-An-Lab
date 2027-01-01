@@ -40,11 +40,21 @@ class Store {
       db.execute('PRAGMA foreign_keys = ON');
       final s = Store._(db, path);
       s._migrate(snapshots);
+      _restrictFile(path);
       return s;
     } catch (_) {
       db.close();
       rethrow;
     }
+  }
+
+  static void _restrictFile(String path) {
+    if (Platform.isWindows) return;
+    try {
+      for (final p in [path, '$path-wal', '$path-shm']) {
+        if (File(p).existsSync()) Process.runSync('chmod', ['600', p]);
+      }
+    } catch (_) {}
   }
 
   void close() => db.close();
@@ -74,6 +84,7 @@ class Store {
     final f = File('${dir.path}/companion_${label}_$ts.db');
     if (f.existsSync()) f.deleteSync();
     db.execute('VACUUM INTO ?', [f.path]);
+    _restrictFile(f.path);
     final old =
         dir
             .listSync()
@@ -226,7 +237,7 @@ class Store {
 
 /// Each entry takes the schema from version i to i + 1. Never edit one that
 /// has shipped: add another.
-final List<void Function(Database)> _migrations = [_v1, _v2, _v3, _v4];
+final List<void Function(Database)> _migrations = [_v1, _v2, _v3, _v4, _v5];
 
 void _v1(Database db) {
   db.execute('''
@@ -341,5 +352,29 @@ void _v4(Database db) {
     ALTER TABLE tracks ADD COLUMN added_date INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE tracks ADD COLUMN bitrate INTEGER NOT NULL DEFAULT 0;
     DELETE FROM meta WHERE key = 'library';
+  ''');
+}
+
+/// 5.3: the files Mai An itself put on a drive, by the folder's id in the
+/// catalogue and the path there (only those are ever replaced or removed by
+/// a drive's rule), and the one-time copies under way.
+void _v5(Database db) {
+  db.execute('''
+    CREATE TABLE drive_copies (
+      loc TEXT NOT NULL,
+      path TEXT NOT NULL,
+      fmt TEXT NOT NULL,
+      once INTEGER NOT NULL DEFAULT 0,
+      at INTEGER NOT NULL,
+      PRIMARY KEY (loc, path)
+    ) WITHOUT ROWID;
+    CREATE TABLE copy_jobs (
+      id INTEGER PRIMARY KEY,
+      to_drive TEXT NOT NULL,
+      title TEXT NOT NULL,
+      fmt TEXT NOT NULL,
+      songs TEXT NOT NULL,
+      at INTEGER NOT NULL
+    );
   ''');
 }

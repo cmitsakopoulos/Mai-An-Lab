@@ -18,7 +18,7 @@ const PLACES = [
   ['Downloads', 'downloads', 'down', 'downloads queue history'],
   ['Playlists', 'library/playlists', 'addpl', 'lists smart mix'],
   ['Jarvis', 'hub/jarvis', 'bot', 'assistant ai chat ask messages'],
-  ['Sound', 'audio', 'sliders', 'audio eq equaliser equalizer dsp dynamism punch presets bass treble'],
+  ['Audio & DSP', 'audio', 'sliders', 'sound audio eq equaliser equalizer dsp dynamism punch presets bass treble'],
   ['Metadata', 'tools/metadata', 'file', 'tags tagging edit covers artwork musicbrainz tools'],
   ['To review', 'tools/review', 'check', 'review inbox proposals duplicates same song tags disagree conflicts matches tools'],
   ['Listening', 'home/listening', 'wave', 'stats statistics most played top charts'],

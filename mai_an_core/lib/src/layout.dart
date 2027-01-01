@@ -34,12 +34,15 @@ enum KeepMode {
 /// holds waits until the two are joined or told apart ([Catalogue.twinOn]):
 /// its file would be a second copy of the same recording, and with both
 /// files on both devices nothing would ever join them. A song marked by
-/// hand comes as asked.
+/// hand comes as asked; so does [keep] under [KeepMode.picked], but for the
+/// songs not in [marked], when that is given: those a rule asks for, such as
+/// what another drive holds (5.3).
 List<String> wantedHere(
   Catalogue cat, {
   required String device,
   required KeepMode mode,
   Set<String> keep = const {},
+  Set<String>? marked,
   int limit = 200,
 }) {
   if (mode == KeepMode.own) return const [];
@@ -70,15 +73,21 @@ List<String> wantedHere(
     return out;
   }
   final uids = keep.toList();
+  final coming = <int>{};
+  final twin = marked == null ? null : cat.twinOn(device, also: coming);
   for (var i = 0; i < uids.length && out.length < limit; i += 500) {
     final part = uids.sublist(i, (i + 500).clamp(0, uids.length));
     for (final r in cat.db.select(
-      'SELECT s.uid FROM songs s WHERE s.uid IN '
+      'SELECT s.id, s.uid FROM songs s WHERE s.uid IN '
       '(${List.filled(part.length, '?').join(',')}) '
       'AND NOT $here AND $there ORDER BY s.created, s.id LIMIT ?',
-      [...part, device, device, limit - out.length],
+      [...part, device, device, twin == null ? limit - out.length : -1],
     )) {
-      out.add(r['uid'] as String);
+      if (out.length >= limit) break;
+      final uid = r['uid'] as String, id = r['id'] as int;
+      if (twin != null && !marked!.contains(uid) && twin(id)) continue;
+      coming.add(id);
+      out.add(uid);
     }
   }
   return out;
@@ -86,16 +95,23 @@ List<String> wantedHere(
 
 /// The last-copy rule (5.0 D.4): what the other devices hold of a song,
 /// beside a file here, by device name. A file here may go only when
-/// [same] is not empty: another device holds these exact bytes.
+/// [same] is not empty: another device holds these exact bytes. A copy Mai An
+/// made smaller may go too while the lossless file it can be made from again
+/// is there ([source]).
 class CopiesElsewhere {
   const CopiesElsewhere({
     this.same = const [],
+    this.source = const [],
     this.unchecked = const [],
     this.other = const [],
   });
 
   /// Devices holding a file with the same hash.
   final List<String> same;
+
+  /// Devices and drives holding a lossless file of the song; only looked at
+  /// for a smaller copy Mai An made.
+  final List<String> source;
 
   /// Devices holding a file not hashed yet (none of theirs matches).
   final List<String> unchecked;
@@ -105,7 +121,7 @@ class CopiesElsewhere {
   final List<String> other;
 
   /// The file here may go.
-  bool get safe => same.isNotEmpty;
+  bool get safe => same.isNotEmpty || source.isNotEmpty;
 
   /// No other device holds any file of the song.
   bool get only => same.isEmpty && unchecked.isEmpty && other.isEmpty;
@@ -118,6 +134,7 @@ class CopiesElsewhere {
     ];
     return CopiesElsewhere(
       same: names(j['same']),
+      source: names(j['source']),
       unchecked: names(j['unchecked']),
       other: names(j['other']),
     );
@@ -127,6 +144,7 @@ class CopiesElsewhere {
     'safe': safe,
     'only': only,
     'same': same,
+    if (source.isNotEmpty) 'source': source,
     'unchecked': unchecked,
     'other': other,
   };
@@ -143,6 +161,10 @@ class CopiesElsewhere {
 /// ([lossless], or inferred from this device's file rows), remote files with
 /// a lossy codec are never treated as [CopiesElsewhere.same] or
 /// [CopiesElsewhere.unchecked].
+///
+/// [drives] are the other drives of this device that are connected now, by
+/// location id: what they hold counts as elsewhere, each by its own name
+/// (5.3). [made]: the file is a smaller copy Mai An made.
 CopiesElsewhere copiesElsewhere(
   Catalogue cat,
   int songId,
@@ -150,20 +172,31 @@ CopiesElsewhere copiesElsewhere(
   required String device,
   Map<String, Set<String>> known = const {},
   bool? lossless,
+  Set<int> drives = const {},
+  bool made = false,
 }) {
   final localLossless =
       lossless ?? _localFileIsLossless(cat, songId, sha256, device: device);
   final byDevice =
-      <String, ({String name, List<({String? sha, bool knownLossy})> files})>{};
+      <
+        String,
+        ({
+          String name,
+          List<({String? sha, bool knownLossy, bool lossless})> files,
+        })
+      >{};
   for (final r in cat.db.select(
-    'SELECT COALESCE(l.device, l.uid) AS dev, '
-    'COALESCE(d.name, l.name) AS name, f.sha256 AS sha, '
+    "SELECT CASE WHEN COALESCE(l.device, l.uid) = ? THEN 'loc:' || l.id "
+    'ELSE COALESCE(l.device, l.uid) END AS dev, '
+    'CASE WHEN COALESCE(l.device, l.uid) = ? THEN l.name '
+    'ELSE COALESCE(d.name, l.name) END AS name, f.sha256 AS sha, '
     'f.codec AS codec, f.bit_depth AS bit_depth '
     'FROM files f JOIN locations l ON l.id = f.location_id '
     'LEFT JOIN devices d ON d.uid = l.device '
-    'WHERE f.song_id = ? AND COALESCE(l.device, l.uid) != ? '
+    'WHERE f.song_id = ? AND (COALESCE(l.device, l.uid) != ? '
+    'OR l.id IN (${drives.join(',')})) '
     'ORDER BY name, dev',
-    [songId, device],
+    [device, device, songId, device],
   )) {
     final dev = r['dev'] as String;
     final codec = '${r['codec'] ?? ''}'.trim();
@@ -171,10 +204,18 @@ CopiesElsewhere copiesElsewhere(
     byDevice
         .putIfAbsent(dev, () => (name: r['name'] as String, files: []))
         .files
-        .add((sha: r['sha'] as String?, knownLossy: knownLossy));
+        .add((
+          sha: r['sha'] as String?,
+          knownLossy: knownLossy,
+          lossless: isLosslessFile(r),
+        ));
   }
   final same = <String>[], unchecked = <String>[], other = <String>[];
+  final source = <String>[];
   for (final MapEntry(key: dev, value: v) in byDevice.entries) {
+    if (made && !localLossless && v.files.any((f) => f.lossless)) {
+      source.add(v.name);
+    }
     final eligible = localLossless
         ? [
             for (final f in v.files)
@@ -195,7 +236,12 @@ CopiesElsewhere copiesElsewhere(
       other.add(v.name);
     }
   }
-  return CopiesElsewhere(same: same, unchecked: unchecked, other: other);
+  return CopiesElsewhere(
+    same: same,
+    source: source,
+    unchecked: unchecked,
+    other: other,
+  );
 }
 
 bool _localFileIsLossless(
@@ -245,11 +291,16 @@ typedef FreeUpFile = ({
 /// lossy copies (5.2 C7). Whether a file may really go is the last-copy
 /// rule's ([copiesElsewhere]), asked file by file when it is removed.
 /// [device] is this device's catalogue id; at most [limit] files.
+///
+/// For one drive of it (5.3): its folders' location ids are [at], and the
+/// other drives connected now are [drives], which count as elsewhere.
 List<FreeUpFile> freeUpOrder(
   Catalogue cat, {
   required String device,
   Set<String> keep = const {},
   int limit = 2000,
+  Set<int>? at,
+  Set<int> drives = const {},
 }) => [
   for (final r in cat.db.select(
     'SELECT f.id, f.song_id, f.path, COALESCE(f.size, 0) AS size, s.uid, '
@@ -257,9 +308,11 @@ List<FreeUpFile> freeUpOrder(
     'f.added) AS last '
     'FROM files f JOIN locations l ON l.id = f.location_id '
     'JOIN songs s ON s.id = f.song_id '
-    'WHERE COALESCE(l.device, l.uid) = ? AND EXISTS ('
+    'WHERE COALESCE(l.device, l.uid) = ? '
+    '${at == null ? '' : 'AND l.id IN (${at.join(',')}) '}AND EXISTS ('
     'SELECT 1 FROM files g JOIN locations m ON m.id = g.location_id '
-    'WHERE g.song_id = f.song_id AND COALESCE(m.device, m.uid) != ? '
+    'WHERE g.song_id = f.song_id AND (COALESCE(m.device, m.uid) != ? '
+    'OR m.id IN (${drives.join(',')})) '
     'AND (NOT ${_sqlLosslessRow.replaceAll('{r}', 'f')} OR ${_sqlNotKnownLossy('g')})) '
     'ORDER BY last, f.id LIMIT ?',
     [device, device, limit + keep.length],

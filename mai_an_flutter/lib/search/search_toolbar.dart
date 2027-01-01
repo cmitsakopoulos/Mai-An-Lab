@@ -4,6 +4,7 @@ import '../soulseek/soulseek_ui.dart';
 import '../ui/anchored_menu.dart';
 import '../ui/app_switch.dart';
 import '../ui/frost.dart';
+import '../ui/slide_choice.dart';
 import '../ui/tokens.dart';
 import '../ui/page_header.dart';
 import 'search_controller.dart';
@@ -350,19 +351,20 @@ class _RefineSheetState extends State<_RefineSheet> {
                       ],
                     ),
                     const SizedBox(height: 16),
-                    const _SheetLabel('Lowest bitrate (lossy files)'),
+                    const _SheetLabel('Lowest bitrate, kbps (lossy files)'),
                     Opacity(
                       opacity: r.losslessOnly ? 0.4 : 1,
                       child: IgnorePointer(
                         ignoring: r.losslessOnly,
-                        child: Wrap(
-                          spacing: 6,
-                          children: [
+                        child: SlideChoice<int>(
+                          value: r.minBitrate,
+                          onChanged: (b) => set(r.copyWith(minBitrate: b)),
+                          options: [
                             for (final b in SearchRefine.bitrateSteps)
-                              _Choice(
-                                label: b == 0 ? 'Any' : '$b kbps',
-                                selected: r.minBitrate == b,
-                                onTap: () => set(r.copyWith(minBitrate: b)),
+                              SlideOption(
+                                b,
+                                b == 0 ? 'Any' : '$b',
+                                says: b == 0 ? null : '$b kbps',
                               ),
                           ],
                         ),
@@ -436,32 +438,40 @@ class _Choice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(Tokens.radiusPill),
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: Tokens.motionFast,
-          curve: Tokens.curveIn,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-          decoration: BoxDecoration(
-            color: selected
-                ? accent.withValues(alpha: 0.18)
-                : context.tones.surface2.withValues(alpha: 0.7),
-            borderRadius: BorderRadius.circular(Tokens.radiusPill),
-            border: Border.all(
+    // The selectors' colours ([SlidePill]), for what doesn't fit in one.
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(Tokens.radiusPill),
+          onTap: onTap,
+          child: AnimatedContainer(
+            duration: Tokens.motionBase,
+            curve: Tokens.curveIn,
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+            decoration: BoxDecoration(
               color: selected
-                  ? context.tones.tintEdge(accent)
-                  : context.tones.edge,
+                  ? accent.withValues(alpha: 0.22)
+                  : context.tones.text.withValues(alpha: 0.07),
+              borderRadius: BorderRadius.circular(Tokens.radiusPill),
+              border: Border.all(
+                color: selected
+                    ? context.tones.tintEdge(accent)
+                    : Colors.transparent,
+              ),
             ),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              color: selected ? accent : context.tones.text,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
+            child: AnimatedDefaultTextStyle(
+              duration: Tokens.motionBase,
+              style: DefaultTextStyle.of(context).style.merge(
+                TextStyle(
+                  color: selected ? context.tones.text : context.tones.dim,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              child: Text(label),
             ),
           ),
         ),

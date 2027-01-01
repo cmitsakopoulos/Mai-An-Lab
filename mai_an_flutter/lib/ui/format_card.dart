@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:mai_an_core/catalogue.dart' show FormatFamily, FormatProfile;
 
+import 'slide_choice.dart';
 import 'tokens.dart';
 
 /// The one card a file type and bitrate are chosen on (5.3), wherever a
@@ -19,6 +20,7 @@ class FormatCard extends StatefulWidget {
     this.usual,
     this.says,
     this.auto,
+    this.others,
     this.wait = Duration.zero,
   });
 
@@ -33,6 +35,9 @@ class FormatCard extends StatefulWidget {
 
   /// Leaves the choice to the app, a type of its own in front.
   final ({String label, String? says})? auto;
+
+  /// What stands at the corner of the choices other devices made.
+  final Widget? Function(bool Function(FormatProfile f) of)? others;
 
   /// How long a choice stands before [onPick] hears of it, so that going
   /// through a type to its bitrate is one choice.
@@ -110,17 +115,20 @@ class _FormatCardState extends State<FormatCard> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _Row([
-          if (auto != null)
-            _Choice(auto.label, on: now == null, onTap: () => _pick(null)),
-          for (final t in types)
-            _Choice(
-              t.label,
-              on: now?.family == t,
-              usual: usual?.family == t,
-              onTap: () => _type(t),
-            ),
-        ]),
+        SlideChoice<FormatFamily?>(
+          value: now?.family,
+          onChanged: (t) => t == null ? _pick(null) : _type(t),
+          options: [
+            if (auto != null) SlideOption(null, auto.label),
+            for (final t in types)
+              SlideOption(
+                t,
+                t.label,
+                marked: usual?.family == t,
+                corner: widget.others?.call((f) => f.family == t),
+              ),
+          ],
+        ),
         const SizedBox(height: Tokens.s8),
         ConstrainedBox(
           constraints: const BoxConstraints(minHeight: _height),
@@ -133,21 +141,25 @@ class _FormatCardState extends State<FormatCard> {
                 SizedBox(
                   width:
                       rates.length *
-                      46 *
+                      48 *
                       (MediaQuery.textScalerOf(context).scale(13) / 13).clamp(
                         1,
                         1.7,
                       ),
-                  child: _Row([
-                    for (final f in rates)
-                      _Choice(
-                        '${f.bitrateKbps}',
-                        says: '${f.bitrateKbps} kbps',
-                        on: f == now,
-                        usual: f == usual,
-                        onTap: () => _pick(f),
-                      ),
-                  ]),
+                  child: SlideChoice<FormatProfile>(
+                    value: now!,
+                    onChanged: _pick,
+                    options: [
+                      for (final f in rates)
+                        SlideOption(
+                          f,
+                          '${f.bitrateKbps}',
+                          says: '${f.bitrateKbps} kbps',
+                          marked: f == usual,
+                          corner: widget.others?.call((x) => x == f),
+                        ),
+                    ],
+                  ),
                 ),
                 Text('kbps', style: dim),
               ],
@@ -161,129 +173,7 @@ class _FormatCardState extends State<FormatCard> {
   }
 }
 
-const _height = 38.0;
-
-class _Choice {
-  const _Choice(
-    this.label, {
-    required this.on,
-    required this.onTap,
-    this.usual = false,
-    this.says,
-  });
-  final String label;
-  final bool on;
-  final bool usual;
-  final String? says;
-  final VoidCallback onTap;
-}
-
-/// Choices side by side in one frame, each as wide as its word asks; what
-/// doesn't fit in big type goes on a second line.
-class _Row extends StatelessWidget {
-  const _Row(this.choices);
-  final List<_Choice> choices;
-
-  @override
-  Widget build(BuildContext context) {
-    final tones = context.tones, accent = Theme.of(context).colorScheme.primary;
-    final scaler = MediaQuery.textScalerOf(context);
-    const style = TextStyle(fontSize: 13, fontWeight: FontWeight.w600);
-    double least(String s) {
-      final p = TextPainter(
-        text: TextSpan(
-          text: s,
-          style: DefaultTextStyle.of(context).style.merge(style),
-        ),
-        textDirection: TextDirection.ltr,
-        textScaler: scaler,
-      )..layout();
-      final w = p.width + 14;
-      p.dispose();
-      return w;
-    }
-
-    final widths = [for (final c in choices) least(c.label)];
-    final need = widths.fold(0.0, (a, b) => a + b);
-    Widget one(_Choice c, double width) => SizedBox(
-      width: width,
-      child: Semantics(
-        button: true,
-        inMutuallyExclusiveGroup: true,
-        selected: c.on,
-        label: '${c.says ?? c.label}${c.usual ? ', the default' : ''}',
-        excludeSemantics: true,
-        onTap: c.onTap,
-        child: InkWell(
-          onTap: c.onTap,
-          borderRadius: BorderRadius.circular(Tokens.radiusControl),
-          child: AnimatedContainer(
-            duration: Tokens.motionFast,
-            constraints: const BoxConstraints(minHeight: _height),
-            decoration: BoxDecoration(
-              color: c.on ? accent.withValues(alpha: .16) : Colors.transparent,
-              borderRadius: BorderRadius.circular(Tokens.radiusControl),
-              border: Border.all(
-                color: c.on ? accent : Colors.transparent,
-                width: 1.5,
-              ),
-            ),
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Text(
-                    c.label,
-                    maxLines: 1,
-                    softWrap: false,
-                    overflow: TextOverflow.visible,
-                    style: style.copyWith(color: c.on ? tones.text : tones.dim),
-                  ),
-                ),
-                if (c.usual)
-                  Positioned(
-                    bottom: 3,
-                    child: Container(
-                      width: 12,
-                      height: 2,
-                      decoration: BoxDecoration(
-                        color: accent,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-    return Material(
-      color: tones.text.withValues(alpha: .07),
-      borderRadius: BorderRadius.circular(Tokens.radiusControl),
-      clipBehavior: Clip.antiAlias,
-      child: LayoutBuilder(
-        builder: (context, box) {
-          final more = (box.maxWidth - need) / choices.length;
-          final row = Row(
-            children: [
-              for (final (i, c) in choices.indexed)
-                one(c, widths[i] + (more > 0 ? more : 0)),
-            ],
-          );
-          return more >= 0
-              ? row
-              : Wrap(
-                  children: [
-                    for (final (i, c) in choices.indexed) one(c, widths[i]),
-                  ],
-                );
-        },
-      ),
-    );
-  }
-}
+const _height = 40.0;
 
 class _Default extends StatelessWidget {
   const _Default();

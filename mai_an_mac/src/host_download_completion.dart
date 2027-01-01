@@ -21,7 +21,10 @@ class HostDownloadCompletion {
   final String Function() root;
   final Ffmpeg encoder;
   final FormatProfile Function() deviceFormat;
-  final void Function(String file) catalogue;
+
+  /// Takes the saved file into the library; its path when it went to another
+  /// drive.
+  final String? Function(String file) catalogue;
 
   Future<({String path, String format})> publish(
     String rawPath,
@@ -72,7 +75,7 @@ class HostDownloadCompletion {
       finalPath = p.join(folder.path, '$stem (${++id})$ext');
     }
     File(output).renameSync(finalPath);
-    catalogue(finalPath);
+    finalPath = catalogue(finalPath) ?? finalPath;
     final label = output == rawPath ? input.label : format.label;
     return (path: finalPath, format: label.isEmpty ? 'Audio' : label);
   }

@@ -29,6 +29,7 @@ import 'package:mai_an_core/catalogue.dart'
         EngineStore,
         Flow,
         GraphTimeline,
+        KeepFixed,
         KeptArea,
         LinkFact,
         LinkPath,
@@ -114,7 +115,13 @@ import 'own_songs.dart';
 import 'peer_fetch.dart';
 import 'peer_link.dart';
 import 'peers.dart';
+import 'drive_looks.dart';
+import 'places.dart';
+import 'drive_control.dart';
+import 'drive_copies.dart';
+import 'drive_rules.dart';
 import 'quick_copies.dart';
+import 'quick_move.dart';
 import 'self_update.dart';
 import 'songs_first.dart';
 import 'library_link.dart';
@@ -815,15 +822,18 @@ class CompanionServer {
   late final MacLocations locations = MacLocations(home, onChange: _changed);
 
   /// 5.0 D.3: what this computer keeps of the library.
-  late final LibraryLayout layout = LibraryLayout(
-    settings: settings,
-    cat: home.catalogue,
-    device: () => home.sync.deviceUid,
-    fetches: fetches,
-    kept: _keptArea,
-    onChange: _changed,
-    onFormatChange: (_) => unawaited(sayRecord(force: true)),
-  );
+  late final LibraryLayout layout =
+      LibraryLayout(
+          settings: settings,
+          cat: home.catalogue,
+          device: () => home.sync.deviceUid,
+          fetches: fetches,
+          kept: _keptArea,
+          onChange: _changed,
+          onFormatChange: (_) => unawaited(sayRecord(force: true)),
+        )
+        ..folders = ((of) => drives.foldersOf(of, drives.list()))
+        ..fixed = () => drives.receivingFixed;
 
   /// The last-copy rule (5.0 D.4): the phone hashes its files only when a
   /// hash is needed, so before this computer lets go of songs, the live
@@ -874,7 +884,7 @@ class CompanionServer {
     cat: home.catalogue,
     peers: peers,
     destFor: _fetchDir,
-    landed: (path, uid) => locations.fileLanded(path, songUid: uid),
+    landed: _fetched,
     onChange: _changed,
     log: _note,
     onFailed: (title, error) => post(
@@ -891,7 +901,7 @@ class CompanionServer {
       uid,
       dir,
       locations.placeOf,
-      format: layout.format,
+      format: _fetchFormat(uid),
       ffmpeg: ffmpeg,
       onNote: _copyNote,
     ),
@@ -900,17 +910,18 @@ class CompanionServer {
     onNote: _copyNote,
     // 5.3 H3: one fill on the stream path, from the phone too.
     streamIn: (uid, {again = false}) =>
-        playback.fillSong(uid, again: again, target: layout.format),
+        playback.fillSong(uid, again: again, target: _fetchFormat(uid)),
     phoneHas: (uid) => live.up && where.phonePathsOf([uid]).isNotEmpty,
     drop: (uid, fileIds) {
       final bad = fileCheck.damaged;
+      final may = fileIds.where((id) => _replacedWell(uid, id, fileIds));
       final n =
           locations.dropReplaced(
-            fileIds.where((id) => !bad.contains(id)),
+            may.where((id) => !bad.contains(id)),
             (old) => mayDropReplaced(old, layout.format),
           ) +
           // A damaged one has nothing to keep.
-          locations.dropReplaced(fileIds.where(bad.contains), (_) => true);
+          locations.dropReplaced(may.where(bad.contains), (_) => true);
       if (n > 0) _changed();
     },
     blocked: _cantKeep,
@@ -925,6 +936,56 @@ class CompanionServer {
     ),
   );
 
+  /// The quality song [uid] is fetched in: that of the drive that asked.
+  FormatProfile _fetchFormat(String uid) =>
+      copies.fetchTo[uid]?.format ?? layout.format;
+
+  /// Whether file [id] of song [uid] may give way to the one that came. On
+  /// an Immutable drive only a lossless file takes its place there.
+  bool _replacedWell(String uid, int id, Iterable<int> gone) {
+    final cat = home.catalogue;
+    final on = cat.db.select(
+      'SELECT location_id AS l FROM files WHERE id = ?',
+      [id],
+    );
+    final d = on.isEmpty ? null : drives.fixedAt(on.first['l'] as int);
+    final song = cat.songIdByUid(uid);
+    return d == null ||
+        song == null ||
+        drives.fixedOf(d) == KeepFixed.quality ||
+        copiesOf(cat, song, here: home.sync.deviceUid).any(
+          (c) =>
+              c.lossless &&
+              d.uids.contains(c.locationUid) &&
+              !gone.contains(c.fileId),
+        );
+  }
+
+  /// Where the song file just saved at [path] is now: see
+  /// [DriveRules.settle].
+  String settle(String path) => drives.settle(path, log: _note);
+
+  /// Song [uid] came from another device, to [path].
+  void _fetched(String path, String uid) {
+    path = settle(path);
+    locations.fileLanded(path, songUid: uid);
+    final to = copies.fetchTo.remove(uid), at = locations.placeOf(path);
+    if (at == null) return;
+    // One chosen by hand is its chooser's; what a rule brought goes with its
+    // song.
+    if (to == null && (layout.rule.idle || layout.keep.contains(uid))) return;
+    final loc = home.catalogue.db.select(
+      'SELECT uid FROM locations WHERE id = ?',
+      [at.id],
+    );
+    copies.note(
+      loc.single['uid'] as String,
+      at.rel,
+      to?.format ?? layout.format,
+      once: to?.once ?? false,
+    );
+  }
+
   int _ticks = 0;
   late final DiskRoom room = DiskRoom(HostOs.current.diskSpace);
 
@@ -936,8 +997,9 @@ class CompanionServer {
       [uid],
     );
     // What another device holds can wait there until the drive is back.
-    if (locations.awayAt(receiveDir)) return Future.value(_driveAway);
-    return _cantReceive(r.first['n'] as int? ?? 0);
+    final to = copies.fetchTo[uid]?.root;
+    if (locations.awayAt(to ?? receiveDir)) return Future.value(_driveAway);
+    return _cantReceive(r.first['n'] as int? ?? 0, to);
   }
 
   static const _driveAway = "The drive with the music folder isn't connected";
@@ -949,7 +1011,7 @@ class CompanionServer {
     to: () => receiveDir,
     landed: (path, uid) {
       locations.ensureFolder(receiveDir);
-      locations.fileLanded(path, songUid: uid);
+      locations.fileLanded(settle(path), songUid: uid);
       _changed();
     },
     load: () => (settings.get('waiting_songs') as List?) ?? const [],
@@ -959,8 +1021,8 @@ class CompanionServer {
 
   /// Why [bytes] more can't be saved here now, or null: a disk would be too
   /// full (the one it goes to, or the one a song is streamed to first).
-  Future<String?> _cantReceive(int bytes) async {
-    final dir = waiting.root;
+  Future<String?> _cantReceive(int bytes, [String? to]) async {
+    final dir = to ?? waiting.root;
     final free =
         await room.lacks(dir, bytes) ??
         await room.lacks(home.cache.path, bytes);
@@ -1027,19 +1089,22 @@ class CompanionServer {
     final sid = cat.songIdByUid(uid);
     if (sid == null) return Mend.none;
     final all = copiesOf(cat, sid, here: home.sync.deviceUid);
-    if (all.any((c) => !c.here && c.sha == sha)) {
-      if (await _cantKeep(uid) != null) return Mend.later;
+    // Another drive of this computer, when it is here, needs no link.
+    final near = [
+      for (final c in all)
+        if (c.here && c.sha == sha && c.fileId != fileId && c.root != null)
+          ?safePathAt(c.root!, c.path),
+    ].where((f) => File(f).existsSync()).firstOrNull;
+    if (near != null || all.any((c) => !c.here && c.sha == sha)) {
+      if (near == null && await _cantKeep(uid) != null) return Mend.later;
       final dest = File('${File(path).parent.path}/.maian-mend-$fileId');
       try {
         if (dest.existsSync()) dest.deleteSync();
-        final good = await playback.fetchExact(uid, sha, dest.path);
+        final good = near == null
+            ? await playback.fetchExact(uid, sha, dest.path)
+            : await File(near).copy(dest.path);
         if (good == null || await hashFile(good) != sha) return Mend.later;
-        try {
-          _setAside.createSync(recursive: true);
-          await File(path).copy('${_setAside.path}/$fileId ${_baseName(path)}');
-        } on FileSystemException {
-          // The disk can't read it any more: nothing to set aside.
-        }
+        await _putAside(fileId, path);
         renameFileRetrying(good, path);
         cat.setFileRepaired(
           fileId,
@@ -1062,7 +1127,7 @@ class CompanionServer {
         !all.any(
           (c) => !c.here && !clearlyAbove(copyTier(mine), copyTier(c)),
         )) {
-      return Mend.none;
+      return mine == null ? Mend.none : await _copyAgain(mine, uid, path, all);
     }
     fetches
       ..forget(uid, path)
@@ -1075,12 +1140,58 @@ class CompanionServer {
     return Mend.coming;
   }
 
+  Future<void> _putAside(int fileId, String path) async {
+    try {
+      _setAside.createSync(recursive: true);
+      await File(path).copy('${_setAside.path}/$fileId ${_baseName(path)}');
+    } on FileSystemException {
+      // The disk can't read it any more: nothing to set aside.
+    }
+  }
+
+  /// The damaged file [mine] at [path] goes, and its drive gets the song
+  /// again from a copy no worse, or from the lossless one it was made from.
+  Future<Mend> _copyAgain(
+    SongCopy mine,
+    String uid,
+    String path,
+    List<SongCopy> all,
+  ) async {
+    final drive = drives.list().where((d) => d.holds(path)).firstOrNull;
+    if (drive == null) return Mend.none;
+    final made = copies.madeAt(mine.locationUid, mine.path)?.format;
+    if (!all.any(
+      (c) =>
+          c.fileId != mine.fileId &&
+          !(c.here && drive.uids.contains(c.locationUid)) &&
+          copies.takes(drive, c) &&
+          (made != null && made.transcodes
+              ? c.lossless
+              : !clearlyAbove(copyTier(mine), copyTier(c))),
+    )) {
+      return Mend.none;
+    }
+    await _putAside(mine.fileId, path);
+    if (locations.dropReplaced([mine.fileId], (_) => true) == 0) {
+      return Mend.later;
+    }
+    copies.once(
+      drive,
+      title: 'Damaged songs',
+      songs: [uid],
+      format: made ?? FormatProfile.original,
+    );
+    return Mend.coming;
+  }
+
   /// 5.3 H3: where this Mac keeps the songs it got, for quality upgrades:
   /// the receive folder, only when it is a folder of its own (set as the
   /// receive folder below a library folder, or the default one). When the
   /// first library folder takes received songs, its files are the user's,
   /// and none is replaced.
   KeptArea? _keptArea() {
+    // The files of an Immutable drive aren't swapped for others.
+    if (drives.receivingFixed != null) return null;
     final dir = receiveDir;
     final own = settings.receiveDir != null || dir == home.defaultReceiveDir;
     if (!own) return null;
@@ -1106,7 +1217,7 @@ class CompanionServer {
   /// Where a song fetched from another computer lands: the receive folder,
   /// in its artist's and album's folders, as a song from the phone does.
   String _fetchDir(Map<String, Object?> song) {
-    final root = receiveDir;
+    final root = copies.fetchTo['${song['uid']}']?.root ?? receiveDir;
     Directory(root).createSync(recursive: true);
     locations.ensureFolder(root);
     final artist = _safeName(
@@ -1302,6 +1413,7 @@ class CompanionServer {
             return streamQuality.capFor(relayed: n.relayed, metered: n.metered);
           },
           onConverted: sayRelayOnly,
+          picked: () => streamQuality.pick,
           phoneMakes: _phoneMakes,
           prefer: () => streamPreferred,
           phoneName: () => _activeDevice(),
@@ -1379,7 +1491,7 @@ class CompanionServer {
           phoneRoute: phoneRouteWords,
         )
         ..streamLimit = streamCacheLimit
-        ..quick = quick.of;
+        ..quick = _nearCopy;
 
   /// The other computers that said they can't convert songs (no ffmpeg),
   /// this session.
@@ -1446,9 +1558,8 @@ class CompanionServer {
     dir: Directory('${home.root.path}/quick'),
     here: () => home.sync.deviceUid,
     on: () => settings.get(QuickCopies.setting) as bool?,
-    turnOn: () => settings.set(QuickCopies.setting, true),
+    turnOff: () => settings.set(QuickCopies.setting, null),
     otherDisk: () => locations.onOtherDisk(home.root.path),
-    server: () => role == DeviceRole.server,
     room: room,
     away: locations.away,
     format: () => smallerFormat,
@@ -1458,7 +1569,73 @@ class CompanionServer {
     log: _note,
   );
 
-  /// The page's switch for them.
+  /// The disks with music, and what each holds.
+  late final DriveRules drives = DriveRules(
+    home,
+    settings,
+    locations,
+    layout: () => layout,
+    receiveDir: () => receiveDir,
+  );
+
+  /// The copies that follow from it.
+  late final DriveCopies copies = DriveCopies(
+    home,
+    locations,
+    rules: drives,
+    room: room,
+    ffmpeg: ffmpeg,
+    turn: songs.turn,
+    fetch: fetches.add,
+    unfetch: fetches.cancel,
+    onChange: _changed,
+    onJobDone: _copyDone,
+    log: _note,
+  );
+
+  /// The copies kept out of sight before, becoming music files.
+  late final QuickMove quickMove = QuickMove(
+    home.catalogue,
+    quick: quick,
+    copies: copies,
+    rules: drives,
+    here: () => home.sync.deviceUid,
+    asked: () => settings.get('quick_move') == true,
+    setAsked: (on) => settings.set('quick_move', on ? true : null),
+    turn: songs.turn,
+    onDone: () {
+      copies.soon();
+      _changed();
+    },
+    log: _note,
+  );
+
+  void _copyDone(CopyJob job, int done, int failed) => post(
+    Notice(
+      'Copied once',
+      '${done == 1 ? 'One song' : '$done songs'} copied: ${job.title}'
+          '${failed == 0 ? '' : '. $failed couldn\'t be copied'}',
+      kind: failed == 0 ? NoticeKind.done : NoticeKind.problem,
+      route: '#household',
+    ),
+  );
+
+  /// What plays in place of a file whose drive is asleep or away.
+  ({File file, FormatProfile? as})? _nearCopy(SongCopy c) =>
+      copies.near(c) ?? quick.of(c);
+
+  /// Where the music of this computer is, disk by disk.
+  late final MusicPlaces places = MusicPlaces(
+    home,
+    locations,
+    quick: quick,
+    drives: drives,
+    more: (d, all) => driveControl.facts(d, all),
+    streamed: () => playback.streamCache.knownUsage,
+    onChange: _changed,
+  );
+
+  /// The page's switch for [quick].
   void setQuickCopies(bool on) {
     settings.set(QuickCopies.setting, on);
     quick.soon();
@@ -1510,19 +1687,14 @@ class CompanionServer {
         : DeviceRole.companion;
   }
 
-  /// Stream from first (5.3 R10): `server` (default), `best` or a
-  /// device's uid.
-  String get streamFirst {
-    final v = settings.get('stream_first');
-    return v is String && v.isNotEmpty ? v : 'server';
-  }
-
-  /// Stream quality (5.3): the switch and the player's pick, as on the
-  /// phone. Replaces On slow connections (`stream_slow`).
+  /// Stream quality (5.3): the files as they are at home, the household's
+  /// smaller copy on a metered network, or the player's pick.
   StreamQuality get streamQuality => StreamQuality.read(
-    (key) => key == StreamQuality.smallerPref
-        ? smallerFormat.wire
-        : settings.get(key),
+    (key) => switch (key) {
+      StreamQuality.smallerPref => smallerFormat.wire,
+      StreamQuality.pickPref => settings.get(key),
+      _ => null,
+    },
   );
 
   /// The household's default for a smaller copy, where nobody picks another
@@ -1531,16 +1703,13 @@ class CompanionServer {
     if (!home.catalogueOpen || home.catalogue.sync == null) {
       return FormatProfile.suggested();
     }
-    return FormatProfile.smaller(
-      SharedSettings(home.catalogue).read(SharedSetting.smallerFormat),
-    );
+    return FormatProfile.smaller(_sharedHere(SharedSetting.smallerFormat));
   }
 
-  /// [streamQuality] for the page: the switch and the player's pick.
+  /// The player's pick, for the page.
   Map<String, Object?> streamQualityJson() {
     final q = streamQuality;
     return {
-      'originals_metered': q.onMetered == FormatProfile.original,
       'pick': q.pick?.wire,
       // The player's label while the pick holds.
       'pick_label': q.pick == null ? null : StreamQuality.words(q.pick),
@@ -1714,26 +1883,12 @@ class CompanionServer {
     settings.set(_pickMeteredPref, f == null ? '' : '${phoneNet.metered}');
   }
 
-  /// Sets the switch, which clears the player's pick.
-  void setStreamOriginals(bool onMetered) {
-    settings.set(
-      StreamQuality.meteredPref,
-      onMetered ? FormatProfile.original.wire : StreamQuality.follows,
-    );
-    settings.set(StreamQuality.pickPref, '');
-  }
-
-  /// The device [streamFirst] names; for `server`, the household's server
-  /// (not this computer); null for the best copy.
-  String? get streamPreferred => switch (streamFirst) {
-    'best' => null,
-    'server' => [
-      for (final p in peers.all)
-        if (deviceRecord(home.catalogue, p.uid)?.role == DeviceRole.server)
-          p.uid,
-    ].firstOrNull,
-    final u => u,
-  };
+  /// The device songs stream from first: the household's server (not this
+  /// computer); null for the best copy.
+  String? get streamPreferred => [
+    for (final p in peers.all)
+      if (deviceRecord(home.catalogue, p.uid)?.role == DeviceRole.server) p.uid,
+  ].firstOrNull;
 
   /// 5.2 D18, the one gate: Soulseek logins and downloads run only where
   /// the VPN can be checked. The role no longer matters (5.3): a server
@@ -1777,19 +1932,61 @@ class CompanionServer {
     ffmpeg!.background,
     deviceName,
     turn: songs.turn,
-    locked: () => role == DeviceRole.server,
+    fixed: (id) => switch (drives.fixedAt(id)) {
+      final d? => d.name ?? "This computer's own disk",
+      null => null,
+    },
+    onSmaller: (location, path, format) => copies.note(
+      '${home.catalogue.locations().firstWhere((l) => l['id'] == location)['uid']}',
+      path,
+      format,
+    ),
+  );
+
+  /// What a drive of this computer can be asked, by its page or a phone.
+  /// Clean up and Check this drive (5.3).
+  late final DriveLooks driveLooks = DriveLooks(
+    home,
+    settings,
+    locations,
+    rules: drives,
+    copies: copies,
+    layout: () => layout,
+    learn: phoneHashesFor,
+    fileCheck: () => fileCheck,
+    onChange: () {
+      if (home.catalogueOpen) {
+        unawaited(places.look().then((_) => _changed()).catchError((_) {}));
+      }
+    },
+  );
+
+  late final DriveControl driveControl = DriveControl(
+    home,
+    rules: drives,
+    copies: copies,
+    layout: () => layout,
+    looks: driveLooks,
+    hidden: quickMove,
+    onChange: () async {
+      await places.look();
+      await sayRecord(force: true);
+      _changed();
+    },
   );
 
   Map<String, Object?> convertLibrary(
     Iterable<String> songs,
-    Map<String, dynamic> options,
-  ) {
+    Map<String, dynamic> options, {
+    Set<int>? at,
+  }) {
     if (ffmpeg?.probe == null || !home.catalogueOpen)
       throw StateError('Conversion needs ffmpeg and an open library.');
     final result = _conversions.request(
       songs,
       options['format'],
       confirm: options['confirm'] == true,
+      at: at,
       allowLast: (options['allowLast'] is List
           ? (options['allowLast'] as List).whereType<String>().toSet()
           : const <String>{}),
@@ -1797,6 +1994,28 @@ class CompanionServer {
     if (!result.containsKey('jobId')) return result;
     _tickDownloads();
     return result;
+  }
+
+  /// A phone's view of, and say over, the drives here (5.3): the same as the
+  /// page's. What deletes files is confirmed on the phone first.
+  Future<void> _drivesRequest(HttpRequest req) async {
+    if (_keyOf(req)?['kind'] != 'phone') {
+      return _json(req, {'error': 'A paired phone is required.'}, 403);
+    }
+    final body = await _readJson(req);
+    if (body == null || !home.catalogueOpen) {
+      return _json(req, {'error': 'Say what to do.'}, 400);
+    }
+    try {
+      return _json(req, {
+        ...await driveControl.ask(body.cast()),
+        'places': places.last,
+      });
+    } on StateError catch (e) {
+      return _json(req, {'error': e.message}, 409);
+    } on ArgumentError catch (e) {
+      return _json(req, {'error': '${e.message}'}, 400);
+    }
   }
 
   Future<void> _convertRequest(HttpRequest req) async {
@@ -2113,9 +2332,11 @@ class CompanionServer {
       encoder: ffmpeg!,
       deviceFormat: () => layout.format,
       catalogue: (path) {
-        if (waiting.add(path)) return;
+        if (waiting.add(path)) return null;
         locations.ensureFolder(receiveDir);
-        locations.fileLanded(path);
+        final at = settle(path);
+        locations.fileLanded(at);
+        return at;
       },
     );
     final peer = SoulseekDownloadRunner(
@@ -2288,6 +2509,7 @@ class CompanionServer {
       remote: remote.available ? remote.id : null,
       keepFormat: layout.format,
     );
+    tellStreams();
   }
 
   /// Why `/api/play/*` refuses on a server, in the page's words.
@@ -2904,6 +3126,15 @@ class CompanionServer {
     _loadSent();
     if (phoneOn) await _listen();
     updates.start();
+    // One-time migration on startup: turn any legacy hidden small copies into
+    // real Opus 192 mirror files on the internal disk.
+    if (home.catalogueOpen &&
+        !quickMove.running &&
+        (settings.get(QuickCopies.setting) == true ||
+            (quick.dir.existsSync() &&
+                quick.dir.listSync().any((e) => e is File)))) {
+      quickMove.start();
+    }
     // Keeps the UI's "seen 12 s ago" honest and ends a finished offload;
     // only while a control page is open.
     _tick = Timer.periodic(const Duration(seconds: 5), (_) {
@@ -2912,6 +3143,7 @@ class CompanionServer {
         _seen(p.device, p.ip, deviceId: p.deviceId);
       }
       if (_ticks++ % 60 == 0 && home.catalogueOpen) locations.sawMounts();
+      if (_ticks % 3 == 0) unawaited(_refreshGateway());
       _pokeOwnChanges();
       _peersWatch();
       _sayReach();
@@ -2923,7 +3155,9 @@ class CompanionServer {
       unawaited(fileCheck.tick().catchError((_) {}));
       layout.tick();
       if (home.catalogueOpen) {
-        quick.tick();
+        if (!quickMove.running) quick.tick();
+        copies.tick();
+        quickMove.tick();
         unawaited(
           waiting.settle().catchError((Object e) {
             _note('Moving songs to the music drive: $e');
@@ -2949,6 +3183,7 @@ class CompanionServer {
       // after a drop goes straight to the new one. A type of its own, so
       // an older phone ignores it.
       if (e['kind'] == 'own.addrs') {
+        unawaited(_refreshGateway(fresh: true));
         for (final p in live.peers) {
           p.send({
             't': 'p2p.addrs',
@@ -2959,8 +3194,10 @@ class CompanionServer {
         }
       }
     };
-    linkWatch.onNetwork = ({required online}) =>
-        unawaited(friends.networkChanged(online: online));
+    linkWatch.onNetwork = ({required online}) {
+      unawaited(friends.networkChanged(online: online));
+      unawaited(_refreshGateway(fresh: true));
+    };
     linkWatch.start();
     _watchNet();
     _watchPower();
@@ -2968,14 +3205,140 @@ class CompanionServer {
     return port;
   }
 
+  // ── private vs public Wi-Fi (gateway MAC trust & auto-stealth) ───────────
+
+  String? _gatewayMac;
+  bool _lanExposed = false;
+  Future<void>? _lanSync;
+
+  /// Normalised hardware addresses of routers the user trusts as private LANs.
+  Set<String> get trustedGateways {
+    final raw = settings.get('trusted_gateways');
+    return {
+      if (raw is List)
+        for (final x in raw)
+          if (x is String && normalizeMac(x) != null) normalizeMac(x)!,
+    };
+  }
+
+  bool get _hasPairedDevices => keys.list().isNotEmpty || remote.phone != null;
+
+  bool get _captivePortal =>
+      (remote.status()['net'] as Map?)?['captive_portal'] == true;
+
+  /// Whether this computer is currently on a trusted private network (not a
+  /// public/café Wi-Fi). Captive portals are never trusted.
+  bool get lanTrusted {
+    if (_captivePortal) return false;
+    final mac = _gatewayMac;
+    if (mac == null) return false;
+    return trustedGateways.contains(mac);
+  }
+
+  /// Whether port [port] and discovery beacons should be open to the LAN.
+  /// Unpaired machines stay discoverable for initial setup; paired machines
+  /// open LAN HTTP and beacons only on trusted private routers.
+  bool get _shouldExposeLan => !_hasPairedDevices || lanTrusted;
+
+  Future<void> _refreshGateway({bool fresh = false}) async {
+    final mac = await gatewayMac(fresh: fresh);
+    if (mac != null &&
+        settings.get('trusted_gateways') == null &&
+        role == DeviceRole.server) {
+      settings.set('trusted_gateways', [mac]);
+    }
+    final changed = mac != _gatewayMac;
+    _gatewayMac = mac;
+    await _syncLanExposure();
+    if (changed) _changed();
+  }
+
+  Future<void> _syncLanExposure({bool rebind = true}) {
+    final prev = _lanSync ?? Future<void>.value();
+    final next = prev.then((_) => _doSyncLanExposure(rebind: rebind));
+    _lanSync = next.catchError((_) {});
+    return next;
+  }
+
+  Future<void> _doSyncLanExposure({required bool rebind}) async {
+    final s = _http;
+    if (s == null) return;
+    final wantLan = _shouldExposeLan;
+    if (rebind && wantLan != _lanExposed) {
+      try {
+        await s.close(force: true);
+        final next = await HttpServer.bind(
+          wantLan ? InternetAddress.anyIPv4 : InternetAddress.loopbackIPv4,
+          port,
+        );
+        next.autoCompress = false;
+        _http = next;
+        _lanExposed = wantLan;
+        next.listen(_dispatch);
+        _note(
+          wantLan
+              ? 'Network: private Wi-Fi (fast local link on)'
+              : 'Network: public Wi-Fi (hidden on LAN, encrypted link only)',
+        );
+        _changed();
+      } on SocketException catch (e) {
+        _note('Could not update LAN exposure: $e');
+      }
+    }
+    if (wantLan && beaconOn) {
+      await _startBeacon();
+    } else if (_beacon != null) {
+      _beacon?.stop();
+      _beacon = null;
+    }
+  }
+
+  /// Marks the current router as private ([trusted] = true) or public
+  /// ([trusted] = false), updates LAN exposure and tells connected phones.
+  Future<bool> setNetworkTrusted(bool trusted, {bool rebind = true}) async {
+    final mac = _gatewayMac ?? await gatewayMac(fresh: true);
+    _gatewayMac = mac;
+    if (mac == null) return false;
+    final next = trustedGateways;
+    trusted ? next.add(mac) : next.remove(mac);
+    settings.set('trusted_gateways', next.toList()..sort());
+    await _syncLanExposure(rebind: rebind);
+    final lan = lanTrusted
+        ? [
+            for (final i in await localInterfaces(fresh: true))
+              if (!i.vpn) i.ip,
+          ]
+        : const <String>[];
+    for (final p in live.peers) {
+      p.send({
+        't': 'net.trust',
+        'lan_trusted': lanTrusted,
+        'lan_can_trust': _gatewayMac != null,
+        'lan': lan,
+      });
+    }
+    _changed();
+    return true;
+  }
+
   /// Open the phone-facing port (and the beacon, if on).
   Future<void> _listen() async {
     if (_http != null) return;
+    _gatewayMac = await gatewayMac(fresh: true);
+    if (_gatewayMac != null &&
+        settings.get('trusted_gateways') == null &&
+        role == DeviceRole.server) {
+      settings.set('trusted_gateways', [_gatewayMac!]);
+    }
+    final expose = _shouldExposeLan;
     HttpServer? s;
     var p = port;
     for (var i = 0; i < 5 && s == null; i++, p++) {
       try {
-        s = await HttpServer.bind(InternetAddress.anyIPv4, p);
+        s = await HttpServer.bind(
+          expose ? InternetAddress.anyIPv4 : InternetAddress.loopbackIPv4,
+          p,
+        );
       } on SocketException {
         _note('Port $p is busy, trying ${p + 1}');
       }
@@ -2983,9 +3346,10 @@ class CompanionServer {
     if (s == null) throw StateError('No free port from $port to ${p - 1}');
     s.autoCompress = false;
     _http = s;
+    _lanExposed = expose;
     port = s.port;
     s.listen(_dispatch);
-    if (beaconOn) await _startBeacon();
+    if (expose && beaconOn) await _startBeacon();
     if (usbOn) await _startUsb();
     if (p2p) unawaited(remote.start());
   }
@@ -3053,6 +3417,9 @@ class CompanionServer {
     await _downloadRunner?.close();
     fetches.cancel();
     quick.stop();
+    copies.stop();
+    driveLooks.stopAll();
+    quickMove.stop();
     _pagesEnd?.cancel();
     _endWithPages = null;
     _windowGone?.cancel();
@@ -3130,7 +3497,7 @@ class CompanionServer {
         if (!on) {
           _beacon?.stop();
           _beacon = null;
-        } else if (_http != null) {
+        } else if (_http != null && _shouldExposeLan) {
           await _startBeacon();
         }
         what = on
@@ -3335,7 +3702,7 @@ class CompanionServer {
     final first = _rangeStart(req) == 0 && req.method != 'HEAD';
     // Its copy on this computer's own disk, for a listener: the music's drive
     // is left asleep, and may be unplugged (5.3).
-    final near = c == null || q['bg'] == '1' ? null : quick.of(c);
+    final near = c == null || q['bg'] == '1' ? null : _nearCopy(c);
     final asNear = near == null
         ? false
         : near.as == null
@@ -4501,6 +4868,14 @@ class CompanionServer {
           'min_phone_link': minPhoneLink,
         }, 426);
       }
+      // Never serve non-loopback LAN requests when in stealth/public Wi-Fi mode.
+      if (!_shouldExposeLan &&
+          !remote.carried(req) &&
+          !(req.connectionInfo?.remoteAddress.isLoopback ?? false)) {
+        req.response.statusCode = 403;
+        await req.response.close();
+        return;
+      }
       switch (key) {
         case 'GET /api/v1/ping':
           return await _ping(req);
@@ -4520,6 +4895,8 @@ class CompanionServer {
           return await _p2pEnroll(req);
         case 'POST /api/v1/library/convert':
           return await _convertRequest(req);
+        case 'POST /api/v1/drives':
+          return await _drivesRequest(req);
         case 'POST /api/v1/household-key':
           return await _householdKey(req);
         case 'POST /api/v1/dsp/match':
@@ -4568,6 +4945,8 @@ class CompanionServer {
           return await _network(req);
         case 'POST /api/v1/network/hide':
           return await _hideHubPhone(req);
+        case 'POST /api/v1/network/trust':
+          return await _networkTrust(req);
         case 'GET /api/v1/lyrics':
           return await _lyricsForPhone(req);
         case 'GET /api/v1/facts':
@@ -5059,14 +5438,25 @@ class CompanionServer {
     }
     final offer = ok ? updates.offer : null;
     final engineOffer = ok ? updates.engine.offer : null;
-    // Over the tunnel: this Mac's LAN addresses, so a phone that came home
-    // moves to the direct path (the beacon is off while it's connected).
-    final lan = ok && remote.carried(req)
+    // Over the tunnel: this Mac's LAN addresses, only on a trusted private
+    // network so a phone on public Wi-Fi never downgrades to plaintext HTTP.
+    final lan = ok && remote.carried(req) && lanTrusted
         ? [
             for (final i in await localInterfaces())
               if (!i.vpn) i.ip,
           ]
         : null;
+    // Unauthenticated callers on an untrusted/public network get minimal
+    // info (no hostname, OS, or version) once this computer is paired.
+    if (!ok && _hasPairedDevices && !lanTrusted) {
+      return _json(req, {
+        'status': 'ok',
+        'requires_pairing': true,
+        'authorized': false,
+        'link': linkProtocol,
+        'min_phone_link': minPhoneLink,
+      });
+    }
     await _json(req, {
       'status': 'ok',
       'name': deviceName,
@@ -5104,6 +5494,7 @@ class CompanionServer {
       // and stream cache use.
       if (ok && home.catalogueOpen) 'songs': _songCount(),
       if (ok) 'free': (await _macInfo())['free'],
+      if (ok && home.catalogueOpen) 'places': places.now(),
       if (ok) 'stream_cache': ?playback.streamCache.knownUsage,
       // Link protocol 3: this Mac keeps the library and syncs it with the
       // phone (POST /api/v1/sync/hello, pull, accept).
@@ -5112,6 +5503,8 @@ class CompanionServer {
       // What it keeps (5.3 H4): mirror or independent. A phone
       // offers Send to (this computer) only when it is independent.
       if (ok) 'keeps': layout.choice,
+      if (ok) 'lan_trusted': lanTrusted,
+      if (ok) 'lan_can_trust': _gatewayMac != null,
       'lan': ?lan,
       // Companion v3: the phone may open the live link (GET /api/v1/live).
       if (ok) 'live': LiveLink.version,
@@ -5135,6 +5528,34 @@ class CompanionServer {
     });
   }
 
+  /// Marks this computer's current network as private or public (from a
+  /// paired phone over the link).
+  Future<void> _networkTrust(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    final body = await _readJson(req);
+    if (body == null || body['trusted'] is! bool) {
+      return _json(req, {'error': 'Invalid JSON'}, 400);
+    }
+    final onTunnel = remote.carried(req);
+    final ok = await setNetworkTrusted(
+      body['trusted'] as bool,
+      rebind: onTunnel,
+    );
+    final lan = lanTrusted
+        ? [
+            for (final i in await localInterfaces())
+              if (!i.vpn) i.ip,
+          ]
+        : const <String>[];
+    await _json(req, {
+      'ok': ok,
+      'lan_trusted': lanTrusted,
+      'lan_can_trust': _gatewayMac != null,
+      'lan': lan,
+    });
+    if (!onTunnel) unawaited(_syncLanExposure(rebind: true));
+  }
+
   /// A paired phone hands over its iroh key and gets the Mac's: from then
   /// on it can reach this Mac from anywhere (see [P2pHost]).
   Future<void> _p2pEnroll(HttpRequest req) async {
@@ -5144,7 +5565,29 @@ class CompanionServer {
     if (!remote.available) {
       return _json(req, {'error': 'Remote access is not available'}, 503);
     }
-    final r = await remote.enroll('${body['id'] ?? ''}'.trim().toLowerCase());
+    final newId = '${body['id'] ?? ''}'.trim().toLowerCase();
+    final key = _keyOf(req);
+    final uid = key?['uid'] as String?;
+    final prevUid = settings.get('p2p_phone_uid') as String?;
+    final isLoopback =
+        !remote.carried(req) &&
+        (req.connectionInfo?.remoteAddress.isLoopback ?? false);
+    // Do not let a plain LAN HTTP token silently replace a different
+    // enrolled phone's remote key: require USB, the encrypted tunnel, or the
+    // same paired device UID.
+    if (remote.phone != null &&
+        remote.phone != newId &&
+        !isLoopback &&
+        !remote.carried(req) &&
+        (uid == null || prevUid == null || uid != prevUid)) {
+      return _json(req, {
+        'error': 'Re-enrolling a different phone requires USB or QR pairing',
+      }, 403);
+    }
+    final r = await remote.enroll(newId);
+    if (uid != null && uid.isNotEmpty) {
+      settings.set('p2p_phone_uid', uid);
+    }
     _note('Remote access enrolled for ${_deviceOf(req)}');
     await _json(req, {'status': 'ok', ...r});
   }
@@ -5207,20 +5650,60 @@ class CompanionServer {
     }
   }
 
-  /// The settings that are the same on every device (5.3), by key; null
-  /// where nobody chose. Null while the library isn't open.
+  /// The settings the devices share (5.3), by key, as they are here: this
+  /// computer's own, else the household's; null where nobody chose. Null
+  /// while the library isn't open.
   Map<String, String?>? sharedSettings() {
     if (!home.catalogueOpen || home.catalogue.sync == null) return null;
-    final shared = SharedSettings(home.catalogue);
-    return {for (final s in SharedSetting.values) s.key: shared.read(s)};
+    return {for (final s in SharedSetting.values) s.key: _sharedHere(s)};
   }
 
-  /// Chooses [value] on every device. Throws [FormatException] when it isn't
-  /// one of the setting's choices.
-  void shareSetting(SharedSetting s, String value) {
-    if (!SharedSettings(home.catalogue).write(s, value)) return;
-    if (s == SharedSetting.smallerFormat) quick.soon();
+  String? _sharedHere(SharedSetting s) =>
+      DeviceChoices(home.catalogue).own(s) ??
+      SharedSettings(home.catalogue).read(s);
+
+  /// Who uses what, for the page ([SettingsAcross]).
+  Map<String, Object?>? acrossDevices() =>
+      !home.catalogueOpen || home.catalogue.sync == null
+      ? null
+      : settingsAcross(home.catalogue).toJson();
+
+  /// Chooses [value] for the household, for this computer alone, or, with
+  /// no [household] said, wherever it was kept before. A null [value] lets
+  /// go of this computer's own. Throws [FormatException] when it isn't one
+  /// of the setting's choices.
+  void shareSetting(SharedSetting s, String? value, {bool? household}) {
+    final own = DeviceChoices(home.catalogue), was = _sharedHere(s);
+    if (value == null) {
+      own.keepOwn(s, null);
+    } else if (household ?? !own.isOwn(s)) {
+      SharedSettings(home.catalogue).write(s, value);
+      own.keepOwn(s, null);
+    } else {
+      own.keepOwn(s, value);
+    }
+    if (s == SharedSetting.smallerFormat && was != _sharedHere(s)) {
+      quick.soon();
+    }
+    tellStreams();
     _changed();
+  }
+
+  /// The icon of the device [uid], on every device; null for its usual one.
+  void pickDeviceIcon(String uid, String? icon) {
+    if (DeviceIcons(home.catalogue).pick(uid, icon)) _changed();
+  }
+
+  /// Tells the other devices what this computer streams in. A server has
+  /// its songs itself.
+  void tellStreams() {
+    if (!home.catalogueOpen || home.catalogue.sync == null) return;
+    final own = DeviceChoices(home.catalogue), q = streamQuality;
+    String? as(bool metered) => role == DeviceRole.server
+        ? null
+        : (q.setting(metered: metered) ?? FormatProfile.original).wire;
+    own.tell(DeviceChoices.wifi, as(false));
+    own.tell(DeviceChoices.metered, as(true));
   }
 
   /// Why this computer has no Soulseek login it can open: none set for the
@@ -5392,6 +5875,17 @@ class CompanionServer {
       _note('Paired with $name');
       final token = keys.issue(name: name, kind: kind, uid: uid);
       _tookBack(uid, name);
+      // Local PIN pairing on an unconfigured machine (or over LAN) remembers
+      // this router as private so home Wi-Fi keeps its fast local link.
+      final fromLan = !(req.connectionInfo?.remoteAddress.isLoopback ?? false);
+      if (fromLan || settings.get('trusted_gateways') == null) {
+        final mac = _gatewayMac ?? await gatewayMac(fresh: true);
+        if (mac != null) {
+          _gatewayMac = mac;
+          final next = trustedGateways..add(mac);
+          settings.set('trusted_gateways', next.toList()..sort());
+        }
+      }
       if (kind == 'phone') {
         _seen(
           name,
@@ -5401,13 +5895,17 @@ class CompanionServer {
         );
       }
       _notify(kind == 'phone' ? 'Phone paired' : 'Computer paired', name);
-      return _json(req, {
+      await _json(req, {
         'status': 'paired',
         'token': token,
         'server_name': deviceName,
         'device': home.sync.deviceUid,
         'role': role.name,
       });
+      // Stop LAN beacons immediately if this was a loopback/USB pair on an
+      // untrusted network; avoid tearing down the active loopback socket mid-session.
+      await _syncLanExposure(rebind: false);
+      return;
     }
     _note('Wrong PIN from ${_from(req)}');
     if (pinGuard.wrong()) {
@@ -5977,6 +6475,7 @@ class CompanionServer {
       if (!duplicate) {
         renameFileRetrying(part, dest);
         part = null;
+        dest = settle(dest);
       }
       final dsp = meta['dsp_features'];
       if (dsp is Map<String, Object?> && !duplicate) cache.put(dest, dsp);
@@ -6917,7 +7416,6 @@ class CompanionServer {
       'receive_dir': receiveDir,
       'mac': await _macInfo(),
       'songs': home.catalogueOpen ? _songCount() : null,
-      'quality': settings.quality,
       'last_client': settings.lastClient,
       'first_run': firstRunDue,
       'away': away.explain(),
@@ -7021,7 +7519,7 @@ class CompanionServer {
       'layout': layout.toPage(),
       'quick': quick.toPage(),
       'waiting_songs': waiting.length,
-      'drive_away': home.catalogueOpen && locations.awayAt(receiveDir),
+      if (home.catalogueOpen) 'places': places.now(),
       // A server's files, read again a few each night.
       'check': ?fileCheck.toPage(),
       'backup': {'rev': this.backups.rev, 'running': this.backups.running},
@@ -7056,6 +7554,7 @@ class CompanionServer {
       'providers': providersAllowed,
       'logins': loginStatus(),
       'shared': sharedSettings(),
+      'across': acrossDevices(),
       'filling': fillingNow(),
       'soulseek_unavailable': soulseekUnavailable,
       'soulseek_here': soulseekHere,
@@ -7093,19 +7592,7 @@ class CompanionServer {
         'used': await playback.streamUsage(),
         'limit': playback.streamLimit,
       },
-      // 5.3 R10: Stream from first and On slow connections.
-      'stream_prefs': {
-        'first': streamFirst,
-        ...streamQualityJson(),
-        'devices': [
-          for (final p in peers.all)
-            if (deviceRecord(home.catalogue, p.uid)?.role != DeviceRole.server)
-              {'uid': p.uid, 'name': p.name},
-        ],
-        'has_server': peers.all.any(
-          (p) => deviceRecord(home.catalogue, p.uid)?.role == DeviceRole.server,
-        ),
-      },
+      'stream_prefs': streamQualityJson(),
       'sent': sent.take(30).toList(),
       'sent_total': sent.length,
       'health': health.toJson(),

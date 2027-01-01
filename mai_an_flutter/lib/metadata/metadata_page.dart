@@ -11,6 +11,7 @@ import '../library/edit_sheet.dart';
 import '../library/library_controller.dart';
 import '../library/library_dialogs.dart' show confirmDelete;
 import '../library/library_pictures.dart';
+import '../ui/look_feed.dart';
 import '../ui/anchored_menu.dart';
 import '../ui/app_switch.dart';
 import '../ui/expandable_tile.dart' show ExpandChevron, QuietPress;
@@ -1084,7 +1085,7 @@ class _Now extends StatelessWidget {
             child: v.on && v.reached && v.songs > 0
                 ? Padding(
                     padding: const EdgeInsets.only(top: 10),
-                    child: factsProgress(context, v.songs - v.waiting, v.songs),
+                    child: LookProgress(v.songs - v.waiting, v.songs),
                   )
                 : null,
           ),
@@ -1273,64 +1274,34 @@ class _FeedRow extends StatelessWidget {
       'later' => (Icons.cloud_off_rounded, context.tones.dim),
       _ => (Icons.remove_rounded, context.tones.dim),
     };
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 1),
-            child: AnimatedSwitcher(
-              duration: still ? Duration.zero : Tokens.motionBase,
-              child: Icon(icon, key: ValueKey(icon), size: 18, color: color),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '${l.title} – ${l.artist}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: context.tones.text, fontSize: 13.5),
-                ),
-                const SizedBox(height: 2),
-                AnimatedSwitcher(
-                  duration: still ? Duration.zero : Tokens.motionBase,
-                  // One goes before the other comes: two lines of text over
-                  // each other can't be read.
-                  switchInCurve: const Interval(0.5, 1),
-                  switchOutCurve: const Interval(0.5, 1),
-                  layoutBuilder: (now, before) => Stack(
-                    alignment: Alignment.topLeft,
-                    children: [...before, ?now],
-                  ),
-                  child: done
-                      ? Text(
-                          lookResult(l),
-                          key: const ValueKey('result'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: context.tones.dim,
-                            fontSize: 12.5,
-                          ),
-                        )
-                      : Wrap(
-                          key: const ValueKey('steps'),
-                          spacing: 12,
-                          children: [
-                            for (final e in l.steps.entries)
-                              _Step(sourceName(e.key), e.value),
-                          ],
-                        ),
-                ),
-              ],
-            ),
-          ),
-        ],
+    return LookSongRow(
+      icon: icon,
+      color: color,
+      song: '${l.title} – ${l.artist}',
+      under: AnimatedSwitcher(
+        duration: still ? Duration.zero : Tokens.motionBase,
+        // One goes before the other comes: two lines of text over
+        // each other can't be read.
+        switchInCurve: const Interval(0.5, 1),
+        switchOutCurve: const Interval(0.5, 1),
+        layoutBuilder: (now, before) =>
+            Stack(alignment: Alignment.topLeft, children: [...before, ?now]),
+        child: done
+            ? Text(
+                lookResult(l),
+                key: const ValueKey('result'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: context.tones.dim, fontSize: 12.5),
+              )
+            : Wrap(
+                key: const ValueKey('steps'),
+                spacing: 12,
+                children: [
+                  for (final e in l.steps.entries)
+                    _Step(sourceName(e.key), e.value),
+                ],
+              ),
       ),
     );
   }
@@ -1349,32 +1320,12 @@ class _Step extends StatelessWidget {
       'away' => (Icons.cloud_off_rounded, context.warning, 'didn’t answer'),
       _ => (Icons.more_horiz_rounded, context.tones.dim, 'is being asked'),
     };
-    return Semantics(
-      label: '$name $says',
-      excludeSemantics: true,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          AnimatedSwitcher(
-            duration: MediaQuery.disableAnimationsOf(context)
-                ? Duration.zero
-                : Tokens.motionFast,
-            transitionBuilder: (child, t) => ScaleTransition(
-              scale: t,
-              child: FadeTransition(opacity: t, child: child),
-            ),
-            child: Icon(icon, key: ValueKey(icon), size: 14, color: color),
-          ),
-          const SizedBox(width: 3),
-          Text(
-            name,
-            style: TextStyle(
-              color: step == 'found' ? context.tones.text : context.tones.dim,
-              fontSize: 12.5,
-            ),
-          ),
-        ],
-      ),
+    return LookMark(
+      name,
+      icon: icon,
+      color: color,
+      says: says,
+      strong: step == 'found',
     );
   }
 }

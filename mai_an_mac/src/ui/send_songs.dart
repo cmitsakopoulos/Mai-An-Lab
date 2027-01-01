@@ -42,14 +42,14 @@ export async function handleFiles(files) {
   const lost = audio.length - paths.length;
   if (lost) notify(nSongs(lost) + ' could not be read', {kind: 'problem'});
   if (!paths.length) return;
-  const r = await post('/api/send', {paths, quality: app.S ? app.S.quality : 'aac_vbr_max'});
+  const r = await post('/api/send', {paths});
   if (r._ok) notify('Preparing ' + nSongs(paths.length) + ' for the phone');
 }
 
 export async function sendSongs() {
   const paths = await choosePath({title: 'Send to the phone', files: true, multiple: true, ext: SENDABLE, confirm: 'Send', memo: 'send'});
   if (!paths) return;
-  const r = await post('/api/choose-send', {paths, quality: app.S ? app.S.quality : null});
+  const r = await post('/api/choose-send', {paths});
   if (r.queued) notify('Preparing ' + nSongs(r.queued) + ' for the phone');
 }
 

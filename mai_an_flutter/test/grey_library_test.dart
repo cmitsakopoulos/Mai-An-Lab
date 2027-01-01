@@ -305,7 +305,7 @@ void main() {
     await tester.longPress(find.text('On the computer'));
     await settle();
     expect(find.text('29.6 MB'), findsOneWidget);
-    await tester.tap(find.text('Download to this phone'));
+    await tester.tap(find.text('Download here'));
     await settle();
     expect(spy.asked, hasLength(1));
     expect(spy.asked.single.uids, ['u-flac']);
@@ -321,7 +321,7 @@ void main() {
     await tester.longPress(find.text('Drive'));
     await settle();
     expect(find.text('Archive drive (not connected)'), findsOneWidget);
-    await tester.tap(find.text('Download to this phone'), warnIfMissed: false);
+    await tester.tap(find.text('Download here'), warnIfMissed: false);
     await settle();
     expect(spy.asked, hasLength(1));
     await tester.tapAt(const Offset(10, 20)); // out of the sheet
@@ -336,7 +336,7 @@ void main() {
     await tester.tap(find.text('Drive'));
     await tester.pump();
     expect(find.text('2 selected'), findsOneWidget);
-    await tester.tap(find.byTooltip('Download 2 to this phone'));
+    await tester.tap(find.byTooltip('Download 2 here'));
     await settle();
     expect(spy.asked, hasLength(2));
     // The drive is offline: only the song the Mac can send is asked for.
@@ -612,7 +612,7 @@ void main() {
     }
 
     await held('Only Mac');
-    expect(find.text('Download to this phone'), findsOneWidget);
+    expect(find.text('Download here'), findsOneWidget);
     await tester.tap(find.text('Move'));
     await settle();
     await tester.tap(find.text('To the top'));

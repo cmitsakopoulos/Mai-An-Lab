@@ -253,6 +253,19 @@ class CompanionClient {
     return r.json();
   }
 
+  /// Marks the computer's current router as private ([trusted] = true) or
+  /// public ([trusted] = false). Returns `{ok, lan_trusted, lan_can_trust, lan}`.
+  Future<Map<String, Object?>> setNetworkTrusted(bool trusted) async {
+    final r = await _request(
+      'POST',
+      '/api/v1/network/trust',
+      total: const Duration(seconds: 10),
+      json: {'trusted': trusted},
+    );
+    _check(r, 'Network trust');
+    return r.json();
+  }
+
   /// Trades household keys with this Companion (5.2 F11): sends this
   /// phone's ([wrapped] under the token, or none) and returns the one both
   /// keep, wrapped the same way. Null when it has none, is the server, or
@@ -735,6 +748,23 @@ class CompanionClient {
       }
     }
     _check(r, 'Server set-up');
+  }
+
+  /// The drives of the computer (5.3): reads what one offers, sets what it
+  /// holds, copies to it or cleans it up, as its own page does. What the
+  /// computer says no to is a [StateError] in its words.
+  Future<Map<String, Object?>> drives(Map<String, Object?> body) async {
+    final r = await _request(
+      'POST',
+      '/api/v1/drives',
+      total: const Duration(seconds: 60),
+      json: body,
+    );
+    if (r.status == 400 || r.status == 409) {
+      throw StateError('${r.json()['error'] ?? "It can't do that"}');
+    }
+    _check(r, 'Drives');
+    return r.json();
   }
 
   /// A problem report (the user's, or a caught error) for the Mac's page.

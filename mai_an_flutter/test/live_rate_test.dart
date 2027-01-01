@@ -435,9 +435,13 @@ void main() {
       });
       await tester.pump();
       expect(rate.value, isNull, reason: 'nothing heard of it yet');
+      // A constant bitrate has no number of its own.
       heard = 256000;
       await askAgain(tester, rate);
-      expect(rate.value, 256);
+      expect(rate.value, isNull);
+      heard = 320000;
+      await askAgain(tester, rate);
+      expect(rate.value, 320);
       // Its own file again.
       await tester.runAsync(() async {
         p
@@ -455,10 +459,10 @@ void main() {
       final late = Completer<int?>();
       answer = () => late.future;
       await tester.pump(LiveRate.every);
-      var asks = 0;
+      var asks = 0, heard = 256000;
       answer = () async {
         asks++;
-        return 256000;
+        return heard;
       };
       final busy = Completer<void>();
       backend.busy = busy.future;
@@ -488,7 +492,9 @@ void main() {
         await p.settled;
       });
       await askAgain(tester, rate);
-      expect(rate.value, 256);
+      heard = 320000;
+      await askAgain(tester, rate);
+      expect(rate.value, 320);
       rate.dispose();
     }, variant: iPhone);
 
@@ -533,8 +539,12 @@ void main() {
       rate.dispose();
     }, variant: iPhone);
 
-    testWidgets('stays on Android through a change of copy', (tester) async {
+    testWidgets('goes with a change of copy, on Android as well', (
+      tester,
+    ) async {
       final rate = await shownAt10(tester, 39);
+      // The player says nothing of the new one yet.
+      answer = () async => 0;
       await tester.runAsync(() async {
         p
           ..pause()
@@ -542,7 +552,7 @@ void main() {
         await p.settled;
       });
       await tester.pump(LiveRate.every);
-      expect(rate.value, 912);
+      expect(rate.value, isNull);
       rate.dispose();
     }, variant: android);
 

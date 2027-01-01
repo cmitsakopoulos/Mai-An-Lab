@@ -111,7 +111,7 @@ Future<void> showTrackMenu(
         if (bring != null)
           _MenuEntry(
             bring.cancels ? Icons.close_rounded : Icons.download_rounded,
-            bring.cancels ? 'Cancel download' : 'Download to this phone',
+            bring.cancels ? 'Cancel download' : 'Download here',
             bring.run,
             subtitle: bring.line,
             iconColor: bring.run == null ? dim.withValues(alpha: .38) : null,
@@ -120,9 +120,9 @@ Future<void> showTrackMenu(
         if (keep != null)
           _MenuEntry(
             kept ? Icons.push_pin_outlined : Icons.push_pin_rounded,
-            kept ? 'Stop always keeping' : 'Always keep on this phone',
+            kept ? 'Stop always keeping' : 'Always keep here',
             keep,
-            subtitle: kept ? null : 'Free up space leaves it alone',
+            subtitle: kept ? null : 'Clean up leaves it alone',
             iconColor: dim,
           ),
         if (convert != null)
@@ -409,13 +409,17 @@ class _TrackMenuBodyState extends State<_TrackMenuBody> {
     children: [
       widget.card,
       const SizedBox(height: 12),
-      Row(
-        children: [
-          for (final (i, q) in widget.quick.indexed) ...[
-            if (i > 0) const SizedBox(width: 8),
-            Expanded(child: _QuickButton(q)),
-          ],
-        ],
+      Material(
+        color: context.tones.text.withValues(alpha: .07),
+        borderRadius: BorderRadius.circular(Tokens.radiusPill),
+        child: Padding(
+          padding: const EdgeInsets.all(3),
+          child: Row(
+            children: [
+              for (final q in widget.quick) Expanded(child: _QuickButton(q)),
+            ],
+          ),
+        ),
       ),
       const SizedBox(height: 6),
       for (final g in widget.groups) _group(g),
@@ -511,7 +515,8 @@ class _ChoiceButton extends StatelessWidget {
   }
 }
 
-/// One of the quick buttons: icon over a short label, in an outlined tile.
+/// One of the quick buttons: icon over a short label. They stand together in
+/// one capsule, as the selectors' choices do.
 class _QuickButton extends StatelessWidget {
   const _QuickButton(this.q);
   final _QuickAction q;
@@ -522,30 +527,23 @@ class _QuickButton extends StatelessWidget {
     final color = q.color ?? context.palette.accent;
     final button = Opacity(
       opacity: on ? 1 : 0.38,
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          onTap: q.run,
-          borderRadius: BorderRadius.circular(Tokens.radiusControl),
-          child: Container(
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            decoration: BoxDecoration(
-              border: Border.all(color: context.tones.edge),
-              borderRadius: BorderRadius.circular(Tokens.radiusControl),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(q.icon, color: color, size: 22),
-                const SizedBox(height: 4),
-                Text(
-                  q.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11, color: context.tones.text),
-                ),
-              ],
-            ),
+      child: InkWell(
+        onTap: q.run,
+        borderRadius: BorderRadius.circular(Tokens.radiusPill - 3),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(q.icon, color: color, size: 22),
+              const SizedBox(height: 4),
+              Text(
+                q.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11, color: context.tones.text),
+              ),
+            ],
           ),
         ),
       ),

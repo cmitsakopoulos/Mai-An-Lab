@@ -355,7 +355,7 @@ class HubNetworkState extends State<HubNetwork> {
     }
 
     String? formatNote(Object? raw) => raw is String && raw.isNotEmpty
-        ? 'Keeps ${parseDeviceKeepFormat(raw).shortLabel}'
+        ? 'Stored as ${parseDeviceKeepFormat(raw).shortLabel}'
         : null;
 
     Widget dotIcon(IconData i, bool on) =>

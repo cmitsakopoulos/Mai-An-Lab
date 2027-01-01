@@ -186,6 +186,11 @@ class NowShare {
   StreamStatus? Function()? streamStatus;
   String? Function()? streamsAs;
 
+  /// Tells when that changed: another quality was picked, or its copy is
+  /// made.
+  Listenable? streamChanges;
+  Listenable? _heard;
+
   /// What the row playing's own file is, "FLAC 24/96", when that is known;
   /// without it a file of the phone's goes by its extension.
   String? Function()? fileType;
@@ -235,6 +240,7 @@ class NowShare {
     _watched = true;
     player.addListener(_changed);
     player.positionTicks.addListener(_ticked);
+    _heard = streamChanges?..addListener(_changed);
     _tick = Timer.periodic(tick, (_) {
       if (player.playing && _watched) _sendNow();
     });
@@ -246,6 +252,8 @@ class NowShare {
     _send = null;
     player.removeListener(_changed);
     player.positionTicks.removeListener(_ticked);
+    _heard?.removeListener(_changed);
+    _heard = null;
     _tick?.cancel();
     _debounce?.cancel();
     _tick = _debounce = null;
@@ -253,7 +261,7 @@ class NowShare {
   }
 
   String _signature() {
-    final e = player.nowPlaying;
+    final e = player.nowPlaying, s = streamStatus?.call();
     return [
       e?.path ?? '',
       e?.title,
@@ -267,6 +275,10 @@ class NowShare {
       player.onRoute,
       player.duration.inSeconds,
       player.art ?? '',
+      streamsAs?.call(),
+      fileType?.call(),
+      s?.stage.name,
+      s?.into,
     ].join('|');
   }
 

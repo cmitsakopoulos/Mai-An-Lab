@@ -13,7 +13,8 @@ import {
 } from '/js/core.js';
 import {confirmPrompt} from '/js/components.js';
 import {revealItem, installHint} from '/js/core.js';
-import {clearCacheButton, cacheSize, forgetDevice, syncNow, syncAsked} from '/js/household.js';
+import {forgetDevice, syncNow, syncAsked} from '/js/household.js';
+import {clearCacheButton, cacheSize, renderExceptionsPanel, songsOf} from '/js/drives.js';
 import {renderPhone} from '/js/pages/phone.js';
 import {renderUpdates} from '/js/pages/updates.js';
 import {drawGraph, lookOf, graphBox, flowWords, LENSES, pathWord, msText, rateText, relayPlace, keepFormatLabel} from '/js/netgraph.js';
@@ -91,6 +92,7 @@ export function renderSystem(s, view) {
   if (tab === 'updates') renderUpdates(s);
   if (tab === 'diagnostics') {
     renderPhone(s, 'diagnostics');
+    renderDiagExceptions(s);
     renderReports(s);
     pullJournal(true);
     renderLog(s);
@@ -378,7 +380,7 @@ function nodeSummary(n, e) {
   const parts = [];
   if (!n.here) parts.push(e ? pathWord(e.path, n.role !== 'phone') + (e.rtt_ms != null ? ' · ' + msText(e.rtt_ms) : '') : '');
   if (n.songs != null) parts.push(compact(n.songs) + ' songs' + (n.only_here ? ', ' + compact(n.only_here) + ' only here' : ''));
-  if (n.keep_format) parts.push('Keeps ' + keepFormatLabel(n.keep_format));
+  if (n.keep_format) parts.push('Stored as ' + keepFormatLabel(n.keep_format));
   if (!n.here && n.behind != null) parts.push(n.behind === 0 ? 'in sync' : compact(n.behind) + ' changes behind');
   return parts.filter(Boolean).join(' · ');
 }
@@ -436,7 +438,7 @@ export function renderNet(s, fromGraph) {
   if (graph && nodeOf(graph.here)) return renderGraph(s);
   $('netMap').className = 'card net';
   const m = s.mac || {};
-  const me = [s.layout?.format ? 'Keeps ' + keepFormatLabel(s.layout.format) : null, s.stream_cache?.used > 0 ? cacheSize(s.stream_cache.used) + ' cached' : null, s.songs != null ? compact(s.songs) + ' songs' : null, m.free != null ? size(m.free) + ' free' : null].filter(Boolean).join(' · ');
+  const me = [s.layout?.format ? 'Stored as ' + keepFormatLabel(s.layout.format) : null, s.stream_cache?.used > 0 ? cacheSize(s.stream_cache.used) + ' cached' : null, s.songs != null ? compact(s.songs) + ' songs' : null, m.free != null ? size(m.free) + ' free' : null].filter(Boolean).join(' · ');
   const hub = node('chip', 'mac', s.name, 'This computer · ' + roleOf(s.role) + (me ? ' · ' + me : ''), () => selectNode('here'));
   const phones = phonesOf(s), computers = (s.household && s.household.computers) || [];
   const spokes = [...phones.map(p => phoneSpoke(s, p)), ...computers.map(computerSpoke), ...elsewhere(s, phones, computers)];
@@ -502,7 +504,7 @@ function elsewhere(s, phones, computers) {
   const near = new Set([h.me, ...computers.map(c => c.uid)]);
   const names = new Set(phones.map(p => p.name));
   return (h.devices || []).filter(d => !near.has(d.uid) && !(d.kind === 'phone' && names.has(d.name))).map(d => {
-    const sub = [roleOf(d.role), d.keep_format ? 'Keeps ' + keepFormatLabel(d.keep_format) : null, d.seen ? 'said hello ' + agoMs(d.seen) : null].filter(Boolean).join(' · ');
+    const sub = [roleOf(d.role), d.keep_format ? 'Stored as ' + keepFormatLabel(d.keep_format) : null, d.seen ? 'said hello ' + agoMs(d.seen) : null].filter(Boolean).join(' · ');
     return spoke('off', 'through the others', node(d.kind === 'phone' ? 'phone' : 'chip', '', d.name, sub, e => openMenu(e.currentTarget, [
       {note: d.name + ' is reached through another device. Pair it here to connect directly.'},
       {label: 'Pair a phone or computer', icon: 'plus', run: () => go('settings/add')},
@@ -866,7 +868,7 @@ function renderInspector(s) {
     if (c.songs != null) stats.push(insKv('note', 'Songs', compact(c.songs)));
     if (c.free != null) stats.push(insKv('disk', 'Free space', size(c.free)));
     if (c.cache != null) stats.push(insKv('box', 'Stream cache', cacheSize(c.cache)));
-    if (n && n.keep_format) stats.push(insKv('hq', 'Keeps format', keepFormatLabel(n.keep_format)));
+    if (n && n.keep_format) stats.push(insKv('hq', 'Stored as', keepFormatLabel(n.keep_format)));
     if (n && n.behind != null) stats.push(insKv('refresh', 'Sync state', n.behind === 0 ? 'In sync' : compact(n.behind) + ' behind'));
     kids.push(
       el('div', {class: 'net-ins-head'},
@@ -1018,6 +1020,57 @@ export function journalText(e) {
   }
   const rest = Object.entries(d).filter(([k]) => k !== 'rseq').map(([k, v]) => k + '=' + (typeof v === 'object' ? JSON.stringify(v) : v)).join(' ');
   return e.kind + (rest ? ' ' + rest : '');
+}
+
+// ── Mirror exceptions (Diagnostics) ──
+let excAt = 0, excBusy = false, excSig = '', excData = null;
+
+async function pullExceptions(force = false) {
+  if (excBusy) return;
+  if (!force && Date.now() - excAt < 15000 && excData !== null) return;
+  excBusy = true;
+  try {
+    const h = await get('/api/library/health');
+    excData = h.exceptions || [];
+    excAt = Date.now();
+    drawDiagExceptions();
+  } catch (_) {
+  } finally { excBusy = false; }
+}
+
+function renderDiagExceptions(s) {
+  const key = JSON.stringify((s.places || []).map(p => [p.key, p.songs, p.exceptions || 0, p.here]));
+  if (key !== excSig) {
+    excSig = key;
+    pullExceptions(true);
+  } else {
+    pullExceptions(false);
+  }
+}
+
+function drawDiagExceptions() {
+  const box = $('diagExceptions');
+  if (!box) return;
+  const list = excData || [];
+  const total = list.reduce((a, e) => a + (e.n || 0), 0);
+  fill('excRight', total ? badge(songsOf(total), 'warn') : badge('All matched', 'ok'));
+  if (!list.length) {
+    fill(box, el('div', {class: 'rep-none'}, icon('check'), el('span', {}, el('b', {}, 'No mirror exceptions.'), ' Every mirror drive matches its source.')));
+    return;
+  }
+  const host = (app.S && app.S.name) || 'This computer';
+  fill(box, ...list.map(exc => {
+    const from = exc.drive_name || (host + '’s own disk');
+    const summary = [
+      songsOf(exc.n) + ' on ' + from + ' not on ' + exc.source_name,
+      exc.bytes ? size(exc.bytes) : null,
+      exc.movable ? songsOf(exc.movable) + ' can move' : null,
+      exc.lossy_only ? songsOf(exc.lossy_only) + ' lossy' : null,
+    ].filter(Boolean).join(' · ');
+    return el('div', {class: 'diag-exc-group'},
+      el('div', {class: 'diag-exc-head'}, el('b', {}, from + ' → ' + exc.source_name), el('span', {class: 'small mute'}, summary)),
+      renderExceptionsPanel(exc, {onDone: () => pullExceptions(true)}));
+  }));
 }
 
 // ── Problem reports ──

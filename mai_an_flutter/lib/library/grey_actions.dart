@@ -86,8 +86,8 @@ BringHere? bringHere(
   if (t.onPhone || sync == null || uid == null) return null;
   final why = t.canGet ? null : _whereNot(t.place ?? 'Nowhere');
   // Every song comes: there is nothing to ask for, or to cancel.
-  if (sync.coming.all) {
-    return row(line: why ?? 'Comes by itself: this phone keeps every song');
+  if (sync.comesByItself(uid) case final by?) {
+    return row(line: why ?? 'Comes by itself: $by');
   }
   if (sync.keepHere.isKept(uid)) {
     return row(
@@ -102,9 +102,10 @@ BringHere? bringHere(
     0 => null,
     final n => sizeLabel(n),
   };
-  // An MP3 or AAC comes as it is: nothing to choose. Nor before the first
-  // download, which asks for the quality of all of them.
-  if (!keep.qualityPicked || !qualityMatters([t])) {
+  // No choice makes it smaller: nothing to choose. Nor before the first
+  // download, which asks for the quality of all of them. An Immutable phone
+  // has one.
+  if (keep.fixed || !keep.qualityPicked || !qualityMatters([t])) {
     return row(line: size(keep.format), run: download);
   }
   return (
@@ -311,8 +312,8 @@ Future<bool> pickQuality(
               ),
               const SizedBox(height: 12),
               Text(
-                'MP3 and AAC songs come as they are. Change it any time in '
-                'Hub → Devices & Sync.',
+                'A song that is smaller already comes as it is. Change it any '
+                'time in Hub → Devices & Sync.',
                 style: TextStyle(color: sheet.tones.dim, fontSize: 12),
               ),
             ],
@@ -407,15 +408,8 @@ Future<void> playCopy(
   required void Function(String) say,
 }) async {
   if (c.copy.here && c.copy.path == player.currentPath) {
-    final st = sync?.streamer, own = c.copy.path;
-    final other = st?.playsOriginal(own) ?? false;
-    st?.unpin();
-    if (other) {
-      st!
-        ..askOwn(own)
-        ..endOriginal(own);
-    }
-    player.playCurrentFrom(null, again: other);
+    sync?.streamer?.unpin();
+    player.playCurrentFrom(null);
     return;
   }
   final streamer = sync?.streamer;

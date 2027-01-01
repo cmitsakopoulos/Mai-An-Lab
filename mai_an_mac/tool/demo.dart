@@ -8,6 +8,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:mai_an_core/catalogue.dart';
+import 'package:mai_an_core/friends.dart' show FriendCells;
 import 'package:mai_an_core/releases.dart';
 import 'package:mai_an_core/tagger.dart';
 
@@ -16,6 +17,7 @@ import '../src/self_update.dart';
 import '../src/server.dart';
 import '../src/ui_server.dart';
 import '../test/seed_library.dart';
+import 'demo_drives.dart';
 import 'demo_rpc.dart';
 
 Future<void> main(List<String> args) async {
@@ -145,6 +147,28 @@ Future<void> main(List<String> args) async {
 
   // Loopback is trusted, so the "phone" needs no token.
   await call('GET', '/api/v1/ping');
+  // Two more devices, each with a setting or two of its own.
+  for (final (uid, name, role) in [
+    ('demo-phone', 'Pixel 8', DeviceRole.phone),
+    ('demo-laptop', 'Laptop', DeviceRole.companion),
+  ]) {
+    sayWhoIAm(
+      home.catalogue,
+      uid: uid,
+      name: name,
+      kind: role == DeviceRole.phone ? 'phone' : 'mac',
+      role: role,
+      keepFormat: FormatProfile.opus192,
+    );
+  }
+  for (final (key, value) in [
+    ('demo-phone/accent', '#2EC4B6'),
+    ('demo-phone/smaller_format', 'mp3_256k'),
+    ('demo-phone/stream_metered', 'opus_128k'),
+    ('demo-laptop/library_sort', 'album'),
+  ]) {
+    FriendCells(home.catalogue).write('device_setting', key, {'v': value});
+  }
   await call('POST', '/api/v1/phone/health', {
     'device': {
       'model': 'Pixel 8',
@@ -379,6 +403,54 @@ Future<void> main(List<String> args) async {
     'Trip hop',
   );
   srv.locations.add(music.path);
+  // A drive, and this computer's own disk.
+  Map<String, Object?> disk(
+    String? name,
+    bool here,
+    String folder,
+    int songs,
+    double gb,
+    Map<String, int> types, {
+    required double free,
+    required double total,
+  }) => {
+    'name': ?name,
+    'drive': name != null,
+    'here': here,
+    'folders': [folder],
+    'songs': songs,
+    'bytes': (gb * 1e9).round(),
+    'types': types,
+    if (here) 'free': (free * 1e9).round(),
+    if (here) 'total': (total * 1e9).round(),
+  };
+  srv.places.made = [
+    {
+      ...disk(
+        null,
+        true,
+        '/home/sam/Music/MaiAn',
+        9,
+        .36,
+        const {'FLAC': 9, 'M4A': 4, 'MP3': 2},
+        free: 64,
+        total: 124,
+      ),
+      'copies': {'songs': 1271, 'bytes': 6950000000, 'as': 'Opus 192'},
+      'streamed': 1100000000,
+    },
+    disk(
+      'One Touch',
+      Platform.environment['AWAY'] == null,
+      '/mnt/onetouch/Music',
+      1256,
+      57.66,
+      const {'FLAC': 1278},
+      free: 870,
+      total: 931,
+    ),
+  ];
+  demoDrives(srv, one: Platform.environment['ONE'] != null);
 
   // A live phone playing something, answering the mini-player.
   await _livePhone(base, tmp, cat);

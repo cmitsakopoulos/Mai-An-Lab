@@ -440,7 +440,7 @@ bool _validRequest(
 ) =>
     _hasText(targetDevice) &&
     (source == 'library'
-        ? FormatProfile.conversionProfiles.any((format) => format.wire == tier)
+        ? FormatProfile.conversionWires.contains(tier)
         : source == 'soulseek' &&
               const {'mp3', 'cd', 'hires'}.contains(tier)) &&
     items.isNotEmpty &&

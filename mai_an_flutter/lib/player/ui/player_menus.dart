@@ -28,8 +28,8 @@ import 'stream_says.dart';
 /// greyed with why. A copy holds for this play only. A streamed song shows
 /// first what plays now, then the card of types and bitrates (5.3): a pick there
 /// holds for the songs that follow, and the pill is marked while it does.
-/// While a copy is made the pill itself turns from the one into the other
-/// ([QualityMorph]); what goes on is in words at the top of the menu.
+/// A pick shows in the pill at once; while its copy is made colour moves
+/// behind it ([QualityMorph]), and the menu says in words what goes on.
 class QualityButton extends StatefulWidget {
   const QualityButton({super.key, required this.player, required this.accent});
   final PlayerController player;
@@ -216,6 +216,7 @@ class _QualityButtonState extends State<QualityButton> {
       n?['label'],
       (n?['format'] as String?)?.toUpperCase(),
     ].whereType<String>().where((s) => s.isNotEmpty).firstOrNull;
+    final small = n?['optimised'] == true ? label : null;
     final holder = n?['holder'];
     final from = !streams
         ? null
@@ -251,8 +252,9 @@ class _QualityButtonState extends State<QualityButton> {
               _copy(
                 device: c.here ? name : c.device,
                 phone: c.phone,
-                label: c.title,
-                size: c.size,
+                // The one playing says what it plays as.
+                label: c.chosen ? small ?? c.title : c.title,
+                size: c.chosen && small != null ? null : c.size,
                 chosen: c.chosen,
                 why: c.why,
                 onChoose: () => unawaited(computer.pickCopy(c)),
@@ -314,8 +316,8 @@ class _QualityButtonState extends State<QualityButton> {
                     ? 'Elsewhere'
                     : c.copy.deviceName,
                 phone: c.copy.here,
-                label: c.title,
-                size: c.copy.size,
+                label: c.chosen ? as ?? c.title : c.title,
+                size: c.chosen && as != null ? null : c.copy.size,
                 chosen: c.chosen,
                 why: c.why,
                 onChoose: p.chooseCopy == null
@@ -353,10 +355,6 @@ class _QualityButtonState extends State<QualityButton> {
         context,
         label: label ?? 'Quality',
         song: now?['path'],
-        from: switch (now?['stream']) {
-          {'file': final String file} => file,
-          _ => (now?['format'] as String?)?.toUpperCase(),
-        },
         yours: computer.picked,
         color: computer.picked
             ? widget.accent
@@ -403,7 +401,6 @@ class _QualityButtonState extends State<QualityButton> {
         context,
         label: label,
         song: _path,
-        from: now?.title,
         color: color,
         yours: yours,
         onTap: can ? () => _openOnce(_open) : null,
@@ -416,7 +413,6 @@ class _QualityButtonState extends State<QualityButton> {
     required String label,
     required Color color,
     Object? song,
-    String? from,
     bool yours = false,
     VoidCallback? onTap,
   }) {
@@ -470,9 +466,7 @@ class _QualityButtonState extends State<QualityButton> {
                     key: ValueKey(song),
                     stage: says.stage,
                     arrived: says.arrived,
-                    from: from,
-                    to: label,
-                    style: style,
+                    label: label,
                     accent: widget.accent,
                     child: settled,
                   ),

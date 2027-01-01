@@ -5,20 +5,18 @@ import 'package:mai_an_core/catalogue.dart' show StreamStage;
 
 import '../../ui/tokens.dart';
 
-/// The quality pill's inside while a streamed song gets ready (5.3). While
-/// its Optimised copy is made, colour fills the pill behind the original's
-/// name. How far the copy is isn't known, so the colour stays around the
-/// middle until it is made; only then it goes all the way, and one sweep
-/// turns "FLAC 24/96" into "Opus 192". While the song is on its way a light
-/// fills the pill from the left, by how much really came. Any other wait is
-/// a light that passes over it. No words: they are in the menu behind it.
+/// The quality pill's inside while a streamed song gets ready (5.3). It names
+/// what was chosen from the start. While that copy is made, colour fills the
+/// pill behind the name; how far the copy is isn't known, so the colour stays
+/// around the middle and goes all the way once it is made. While the song is
+/// on its way a light fills the pill from the left, by how much really came.
+/// Any other wait is a light that passes over it. No words: they are in the
+/// menu behind it.
 class QualityMorph extends StatefulWidget {
   const QualityMorph({
     super.key,
     required this.stage,
-    required this.from,
-    required this.to,
-    required this.style,
+    required this.label,
     required this.accent,
     required this.child,
     this.arrived,
@@ -30,16 +28,13 @@ class QualityMorph extends StatefulWidget {
   /// How much of the song's first part came, while it is on the way.
   final double? arrived;
 
-  /// The original's name, null when it isn't known.
-  final String? from;
+  /// The name on the pill. Another one when a copy is through means that it
+  /// couldn't be made.
+  final String label;
 
-  /// The name of what will play.
-  final String to;
-
-  final TextStyle style;
   final Color accent;
 
-  /// The pill's inside when nothing goes on.
+  /// The pill's inside.
   final Widget child;
 
   static const inset = EdgeInsets.symmetric(horizontal: 8, vertical: 3);
@@ -52,9 +47,6 @@ class _QualityMorphState extends State<QualityMorph>
     with TickerProviderStateMixin {
   /// How far the colour is, as a fraction of the pill.
   late final _front = AnimationController(vsync: this);
-
-  /// The sweep from the one name to the other.
-  late final _sweep = AnimationController(vsync: this);
 
   /// How strong the colour is: gone once the copy plays.
   late final _tint = AnimationController(
@@ -77,9 +69,8 @@ class _QualityMorphState extends State<QualityMorph>
 
   bool _making = false, _coming = false;
 
-  /// The names it goes between, and the wider one's width; null when no copy
-  /// is made.
-  ({String from, String to, double width})? _names;
+  /// What the copy being made is named, until its colour is gone.
+  String? _copy;
 
   bool get _still => MediaQuery.disableAnimationsOf(context);
 
@@ -98,7 +89,6 @@ class _QualityMorphState extends State<QualityMorph>
   @override
   void dispose() {
     _front.dispose();
-    _sweep.dispose();
     _tint.dispose();
     _light.dispose();
     _got.dispose();
@@ -107,17 +97,10 @@ class _QualityMorphState extends State<QualityMorph>
   }
 
   void _follow() {
-    final stage = widget.stage, from = widget.from;
-    final making =
-        stage == StreamStage.converting && (_making || from != widget.to);
+    final stage = widget.stage, making = stage == StreamStage.converting;
     if (making && !_making) {
       _making = true;
-      final to = widget.to;
-      _names = (
-        from: from ?? to,
-        to: to,
-        width: math.max(_widthOf(from ?? to), _widthOf(to)),
-      );
+      _copy = widget.label;
       _start();
     } else if (!making && _making) {
       _making = false;
@@ -127,7 +110,7 @@ class _QualityMorphState extends State<QualityMorph>
     final waits =
         !making &&
         !_coming &&
-        _names == null &&
+        _copy == null &&
         stage != null &&
         stage != StreamStage.playing &&
         !_still;
@@ -158,23 +141,8 @@ class _QualityMorphState extends State<QualityMorph>
     }
   }
 
-  double _widthOf(String text) {
-    final p = TextPainter(
-      text: TextSpan(
-        text: text,
-        style: DefaultTextStyle.of(context).style.merge(widget.style),
-      ),
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-    )..layout();
-    final w = p.width;
-    p.dispose();
-    return w;
-  }
-
   void _start() {
     _tint.value = 1;
-    _sweep.value = 0;
     if (_still) {
       _front.value = .5;
       return;
@@ -197,19 +165,17 @@ class _QualityMorphState extends State<QualityMorph>
         });
   }
 
-  /// On to the copy's name; back to the original's when that is what plays
-  /// after all.
+  /// All the way; back when another copy plays after all.
   void _finish() {
-    final on = widget.to != _names?.from;
+    final on = widget.label == _copy;
     final time = _still ? Duration.zero : const Duration(milliseconds: 420);
-    if (on) _sweep.animateTo(1, duration: time, curve: Curves.easeInOut);
     _front
         .animateTo(on ? 1 : 0, duration: time, curve: Curves.easeInOut)
         .whenComplete(() {
           if (!mounted || _making) return;
           _tint.reverse().whenComplete(() {
             if (mounted && !_making) {
-              setState(() => _names = null);
+              setState(() => _copy = null);
               _follow();
             }
           });
@@ -218,7 +184,6 @@ class _QualityMorphState extends State<QualityMorph>
 
   @override
   Widget build(BuildContext context) {
-    final names = _names;
     // The page behind doesn't repaint with it.
     return RepaintBoundary(
       child: CustomPaint(
@@ -228,7 +193,7 @@ class _QualityMorphState extends State<QualityMorph>
           light: _light,
           got: _got,
           gotTint: _gotTint,
-          morphs: names != null,
+          morphs: _copy != null,
           accent: widget.accent,
           base: context.tones.text,
         ),
@@ -238,42 +203,10 @@ class _QualityMorphState extends State<QualityMorph>
             duration: Tokens.motionBase,
             curve: Tokens.curveIn,
             alignment: Alignment.centerLeft,
-            child: names == null
-                ? widget.child
-                : AnimatedBuilder(
-                    animation: _sweep,
-                    builder: (context, _) => Stack(
-                      alignment: Alignment.centerLeft,
-                      children: [
-                        if (_sweep.value < 1)
-                          _half(names.from, widget.style, names.width, true),
-                        if (_sweep.value > 0)
-                          _half(names.to, widget.style, names.width, false),
-                      ],
-                    ),
-                  ),
+            child: widget.child,
           ),
         ),
       ),
-    );
-  }
-
-  /// A name on its side of the sweep, [after] it or before, fading at the
-  /// edge.
-  Widget _half(String text, TextStyle style, double width, bool after) {
-    final v = _sweep.value;
-    final name = Text(text, maxLines: 1, style: style);
-    if (v == 0 || v == 1) return name;
-    const soft = 14.0;
-    final x = v * (width + soft) - soft;
-    return ShaderMask(
-      blendMode: BlendMode.dstIn,
-      shaderCallback: (_) => LinearGradient(
-        colors: after
-            ? const [Color(0x00000000), Color(0xFF000000)]
-            : const [Color(0xFF000000), Color(0x00000000)],
-      ).createShader(Rect.fromLTWH(x, 0, soft, 1)),
-      child: name,
     );
   }
 }

@@ -73,7 +73,7 @@ void main() {
     await tester.tap(find.text('On this phone'));
     await tester.pumpAndSettle();
     expect(find.text('Send to Studio'), findsNothing);
-    expect(find.text('Always keep on this phone'), findsOneWidget);
+    expect(find.text('Always keep here'), findsOneWidget);
     expect(find.text('Convert…'), findsOneWidget);
     await tester.tap(find.text('Remove from this device'));
     await tester.pumpAndSettle();
@@ -179,7 +179,7 @@ void main() {
       'Play next',
       'Queue',
       'Playlist',
-      'Download to this phone',
+      'Download here',
       '4.6 MB',
       'Opus 192',
       'Select',
@@ -192,7 +192,7 @@ void main() {
     expect(find.text('On this phone'), findsNothing);
     // Where it is is not said while it can come: the card is as any song's.
     expect(find.textContaining('On Studio'), findsNothing);
-    await tester.tap(find.text('Download to this phone'));
+    await tester.tap(find.text('Download here'));
     await tester.pumpAndSettle();
     expect(ran, ['download']);
 
@@ -225,7 +225,7 @@ void main() {
 
     await menu(canGet: false);
     expect(find.text('Archive (not connected)'), findsOneWidget);
-    await tester.tap(find.text('Download to this phone'), warnIfMissed: false);
+    await tester.tap(find.text('Download here'), warnIfMissed: false);
     await tester.pumpAndSettle();
     expect(ran, ['download', 'edit']);
   });

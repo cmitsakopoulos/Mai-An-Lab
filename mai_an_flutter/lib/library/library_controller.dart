@@ -5,7 +5,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
-import 'package:mai_an_core/catalogue.dart' show CopiesElsewhere;
+import 'package:mai_an_core/catalogue.dart' show CopiesElsewhere, DriveFile;
 
 import '../analysis/dsp_analyser.dart' show PcmDecoder;
 import '../analysis/library_analysis.dart';
@@ -23,7 +23,7 @@ import '../stations/alternatives.dart';
 import '../stations/station.dart';
 import '../sync/companion_client.dart' show FeatureRow;
 import '../sync/offload_library.dart';
-import 'free_up.dart';
+import '../sync/drive_here.dart' show DriveLibrary;
 import 'library_songs.dart';
 import 'track_query.dart';
 
@@ -56,7 +56,7 @@ enum LibraryScope {
 /// fallback to a "closest match" list. Search runs in memory on every
 /// keystroke, so the Flet 300 ms debounce isn't needed.
 class LibraryController extends ChangeNotifier
-    implements AutoPlayLibrary, OffloadLibrary, AnalysisHost, FreeUpLibrary {
+    implements AutoPlayLibrary, OffloadLibrary, AnalysisHost, DriveLibrary {
   LibraryController(
     this._open, {
     LibrarySort sort = LibrarySort.date,
@@ -316,6 +316,15 @@ class LibraryController extends ChangeNotifier
     if (!_stations.isCompleted) _stations.complete(graph);
     await refreshDspCoverage();
     notifyListeners();
+  }
+
+  /// Keeps a sort picked in the Library, as one picked in Settings is.
+  void Function(LibrarySort sort)? onSortPicked;
+
+  void pickSort(LibrarySort sort) {
+    if (sort == _sort) return;
+    setSort(sort);
+    onSortPicked?.call(sort);
   }
 
   void setSort(LibrarySort sort) {
@@ -690,6 +699,7 @@ class LibraryController extends ChangeNotifier
   /// bytes are hashed now (and the hash kept, so it syncs), then weighed
   /// against what the other devices hold of the song. Null when it can't
   /// be told (a read-only library, or a file the catalogue doesn't list).
+  @override
   Future<CopiesElsewhere?> lastCopy(String path) async {
     final repo = _repo;
     if (repo == null || !repo.writable) return null;
@@ -705,6 +715,7 @@ class LibraryController extends ChangeNotifier
   /// Keep [hashes] (by path) of this phone's files, worked out for another
   /// device; this phone's catalogue id, or null when the library is
   /// read-only.
+  @override
   Future<String?> keepFileHashes(Map<String, String> hashes) async {
     final repo = _repo;
     if (repo == null || !repo.writable) return null;
@@ -741,30 +752,36 @@ class LibraryController extends ChangeNotifier
     ].join(' ');
   }
 
-  /// Free up space (5.0 D.5): how much music this phone holds (`here`
-  /// bytes in `files`), and how much of it is of songs another device also
-  /// has (`could` bytes in `couldFiles`), measured on disk. Songs in [keep]
-  /// are passed over. Null when the library can't be changed.
+  /// The music files of this phone, for Check this drive (5.3).
   @override
-  Future<({int here, int files, int could, int couldFiles})?> freeUpCheck(
-    Set<String> keep,
-  ) async {
+  Future<List<DriveFile>?> driveFiles() async {
     final repo = _repo;
-    if (repo == null || !repo.writable) return null;
-    final order = await repo.freeUpOrder(keep);
-    final all = [
-      for (final t in allTracks)
-        if (t.onPhone && t.path.isNotEmpty) t.path,
-    ];
-    final (here, could) = await Isolate.run(
-      () => (_bytesOf(all), _bytesOf(order)),
-    );
-    return (
-      here: here,
-      files: all.length,
-      could: could,
-      couldFiles: order.length,
-    );
+    return repo == null || !repo.writable ? null : repo.driveFiles();
+  }
+
+  @override
+  Future<List<String>> freeUpOrder(Set<String> keep) async =>
+      await _repo?.freeUpOrder(keep) ?? const [];
+
+  @override
+  Future<int> removeHere(
+    List<String> paths, {
+    void Function(String path)? release,
+  }) async {
+    final repo = _repo;
+    if (repo == null || !repo.writable) {
+      throw StateError('The library is read-only');
+    }
+    final gone = <String>[];
+    for (final path in paths) {
+      release?.call(path);
+      if (await _deleteFile(path) == null) gone.add(path);
+    }
+    if (gone.isNotEmpty) {
+      await repo.deleteTracksByPaths(gone);
+      await reload();
+    }
+    return gone.length;
   }
 
   static int _bytesOf(List<String> paths) {
@@ -784,12 +801,14 @@ class LibraryController extends ChangeNotifier
   /// another device holds the very same bytes (the last-copy rule), until
   /// [bytes] are freed. [release] is told each path before it goes, so the
   /// player lets go of it. `kept` counts the files passed over; `failed`
-  /// is the first file that couldn't be deleted, and why.
+  /// is the first file that couldn't be deleted, and why. [only] are the
+  /// files a person was shown.
   @override
   Future<({int bytes, int files, int kept, String? failed})> freeUp(
     int bytes, {
     Set<String> keep = const {},
     void Function(String path)? release,
+    Set<String>? only,
   }) async {
     final repo = _repo;
     if (repo == null || !repo.writable) {
@@ -800,6 +819,7 @@ class LibraryController extends ChangeNotifier
     final gone = <String>[];
     for (final path in await repo.freeUpOrder(keep)) {
       if (freed >= bytes) break;
+      if (only != null && !only.contains(path)) continue;
       final c = await lastCopy(path);
       if (c == null || !c.safe) {
         kept++;

@@ -68,6 +68,26 @@ void main() {
     expect(k.formatOf('a'), FormatProfile.opus192);
   });
 
+  test('Immutable: the quality stays, whatever is picked anywhere', () async {
+    final prefs = <String, Object?>{};
+    final k = KeepHere((key) => prefs[key], (key, v) async => prefs[key] = v);
+    await k.setFormat(FormatProfile.original);
+    await k.setSwap(true);
+    await k.pick(['a'], FormatProfile.opus192);
+    await k.setFixed(true);
+    expect((k.fixed, k.swap, k.qualityPicked), (true, false, true));
+    await expectLater(k.setFormat(FormatProfile.opus192), throwsStateError);
+    expect(k.formatOf('a'), FormatProfile.original);
+    // What is kept may change; the quality doesn't with it.
+    await k.setAutomatic();
+    expect(k.format, FormatProfile.original);
+    await k.setMode(KeepMode.all);
+    expect(k.format, FormatProfile.original);
+    await k.setFixed(false);
+    await k.setFormat(FormatProfile.opus192);
+    expect((k.fixed, k.format), (false, FormatProfile.opus192));
+  });
+
   test('Automatic: never makes a file here smaller, and forgets old picks', () {
     final prefs = <String, Object?>{};
     final k = KeepHere((key) => prefs[key], (key, v) async => prefs[key] = v);

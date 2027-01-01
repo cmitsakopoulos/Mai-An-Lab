@@ -3,8 +3,7 @@ import 'dart:math' as math;
 
 /// Receives what a [StreamWatch] saw: a kind (`stream.start`, …) and its
 /// facts, for the link journal and the log.
-typedef StreamWatchEmit =
-    void Function(String kind, Map<String, Object?> data);
+typedef StreamWatchEmit = void Function(String kind, Map<String, Object?> data);
 
 /// Watches streams for the logs (5.3): remote streaming failed and left
 /// no trace. Each stream, named by a key the caller picks, reports once
@@ -165,8 +164,7 @@ class StreamWatch {
   }
 
   /// kbit/s for [bytes] in [ms].
-  static int kbps(int bytes, int ms) =>
-      ms <= 0 ? 0 : (bytes * 8 / ms).round();
+  static int kbps(int bytes, int ms) => ms <= 0 ? 0 : (bytes * 8 / ms).round();
 
   /// A cache key cut short for a log line.
   static String short(String key) =>

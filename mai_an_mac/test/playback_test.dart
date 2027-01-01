@@ -221,6 +221,7 @@ void main() {
     List<StreamDevice> Function()? computers,
     FormatProfile? cap,
     FormatProfile? makes,
+    FormatProfile? picked,
     bool convertFails = false,
     void Function(StreamPlan)? onConverted,
   }) {
@@ -228,6 +229,7 @@ void main() {
     return MacPlayback(
       home,
       phoneCap: () => cap,
+      picked: () => picked,
       phoneMakes: () => makes,
       onConverted: onConverted,
       phoneName: () => 'Pixel',
@@ -302,6 +304,26 @@ void main() {
     final n = asked.length;
     expect(await pb.fillSong('s2'), isTrue);
     expect(asked, hasLength(n));
+  });
+
+  test('a smaller quality picked plays, also where the original is here '
+      'whole', () async {
+    lossless();
+    final data = Uint8List.fromList(List.generate(300000, (i) => i % 241));
+    final asked = <Map<String, Object?>>[];
+    expect(await phoneWith(data, asked: asked).fillSong('s2'), isTrue);
+    asked.clear();
+    for (final picked in [null, FormatProfile.opus192]) {
+      final r = await phoneWith(
+        data,
+        asked: asked,
+        picked: picked,
+        cap: picked,
+        makes: FormatProfile.opus192,
+      ).prepare('/sdcard/Isobel.m4a', can: {'flac', 'opus'});
+      expect(asked.lastOrNull?['as'], picked?.wire);
+      if (picked != null) expect(r['label'], 'Opus 192');
+    }
   });
 
   test('a phone on mobile data says no to a fill: a refusal, not a failure '

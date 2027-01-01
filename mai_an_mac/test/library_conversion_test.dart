@@ -78,36 +78,43 @@ void main() {
         : false,
   );
 
-  test('the server never converts its own files, whoever asks', () {
+  test('one drive is made smaller while another holds the lossless file', () {
     final temp = Directory.systemTemp.createTempSync('library-conversion-');
     addTearDown(() => temp.deleteSync(recursive: true));
     final home = MaiAnHome('${temp.path}/home', deviceName: 'Server');
-    addTearDown(home.catalogue.db.close);
+    final cat = home.catalogue;
+    addTearDown(cat.db.close);
     final locations = MacLocations(home, findFp: false);
-    final music = Directory('${temp.path}/Music')..createSync();
-    final place = locations.add(music.path, scanNow: false);
-    final original = File('${music.path}/Song.flac')..writeAsStringSync('x');
-    final id = home.catalogue
-        .addFile(place, 'Song.flac', facts: const FileFacts(codec: 'flac'))
-        .songId;
-    final uid = home.catalogue.song(id)!['uid'] as String;
+    String? uid;
+    int put(String folder) {
+      final dir = Directory('${temp.path}/$folder')..createSync();
+      final at = locations.add(dir.path, scanNow: false);
+      File('${dir.path}/Song.flac').writeAsStringSync('x');
+      final f = cat.addFile(
+        at,
+        'Song.flac',
+        songUid: uid,
+        facts: const FileFacts(codec: 'flac'),
+      );
+      uid ??= cat.song(f.songId)!['uid'] as String;
+      return at;
+    }
+
     final conversion = LibraryConversion(
-      home.catalogue,
+      cat,
       locations,
       Ffmpeg.forExecutable('ffmpeg', probe: 'ffprobe'),
       'Server',
-      locked: () => true,
     );
-    expect(
-      () => conversion.request(
-        [uid],
-        'opus_192k',
-        confirm: true,
-        allowLast: {uid},
-      ),
-      throwsStateError,
-    );
-    expect(DownloadJobs(home.catalogue).list(), isEmpty);
-    expect(original.existsSync(), isTrue);
+    Object? last(Set<int> at) =>
+        conversion.request([uid!], 'opus_192k', at: at)['last'];
+    final one = put('One');
+    expect(last({one}), 1);
+    final two = put('Two');
+    expect((last({one}), last({two})), (0, 0));
+    // Unplugged: the file there is no reason to let go of this one.
+    Directory('${temp.path}/Two').renameSync('${temp.path}/Away');
+    expect(last({one}), 1);
+    expect(DownloadJobs(cat).list(), isEmpty);
   });
 }

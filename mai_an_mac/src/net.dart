@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'os/os.dart';
 
-export 'os/os.dart' show Iface;
+export 'os/os.dart' show Iface, normalizeMac;
 
 /// The slash-24 broadcast address of [ip], or null for loopback/unspecified.
 String? slash24Broadcast(String ip) {
@@ -17,6 +17,28 @@ String? slash24Broadcast(String ip) {
 /// gateway IS the phone.
 Future<({String? iface, String? gateway})> defaultRoute() =>
     HostOs.current.defaultRoute();
+
+DateTime _gwCacheAt = DateTime.fromMillisecondsSinceEpoch(0);
+String? _gwCache;
+
+/// The default gateway's normalised MAC address, cached for 10 s. Null when
+/// offline, on a point-to-point tunnel, or when the OS has no ARP entry.
+Future<String?> gatewayMac({bool fresh = false}) async {
+  if (!fresh && DateTime.now().difference(_gwCacheAt).inSeconds < 10) {
+    return _gwCache;
+  }
+  final route = await defaultRoute();
+  final gw = route.gateway;
+  final mac =
+      gw == null ||
+          gw.isEmpty ||
+          (route.iface != null && isVpnName(route.iface!))
+      ? null
+      : await HostOs.current.gatewayMac(gw);
+  _gwCache = mac;
+  _gwCacheAt = DateTime.now();
+  return mac;
+}
 
 DateTime _cacheAt = DateTime.fromMillisecondsSinceEpoch(0);
 List<Iface> _cache = const [];

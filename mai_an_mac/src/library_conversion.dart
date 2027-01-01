@@ -18,7 +18,8 @@ class LibraryConversion {
     this.ffmpeg,
     this.deviceName, {
     this.turn,
-    this.locked,
+    this.onSmaller,
+    this.fixed,
   });
   final Catalogue catalogue;
   final MacLocations locations;
@@ -28,12 +29,35 @@ class LibraryConversion {
   /// Waited for before each song: songs being heard go first (5.3).
   final Future<void> Function()? turn;
 
-  /// Whether this computer keeps its files as they came: the server does.
-  /// Smaller copies are for the devices that play them.
-  final bool Function()? locked;
-  static const lockedSaid =
-      'The server keeps its files as they are. Pick a smaller quality on the '
-      'device that plays them.';
+  /// The file at a path in a location was made smaller, while a lossless
+  /// one is elsewhere (5.3).
+  final void Function(int location, String path, FormatProfile format)?
+  onSmaller;
+
+  /// The name of the Immutable drive location `id` is on, or null (5.3).
+  final String? Function(int id)? fixed;
+
+  static String _stays(String drive) =>
+      '$drive is Immutable: files there keep their quality.';
+
+  /// Whether file [fileId] is the last lossless one of song [id]: no other
+  /// device holds one, and no other file here is there to be read.
+  bool _last(int id, int fileId) {
+    final all = copiesOf(catalogue, id, here: _here);
+    return all.any((c) => c.fileId == fileId && c.lossless) &&
+        !all.any(
+          (c) =>
+              c.lossless &&
+              c.fileId != fileId &&
+              (!c.here || _there(c.root, c.path)),
+        );
+  }
+
+  static bool _there(String? root, String path) {
+    final at = root == null ? null : safePathAt(root, path);
+    return at != null && File(at).existsSync();
+  }
+
   final _approved = <String, Map<String, _ApprovedCopy>>{};
 
   void clear(String uid) => _approved.remove(uid);
@@ -44,10 +68,10 @@ class LibraryConversion {
     Object? quality, {
     bool confirm = false,
     Set<String> allowLast = const {},
+    Set<int>? at,
   }) {
-    if (locked?.call() ?? false) throw StateError(lockedSaid);
     final format = FormatProfile.tryParse(quality);
-    if (format == null || !FormatProfile.conversionProfiles.contains(format)) {
+    if (format == null || !FormatProfile.convertsHere(format)) {
       throw ArgumentError('Choose a conversion format.');
     }
     final items = <SearchResult>[];
@@ -55,20 +79,23 @@ class LibraryConversion {
     final last = <String>[];
     // Files that lose a second time: said before it is confirmed.
     var again = 0;
+    String? kept;
     for (final uid in songs.toSet()) {
       final id = catalogue.songIdByUid(uid);
       if (id == null) continue;
-      final local = locations
-          .filesOf(id)
-          .where(
-            (f) =>
-                FileSystemEntity.typeSync(f.path, followLinks: false) ==
-                FileSystemEntityType.file,
-          )
-          .firstOrNull;
+      final local = locations.filesOf(id).where((f) {
+        final l = locations.placeOf(f.path)?.id;
+        if (at != null && !at.contains(l) ||
+            FileSystemEntity.typeSync(f.path, followLinks: false) !=
+                FileSystemEntityType.file) {
+          return false;
+        }
+        final on = l == null ? null : fixed?.call(l);
+        kept ??= on;
+        return on == null;
+      }).firstOrNull;
       if (local == null) continue;
-      if (format.isLossy && isOnlyLosslessCopy(catalogue, id, here: _here))
-        last.add(uid);
+      if (format.isLossy && _last(id, local.fileId)) last.add(uid);
       final copy = copiesOf(
         catalogue,
         id,
@@ -91,8 +118,13 @@ class LibraryConversion {
         allowLast: allowLast.contains(uid),
       );
     }
-    if (items.isEmpty)
-      throw StateError('There are no local files to convert on $deviceName.');
+    if (items.isEmpty) {
+      throw StateError(
+        kept == null
+            ? 'There are no local files to convert on $deviceName.'
+            : _stays(kept!),
+      );
+    }
     if (!confirm || !allowLast.containsAll(last)) {
       return {
         'count': items.length,
@@ -119,8 +151,6 @@ class LibraryConversion {
         'confirmation',
         'Confirm the conversion again on this device.',
       );
-    if (locked?.call() ?? false)
-      throw const DownloadFailure('locked', lockedSaid);
     final profile = FormatProfile.tryParse(job.tier)!;
     for (final (i, item) in job.items.indexed) {
       if (turn?.call() case final wait?) {
@@ -136,6 +166,10 @@ class LibraryConversion {
           'The original is no longer in this library.',
         );
       void check({bool losslessToLossy = false}) {
+        // Turned on since.
+        if (fixed?.call(place.id) case final on?) {
+          throw DownloadFailure('immutable', _stays(on));
+        }
         final stat = src.statSync();
         final old = catalogue.fileAt(place.id, place.rel);
         if (old == null ||
@@ -151,7 +185,7 @@ class LibraryConversion {
         }
         if (losslessToLossy &&
             !spec.allowLast &&
-            !hasLosslessCopyElsewhere(catalogue, old.songId, here: _here)) {
+            _last(old.songId, old.fileId)) {
           throw const DownloadFailure(
             'lastCopy',
             'Confirm before replacing the only lossless copy.',
@@ -178,6 +212,10 @@ class LibraryConversion {
       }
       final losslessToLossy = quality.lossless && profile.isLossy;
       check(losslessToLossy: losslessToLossy);
+      final only = _last(
+        catalogue.fileAt(place.id, place.rel)!.songId,
+        spec.fileId,
+      );
       final scratch = await src.parent.createTemp('.maian-convert-');
       try {
         final result = await ffmpeg.convert(
@@ -229,6 +267,7 @@ class LibraryConversion {
           rethrow;
         }
         src.deleteSync();
+        if (losslessToLossy && !only) onSmaller?.call(rel.id, rel.rel, profile);
         work.complete(i, profile.label, deviceName);
       } finally {
         await scratch.delete(recursive: true);

@@ -139,6 +139,9 @@ class MacLocations {
   /// listed, and nothing is written or deleted there.
   bool away(int id) => folderAway(_cat.db, id, mount: _mountOf(id));
 
+  /// Where the disk with location [id]'s folder was mounted when last seen.
+  String? mountedAt(int id) => _mountOf(id);
+
   /// Whether a drive with music of this computer is away.
   bool get anyAway => [
     for (final l in _cat.locations())
@@ -329,6 +332,10 @@ class MacLocations {
     scanSoon(at.id);
   }
 
+  /// Files were put in a folder and in the catalogue at once: no scan is
+  /// needed, only the page told.
+  void landed() => _bump();
+
   /// This Mac's own files of song [songId], with where each is on disk:
   /// the ones in its folders and drives (the phone's and other devices' are
   /// theirs to delete).
@@ -414,19 +421,21 @@ class MacLocations {
     required String device,
     Map<int, Map<String, Set<String>>> known = const {},
     bool dryRun = false,
+    bool Function(int fileId)? made,
   }) async {
     var n = 0;
     final failed = <String>[];
     final kept = <int, CopiesElsewhere>{};
     for (final id in songIds) {
       for (final f in filesOf(id)) {
-        final sha = await _hashFor(f.fileId, f.path);
+        final sha = await hashFor(f.fileId, f.path);
         final c = copiesElsewhere(
           _cat,
           id,
           sha,
           device: device,
           known: known[id] ?? const {},
+          made: made?.call(f.fileId) ?? false,
         );
         if (!c.safe) {
           kept.putIfAbsent(id, () => c);
@@ -455,15 +464,33 @@ class MacLocations {
   /// hashes learnt just now for a batch of songs (the phone's, asked over
   /// the link). `bytes` is what was freed; `kept` counts the files passed
   /// over because no other device is known to hold the same bytes.
+  ///
+  /// For one drive (5.3): [at] are its folders, [drives] those of the other
+  /// drives connected now, and [made] says which files are smaller copies
+  /// Mai An made. [only] are the files a person was shown.
   Future<({int bytes, int files, int kept, List<String> failed})> freeUp(
     int bytes, {
     required String device,
     Set<String> keep = const {},
     Future<Map<int, Map<String, Set<String>>>> Function(Set<int> songs)? learn,
+    Set<int>? at,
+    Set<int> drives = const {},
+    bool Function(int fileId)? made,
+    Set<int>? only,
   }) async {
     var freed = 0, n = 0, kept = 0;
     final failed = <String>[];
-    final order = freeUpOrder(_cat, device: device, keep: keep, limit: 100000);
+    final order = [
+      for (final f in freeUpOrder(
+        _cat,
+        device: device,
+        keep: keep,
+        limit: 100000,
+        at: at,
+        drives: drives,
+      ))
+        if (only == null || only.contains(f.fileId)) f,
+    ];
     for (var i = 0; i < order.length && freed < bytes; i += 50) {
       final batch = order.sublist(i, (i + 50).clamp(0, order.length));
       final known = learn == null
@@ -477,13 +504,15 @@ class MacLocations {
             if (h.fileId == f.fileId) h.path,
         ].firstOrNull;
         if (path == null) continue;
-        final sha = await _hashFor(f.fileId, path);
+        final sha = await hashFor(f.fileId, path);
         final c = copiesElsewhere(
           _cat,
           f.songId,
           sha,
           device: device,
           known: known[f.songId] ?? const {},
+          drives: drives,
+          made: made?.call(f.fileId) ?? false,
         );
         if (!c.safe) {
           kept++;
@@ -515,7 +544,7 @@ class MacLocations {
   /// The hash of this computer's file [fileId] at [path]: the one kept
   /// when the size on disk is still the scanned one, else worked out now
   /// (and kept, so it syncs). Null when the file can't be read.
-  Future<String?> _hashFor(int fileId, String path) async {
+  Future<String?> hashFor(int fileId, String path) async {
     final r = _cat.db.select('SELECT sha256, size FROM files WHERE id = ?', [
       fileId,
     ]);

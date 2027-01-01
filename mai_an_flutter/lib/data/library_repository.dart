@@ -5,6 +5,8 @@ import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 import 'package:mai_an_core/catalogue.dart'
     show
+        DriveFile,
+        KeepRule,
         FileFacts,
         FormatProfile,
         KeepLook,
@@ -425,10 +427,34 @@ class LibraryRepository {
     required String target,
     Map<String, String> picked = const {},
     String? keptPrefix,
+    List<String>? marked,
     int limit = 200,
   }) => _db.run(
-    (db) => fillWantedJob(db, mode, keep, target, keptPrefix, limit, picked),
+    (db) => fillWantedJob(
+      db,
+      mode,
+      keep,
+      target,
+      keptPrefix,
+      limit,
+      picked,
+      marked,
+    ),
   );
+
+  /// The songs [rule] asks for, with the [marked] ones.
+  Future<List<String>> ruledSongs(
+    KeepRule rule,
+    List<String> marked,
+    List<String> folders,
+  ) {
+    final j = rule.toJson();
+    return _db.run((db) => ruledSongsJob(db, j, marked, folders));
+  }
+
+  /// Playlists with songs, which can be kept here.
+  Future<List<({int id, String uid, String name, int songs})>>
+  keepablePlaylists() => _db.run(keepablePlaylistsJob);
 
   /// What this phone holds, what [mode] and [keep] ask for as [target], and
   /// the room each of [formats] would take.
@@ -462,6 +488,9 @@ class LibraryRepository {
   /// Free up space (5.0 D.5): the phone's files that could go, in order.
   Future<List<String>> freeUpOrder(Set<String> keep) =>
       _db.run((db) => freeUpOrderJob(db, keep.toList()));
+
+  /// The phone's files, for Check this drive (5.3).
+  Future<List<DriveFile>> driveFiles() => _db.run(driveFilesJob);
 
   /// Keep [hashes] (by path) of the phone's files; returns its device id.
   Future<String> keepFileHashes(Map<String, String> hashes) =>
@@ -562,6 +591,15 @@ class LibraryRepository {
       _db.run(sharedSettingsJob);
   Future<String?> shareSetting(String key, String value) =>
       _writeR((db) => shareSettingJob(db, key, value));
+
+  /// Who uses what in the household, and this phone's part in it (5.3).
+  Future<Map<String, Object?>> settingsAcross() => _db.run(settingsAcrossJob);
+  Future<bool> keepOwnSetting(String key, String? value) =>
+      _writeR((db) => keepOwnSettingJob(db, key, value));
+  Future<bool> tellSetting(String key, String? value) =>
+      _writeR((db) => tellSettingJob(db, key, value));
+  Future<bool> pickDeviceIcon(String uid, String? icon) =>
+      _writeR((db) => pickDeviceIconJob(db, uid, icon));
 
   /// Every device of the household, as the catalogue knows them (5.0 D2.2).
   Future<List<Map<String, Object?>>> householdDevices() =>

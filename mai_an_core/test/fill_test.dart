@@ -160,25 +160,24 @@ void main() {
     );
     expect(aboveFormat(q('flac'), FormatProfile.aac256), isTrue);
     expect(aboveFormat(q('aac', kbps: 260), FormatProfile.aac256), isFalse);
-    // Never a lossy copy of a lossy file.
-    expect(aboveFormat(q('mp3', kbps: 320), FormatProfile.aac256), isFalse);
-    expect(aboveFormat(q('mp3', kbps: 320), FormatProfile.mp3At192), isFalse);
+    // The quality chosen is the most there is, whatever the file's type.
+    expect(aboveFormat(q('mp3', kbps: 320), FormatProfile.aac256), isTrue);
+    expect(aboveFormat(q('mp3', kbps: 320), FormatProfile.mp3At192), isTrue);
+    expect(aboveFormat(q('mp3', kbps: 192), FormatProfile.mp3At192), isFalse);
+    expect(aboveFormat(q('mp3', kbps: 128), FormatProfile.opus160), isFalse);
     expect(aboveFormat(q('flac'), FormatProfile.original), isFalse);
-    // Opus is made from lossless files only, and counts as the AAC it
-    // sounds like.
+    // Opus counts as the AAC it sounds like.
     expect(aboveFormat(q('flac'), FormatProfile.opus192), isTrue);
-    // 5.3: a phone refused this one: an AAC file above 320 kbps stays as it
-    // is, for Opus is made from lossless files only.
     expect(
       aboveFormat({'codec': 'M4A', 'bitrate': 370}, FormatProfile.opus192),
-      isFalse,
+      isTrue,
     );
-    expect(aboveFormat(q('mp3', kbps: 320), FormatProfile.opus160), isFalse);
+    expect(aboveFormat(q('mp3', kbps: 320), FormatProfile.opus160), isTrue);
     expect(fileTier(q('opus', kbps: 192)), 256);
     expect(formatTier(FormatProfile.opus192), 256);
-    // What is kept is made from lossless files only, whatever the format.
     expect(convertsToKeep(q('flac'), FormatProfile.aac256), isTrue);
-    expect(convertsToKeep(q('mp3', kbps: 320), FormatProfile.aac256), isFalse);
+    expect(convertsToKeep(q('mp3', kbps: 320), FormatProfile.aac256), isTrue);
+    expect(convertsToKeep(q('mp3', kbps: 192), FormatProfile.aac256), isFalse);
     expect(convertsToKeep(q('flac'), FormatProfile.original), isFalse);
     expect(variantFormat('aac256'), FormatProfile.aac256);
     expect(variantFormat('aac_192k'), FormatProfile.aac192);

@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'package:mai_an_core/shared_settings.dart' show SharedSetting;
+
 import '../assistant/llm_engine.dart';
 import '../assistant/personality_presets.dart';
 import '../ui/tokens.dart';
@@ -87,6 +89,27 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
     _ollamaUrl.addListener(_changed);
     _ollamaModel.addListener(_changed);
     _personality.addListener(_changed);
+    d.config.addListener(_fromElsewhere);
+  }
+
+  /// What is shared may be chosen on another device while this page is open.
+  void _fromElsewhere() {
+    final a = d.config.config.assistant;
+    final model = a.geminiModel.isEmpty ? defaultGeminiModel : a.geminiModel;
+    if (!mounted ||
+        (_llmEnabled == a.llmEnabled &&
+            _model == model &&
+            _basePersonality == a.personalityPrompt)) {
+      return;
+    }
+    setState(() {
+      _llmEnabled = a.llmEnabled;
+      _ensureModelOption(_model = model);
+      // Not over what is being typed.
+      final typing = _personalityDirty;
+      _basePersonality = a.personalityPrompt;
+      if (!typing) _personality.text = _basePersonality;
+    });
   }
 
   void _loadFromConfig() {
@@ -129,6 +152,7 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
 
   @override
   void dispose() {
+    d.config.removeListener(_fromElsewhere);
     _apiKey.dispose();
     _ollamaUrl.dispose();
     _ollamaModel.dispose();
@@ -141,6 +165,7 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
 
   Future<void> _onEnabled(bool v) async {
     setState(() => _llmEnabled = v);
+    d.shared?.changing(SharedSetting.jarvis);
     await _write({'llm_enabled': v});
   }
 
@@ -158,6 +183,7 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
 
   Future<void> _onModel(String v) async {
     setState(() => _model = v);
+    d.shared?.changing(SharedSetting.jarvisModel);
     await _write({'gemini_model': v});
   }
 
@@ -192,6 +218,7 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
 
   Future<void> _savePersonality() async {
     final text = _personality.text.trim();
+    d.shared?.changing(SharedSetting.jarvisInstructions);
     await _write({'personality_prompt': text});
     if (!mounted) return;
     setState(() => _basePersonality = text);
@@ -312,6 +339,10 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
               id: 'assistant.enable',
               child: SettingsTile.toggle(
                 title: 'Jarvis',
+                across: (
+                  key: SharedSetting.jarvis.key,
+                  value: _llmEnabled ? 'on' : 'off',
+                ),
                 subtitle: 'Chat, playlist ideas and library insights',
                 value: _llmEnabled,
                 onChanged: _onEnabled,
@@ -376,6 +407,10 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
                   id: 'assistant.model',
                   child: SettingsPickerTile<String>(
                     title: 'Gemini model',
+                    across: (
+                      key: SharedSetting.jarvisModel.key,
+                      wire: (m) => m == defaultGeminiModel ? '' : m,
+                    ),
                     value: _model,
                     options: [
                       for (final (id, label) in _modelOptions)
@@ -446,11 +481,16 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
                 'Standard tool-calling directives remain active.',
             children: [
               SettingsCustomTile(
+                title: 'Instructions for Jarvis',
+                across: (
+                  key: SharedSetting.jarvisInstructions.key,
+                  value: _basePersonality.trim(),
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     ModernTextField(
-                      label: 'Instructions for Jarvis',
+                      label: '',
                       controller: _personality,
                       minLines: 3,
                       maxLines: 6,

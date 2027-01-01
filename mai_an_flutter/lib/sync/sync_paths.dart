@@ -59,7 +59,8 @@ extension SyncPaths on CompanionSyncManager {
     if (was != null &&
         was['transport'] == net['transport'] &&
         was['iface'] == net['iface'] &&
-        was['validated'] == net['validated']) {
+        was['validated'] == net['validated'] &&
+        was['captive_portal'] == net['captive_portal']) {
       return;
     }
     _net.settle?.cancel();
@@ -90,6 +91,27 @@ extension SyncPaths on CompanionSyncManager {
         t == 'none' ||
         (t == 'vpn' && _net.net?['under'] == 'cell');
   }
+
+  /// Whether the OS or iroh reports a captive portal (hotel/café sign-in).
+  bool get captivePortal =>
+      _net.net?['captive_portal'] == true ||
+      ((remote?.status()['net'] as Map?)?['captive_portal'] == true);
+
+  /// Current OS network transport (`wifi`, `cell`, `vpn`, `ethernet`, `none`),
+  /// or null when unknown.
+  String? get currentTransport => _net.net?['transport'] as String?;
+
+  /// Whether iroh's selected path is direct to a private LAN address (proving
+  /// both devices are on the same local network).
+  bool get onDirectPrivateLan {
+    if (!viaRemote()) return false;
+    final sel = (remote?.status()['path'] as Map?)?['selected'];
+    if (sel is! Map || sel['kind'] != 'direct') return false;
+    return _privateAddr(sel['addr']);
+  }
+
+  /// Whether the current link runs over iroh's post-quantum mTLS tunnel.
+  bool get isPqEncrypted => viaRemote() && (remote?.status()['pq'] == true);
 
   /// Whether this phone's own friends connection should spare the mobile
   /// radio: the app is out of sight, away from Wi-Fi, and Stay reachable is
@@ -213,8 +235,13 @@ extension SyncPaths on CompanionSyncManager {
 
   static bool _privateAddr(Object? addr) {
     if (addr is! String) return false;
-    final i = addr.lastIndexOf(':');
-    final h = i > 0 ? addr.substring(0, i) : addr;
+    var s = addr.trim();
+    // Tunnel status formats TransportAddr::Ip as `Ip(192.168.1.4:48945)`.
+    if (s.startsWith('Ip(') && s.endsWith(')')) {
+      s = s.substring(3, s.length - 1);
+    }
+    final i = s.lastIndexOf(':');
+    final h = i > 0 ? s.substring(0, i) : s;
     return isPrivateIpv4(h) && !h.startsWith('127.');
   }
 

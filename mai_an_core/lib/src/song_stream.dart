@@ -930,8 +930,8 @@ class StreamQuality {
   /// The player's list (5.3) on a network: the original, then what the
   /// device that has the song makes of it ([offers]), the one in use ticked
   /// (none while a copy is [pinned]). [copy], when known, is the file it is
-  /// about, so each says what it means for this song; an MP3 or AAC has only
-  /// itself. [sends] is what comes for the quality in use, where the device
+  /// about, so each says what it means for this song, and only those smaller
+  /// than it are there. [sends] is what comes for the quality in use, where the device
   /// makes another.
   QualityMenu menu({
     required bool relayed,
@@ -949,14 +949,12 @@ class StreamQuality {
         (
           quality: FormatProfile.original,
           title: words(null),
-          detail: copy == null
-              ? null
-              : fileSays(copy),
+          detail: copy == null ? null : fileSays(copy),
           chosen: !pinned && asIs,
           usual: false,
         ),
-        if (copy == null || copy.lossless)
-          for (final f in offers)
+        for (final f in offers)
+          if (copy == null || copyAbove(copy, f))
             (
               quality: f,
               title: words(f),
@@ -983,8 +981,10 @@ class StreamQuality {
   /// What file [c] is: "FLAC 16/44.1 · 950 kbps · 24 MB".
   static String fileSays(SongCopy c) => [
     c.label,
-    if ((c.size, c.duration) case (final n?, final d?)
-        when c.lossless && n > 0 && d > 0)
+    if ((c.size, c.duration) case (
+      final n?,
+      final d?,
+    ) when c.lossless && n > 0 && d > 0)
       '${(n / d / 125).round()} kbps',
     if (c.size case final n? when n > 0) megabytes(n),
   ].join(' · ');

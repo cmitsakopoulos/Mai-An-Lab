@@ -5,7 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter/services.dart';
-import 'package:mai_an_core/shared_settings.dart' show kAccentChoices;
+import 'package:mai_an_core/shared_settings.dart'
+    show SharedSetting, kAccentChoices;
 import 'package:maian_native/maian_native.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -32,14 +33,13 @@ import '../ui/anchored_menu.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
 import 'accent_picker.dart';
+import 'across.dart';
 import 'folder_browser.dart';
 import 'maintenance_jobs.dart';
 import 'settings_kit.dart';
 import 'settings_page.dart';
 
 export 'package:mai_an_core/shared_settings.dart' show kAccentChoices;
-
-const _everywhere = 'The same on all your devices.';
 
 // ---------------------------------------------------------------------------
 // Storage & Paths
@@ -250,7 +250,7 @@ class AppearanceGroup extends StatefulWidget {
   State<AppearanceGroup> createState() => _AppearanceGroupState();
 }
 
-class _AppearanceGroupState extends State<AppearanceGroup> {
+class _AppearanceGroupState extends State<AppearanceGroup> with ApartShown {
   late final Map<String, Object?> _state = _read();
   Future<void> _writeChain = Future<void>.value();
   int _writing = 0;
@@ -269,12 +269,12 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
     super.dispose();
   }
 
-  /// The accent and the sort may be chosen on another device while this
-  /// page is open: shown, and not written over by the next change here.
+  /// What is shared may be chosen on another device while this page is open:
+  /// shown, and not written over by the next change here.
   void _fromElsewhere() {
     if (!mounted || _writing > 0) return;
     final now = _read();
-    const shared = ['accent_color', 'default_sort'];
+    final shared = _shared.keys;
     if (shared.every((k) => _state[k] == now[k])) return;
     setState(() {
       for (final k in shared) {
@@ -282,6 +282,23 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
       }
     });
   }
+
+  /// Which household setting each part of [_state] is of.
+  static final _shared = {
+    'accent_color': SharedSetting.accent,
+    'default_sort': SharedSetting.librarySort,
+    'pill_style': SharedSetting.colorStyle,
+    for (final v in ['tracks', 'albums', 'artists', 'genres', 'playlists'])
+      v: SharedSetting.libraryViews,
+    for (final v in [
+      'new_releases',
+      'most_listened',
+      'top_artists',
+      'top_genres',
+      'library_stats',
+    ])
+      v: SharedSetting.searchLanding,
+  };
 
   /// `refresh`'s reads.
   Map<String, Object?> _read() {
@@ -337,6 +354,7 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
   /// Updates local state immediately and persists to config.toml without
   /// requiring a separate Save button.
   void _set(String k, Object? v, {bool persist = true}) {
+    if (_shared[k] case final s?) d.shared?.changing(s);
     setState(() => _state[k] = v);
     if (persist) _persist();
   }
@@ -402,17 +420,35 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
     final current = '${_state['accent_color']}'.toLowerCase();
     final isPreset = kAccentChoices.any((c) => c.$2.toLowerCase() == current);
 
+    // Where the other devices stand among the colours, once asked.
+    final colours = apartOf(context, (
+      key: SharedSetting.accent.key,
+      value: current.toUpperCase(),
+    ));
+    Widget? accentOf(bool Function(String) here) =>
+        !apartShown ? null : DeviceDots(standingAt(colours, here), lit: true);
+
     // M4: a group of switches as one row with a ticked dropdown (the
     // Friends notifications pattern, S2).
     Widget tickRow({
       required String title,
       required IconData icon,
       required String info,
+      required SharedSetting setting,
       required List<(String, String, Widget?)> items,
     }) {
       final on = items.where((i) => _state[i.$1] == true).length;
+      final here = (
+        key: setting.key,
+        value: [
+          for (final v in setting.choices!)
+            if (_state[v] == true) v,
+        ].join(','),
+      );
+      final apart = apartOf(context, here);
       return Builder(
         builder: (row) => SettingsTile.nav(
+          across: here,
           leading: SettingsIcon(icon),
           title: title,
           info: info,
@@ -432,6 +468,9 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
                   label: label,
                   leading: leading,
                   checked: _state[k] == true,
+                  trailing: DeviceDots(
+                    standingAt(apart, (v) => v.split(',').contains(k)),
+                  ),
                 ),
             ],
             onToggle: (k, v) => _set(k, v),
@@ -493,7 +532,11 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
               id: 'appearance.accent',
               child: SettingsCustomTile(
                 title: 'Accent color',
-                info: _everywhere,
+                across: (
+                  key: SharedSetting.accent.key,
+                  value: current.toUpperCase(),
+                ),
+                onApart: showApart,
                 child: Wrap(
                   spacing: 10,
                   runSpacing: 10,
@@ -503,10 +546,14 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
                         name: name,
                         color: AppConfig.parseAccent(hex)!,
                         selected: hex.toLowerCase() == current,
+                        corner: accentOf((v) => v == hex),
                         onTap: () => _set('accent_color', hex),
                       ),
                     _CustomAccentDot(
                       color: isPreset ? null : accent,
+                      corner: accentOf(
+                        (v) => !kAccentChoices.any((c) => c.$2 == v),
+                      ),
                       onTap: () async {
                         final c = await showAccentPicker(context, accent);
                         if (c != null && mounted) {
@@ -528,6 +575,11 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
                     'Multi-Color: every colour keeps its own fixed value.',
                 inline: false,
                 value: style,
+                across: (
+                  key: SharedSetting.colorStyle.key,
+                  wire: (v) =>
+                      v == CategoryStyle.multi ? 'multi' : 'harmonised',
+                ),
                 options: const [
                   SettingsOption(CategoryStyle.harmonised, 'Harmonised'),
                   SettingsOption(CategoryStyle.multi, 'Multi-Color'),
@@ -559,7 +611,10 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
               id: 'appearance.sort',
               child: SettingsPickerTile<LibrarySort>(
                 title: 'Library sort',
-                info: _everywhere,
+                across: (
+                  key: SharedSetting.librarySort.key,
+                  wire: (s) => s.name,
+                ),
                 value: LibrarySort.fromConfig('${_state['default_sort']}'),
                 options: [
                   for (final s in LibrarySort.values)
@@ -572,6 +627,7 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
               id: 'appearance.library_views',
               child: tickRow(
                 title: 'Library views',
+                setting: SharedSetting.libraryViews,
                 icon: Icons.view_carousel_rounded,
                 info: 'Hidden views leave the Library view bar.',
                 items: [
@@ -598,6 +654,7 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
               id: 'appearance.search_landing',
               child: tickRow(
                 title: 'Search before you type',
+                setting: SharedSetting.searchLanding,
                 icon: Icons.search_rounded,
                 info:
                     'What the Search tab shows before you type. New From Your '
@@ -782,8 +839,10 @@ class _AccentDot extends StatelessWidget {
     required this.color,
     required this.selected,
     required this.onTap,
+    this.corner,
   });
 
+  final Widget? corner;
   final String name;
   final Color color;
   final bool selected;
@@ -800,35 +859,52 @@ class _AccentDot extends StatelessWidget {
       label: '$name accent',
       child: GestureDetector(
         onTap: onTap,
-        child: AnimatedContainer(
-          duration: Tokens.motionFast,
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            color: color,
-            shape: BoxShape.circle,
-            border: selected
-                ? Border.all(color: context.tones.text, width: 2.5)
-                : Border.all(color: context.tones.edge),
+        child: _cornered(
+          AnimatedContainer(
+            duration: Tokens.motionFast,
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              color: color,
+              shape: BoxShape.circle,
+              border: selected
+                  ? Border.all(color: context.tones.text, width: 2.5)
+                  : Border.all(color: context.tones.edge),
+            ),
+            child: selected
+                ? Icon(
+                    Icons.check_rounded,
+                    size: 17,
+                    color: Tokens.onAccent(color),
+                  )
+                : null,
           ),
-          child: selected
-              ? Icon(
-                  Icons.check_rounded,
-                  size: 17,
-                  color: Tokens.onAccent(color),
-                )
-              : null,
+          corner,
         ),
       ),
     ),
   );
 }
 
+Widget _cornered(Widget dot, Widget? corner) => Stack(
+  clipBehavior: Clip.none,
+  children: [
+    dot,
+    if (corner != null) Positioned(top: -6, right: -6, child: corner),
+  ],
+);
+
 /// The last swatch: a colour wheel that opens the custom picker. Once a
 /// custom accent is chosen ([color] non-null) it shows that colour, ticked,
 /// ringed by the wheel.
 class _CustomAccentDot extends StatelessWidget {
-  const _CustomAccentDot({required this.color, required this.onTap});
+  const _CustomAccentDot({
+    required this.color,
+    required this.onTap,
+    this.corner,
+  });
+
+  final Widget? corner;
 
   final Color? color;
   final VoidCallback onTap;
@@ -849,24 +925,27 @@ class _CustomAccentDot extends StatelessWidget {
       label: 'Custom accent',
       child: GestureDetector(
         onTap: onTap,
-        child: Container(
-          width: _AccentDot.size,
-          height: _AccentDot.size,
-          padding: const EdgeInsets.all(3),
-          decoration: BoxDecoration(shape: BoxShape.circle, gradient: _wheel),
-          child: Container(
-            decoration: BoxDecoration(
-              color: color ?? context.tones.surface,
-              shape: BoxShape.circle,
-            ),
-            child: Icon(
-              color == null ? Icons.add_rounded : Icons.check_rounded,
-              size: 16,
-              color: color == null
-                  ? context.tones.text
-                  : Tokens.onAccent(color!),
+        child: _cornered(
+          Container(
+            width: _AccentDot.size,
+            height: _AccentDot.size,
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(shape: BoxShape.circle, gradient: _wheel),
+            child: Container(
+              decoration: BoxDecoration(
+                color: color ?? context.tones.surface,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                color == null ? Icons.add_rounded : Icons.check_rounded,
+                size: 16,
+                color: color == null
+                    ? context.tones.text
+                    : Tokens.onAccent(color!),
+              ),
             ),
           ),
+          corner,
         ),
       ),
     ),

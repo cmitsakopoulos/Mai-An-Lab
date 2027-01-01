@@ -171,13 +171,13 @@ class PlayerController extends ChangeNotifier {
   /// says which copy), null plays the row's own file again. A streamed row
   /// always streams; its source is made again, for the new pin. [again]: so
   /// is that of the row's own file. False when nothing is playing.
-  bool playCurrentFrom(String? streamUid, {bool again = false}) {
+  bool playCurrentFrom(String? streamUid) {
     final cur = queue.current;
     if (cur == null) return false;
     final i = queue.currentIndex;
     final streamed = streamedSong(cur.path) != null;
     final from = streamed ? null : streamUid;
-    if (!again && !streamed && from == null && cur.playFrom == null) {
+    if (!streamed && from == null && cur.playFrom == null) {
       return true;
     }
     final row = from == cur.playFrom
@@ -189,6 +189,7 @@ class PlayerController extends ChangeNotifier {
     queue.replace(i, row);
     if (from != null) _playingFrom = true;
     sought(); // The bitrate is of the copy before.
+    swaps.value++;
     if (!_needsPush) _op(() => backend.swapSource(i, row));
     _show(row);
     _queueMutated();
@@ -243,6 +244,9 @@ class PlayerController extends ChangeNotifier {
   /// [position] alone can't tell a short one from the player correcting its
   /// time. Only the iPhone's live bitrate listens.
   final ValueNotifier<int> seeks = ValueNotifier(0);
+
+  /// Counts the changes of copy alone ([playCurrentFrom]).
+  final ValueNotifier<int> swaps = ValueNotifier(0);
 
   /// A seek was asked for: here, or from the system past this controller.
   void sought() {
@@ -1730,6 +1734,7 @@ class PlayerController extends ChangeNotifier {
     _posLoop?.cancel();
     position.dispose();
     seeks.dispose();
+    swaps.dispose();
     _onScreen.dispose();
     _messages.close();
     super.dispose();

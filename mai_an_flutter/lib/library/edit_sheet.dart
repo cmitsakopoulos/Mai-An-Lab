@@ -10,6 +10,7 @@ import '../core/py_text.dart' show pyLower;
 import '../ui/anchored_menu.dart';
 import '../ui/frost.dart';
 import '../ui/reveal.dart';
+import '../ui/slide_choice.dart';
 import '../ui/tokens.dart';
 import 'browse_view.dart' show playlistColor;
 import 'library_controller.dart';
@@ -462,21 +463,13 @@ class _EditSheetState extends State<EditSheet> {
               ? null
               : Padding(
                   padding: const EdgeInsets.only(top: 10),
-                  child: SegmentedButton<bool>(
-                    showSelectedIcon: false,
-                    segments: [
-                      ButtonSegment(
-                        value: false,
-                        label: Text('All $_albumSongs songs of the album'),
-                      ),
-                      const ButtonSegment(
-                        value: true,
-                        label: Text('Only this song'),
-                      ),
+                  child: SlideChoice<bool>(
+                    options: [
+                      SlideOption(false, 'All $_albumSongs songs of the album'),
+                      const SlideOption(true, 'Only this song'),
                     ],
-                    selected: {_songOnly},
-                    onSelectionChanged: (s) =>
-                        setState(() => _songOnly = s.single),
+                    value: _songOnly,
+                    onChanged: (v) => setState(() => _songOnly = v),
                   ),
                 ),
         ),
@@ -658,16 +651,15 @@ class _EditSheetState extends State<EditSheet> {
                   style: TextStyle(color: context.tones.text, fontSize: 14),
                 ),
                 const SizedBox(height: 8),
-                SegmentedButton<bool>(
-                  showSelectedIcon: false,
-                  segments: const [
-                    ButtonSegment(value: false, label: Text('One act')),
-                    ButtonSegment(value: true, label: Text('Several')),
+                SlideChoice<bool>(
+                  options: const [
+                    SlideOption(false, 'One act'),
+                    SlideOption(true, 'Several'),
                   ],
-                  selected: {j.several},
-                  onSelectionChanged: _saving
+                  value: j.several,
+                  onChanged: _saving
                       ? null
-                      : (s) => setState(() => j.several = s.single),
+                      : (v) => setState(() => j.several = v),
                 ),
                 Reveal(
                   child: !j.several

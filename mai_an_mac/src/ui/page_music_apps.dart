@@ -1,7 +1,7 @@
 /// Settings → Music apps (`/js/music_apps.js`): lets other music apps play
 /// this library over Subsonic, each with a password of its own.
 const uiMusicAppsJs = r'''
-import {$, el, fill, badge, btn, post, get, notify, sw, copyText} from '/js/core.js';
+import {$, el, fill, btn, post, get, notify, sw, copyText} from '/js/core.js';
 import {confirmPrompt} from '/js/components.js';
 
 let rev = null, info = null, loading = false, fresh = null;
@@ -28,7 +28,6 @@ const line = (name, value, copied) => el('div', {class: 'row', style: 'gap:10px;
 function draw() {
   if (!info) return;
   sw('musicAppsOn', info.on);
-  fill('musicAppsRight', info.on ? badge('On', 'ok') : badge('Off'));
   if (!info.on) { fresh = null; fill('musicAppsBody'); return; }
   if (fresh) {
     fill('musicAppsBody',

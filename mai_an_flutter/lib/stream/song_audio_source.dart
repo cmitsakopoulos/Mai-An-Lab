@@ -11,7 +11,6 @@ import 'package:just_audio/just_audio.dart';
 
 import 'package:mai_an_core/catalogue.dart'
     show SongStream, StreamFailed, StreamPlan;
-import 'stream_path.dart';
 import 'streamer.dart';
 
 /// The MIME type the player is told for a format ("flac").
@@ -114,63 +113,6 @@ class SongAudioSource extends StreamAudioSource {
     if (s == null) {
       // The phone's own file.
       return _local(o.plan.localPath!, o.type, start, end);
-    }
-    return _streamed(streamer, o, start, end);
-  }
-}
-
-/// A song of this phone's own, [path], that plays from the better file
-/// another device holds when that is to be had at once
-/// ([SongStreamer.openOriginal]), else from disk. Which one is settled when
-/// the player first asks for bytes, and stays: the two can't be mixed.
-class OriginalFirstSource extends StreamAudioSource implements OwnFileBehind {
-  OriginalFirstSource(this.streamer, this.path, {super.tag});
-
-  final SongStreamer streamer;
-  final String path;
-  Future<_Opened?>? _opened;
-  bool _other = false;
-
-  /// The files that can be a small copy of something better. The others play
-  /// from disk as ever.
-  static bool suits(String path) => _small.hasMatch(path);
-  static final _small = RegExp(r'\.(m4a|opus|ogg)$', caseSensitive: false);
-
-  @override
-  bool get playsOther => _other;
-
-  @override
-  void useOwn() {
-    _other = false;
-    _opened = Future.value();
-    streamer.endOriginal(path);
-  }
-
-  Future<_Opened?> _open() async {
-    final o = await streamer.openOriginal(path);
-    if (o == null) return null;
-    final (plan, s) = o;
-    try {
-      final opened = _Opened(plan, s, await _typeOf(s.entry!.ext, s.read));
-      _other = true;
-      return opened;
-    } catch (e) {
-      streamer.endOriginal(path);
-      streamer.release(plan.key);
-      return null;
-    }
-  }
-
-  @override
-  Future<StreamAudioResponse> request([int? start, int? end]) async {
-    final o = await (_opened ??= _open());
-    if (o == null) {
-      return _local(
-        path,
-        await _typeOf(path.split('.').last, File(path).openRead),
-        start,
-        end,
-      );
     }
     return _streamed(streamer, o, start, end);
   }

@@ -18,6 +18,7 @@ class AnchoredMenuItem<T> {
     this.checked,
     this.dividerBefore = false,
     this.color,
+    this.trailing,
   });
 
   final T value;
@@ -41,6 +42,9 @@ class AnchoredMenuItem<T> {
 
   /// Its words and picture: red for what deletes.
   final Color? color;
+
+  /// Before the tick: the devices that have this one.
+  final Widget? trailing;
 }
 
 /// A small menu that grows out of the widget at [context] (scale and fade
@@ -492,6 +496,11 @@ class _MenuRow<T> extends StatelessWidget {
                 ),
               ),
             ),
+            if (item.trailing case final t?)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: t,
+              ),
             AnimatedOpacity(
               opacity: selected ? 1 : 0,
               duration: Tokens.motionFast,

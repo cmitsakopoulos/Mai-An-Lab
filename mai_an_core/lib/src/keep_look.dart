@@ -58,6 +58,7 @@ class KeepLook {
     this.swap = const [],
     this.saves = 0,
     this.sizes = const {},
+    this.comes = const {},
   });
 
   /// The songs the choice covers: every one, or those here and marked.
@@ -81,9 +82,12 @@ class KeepLook {
   final List<SwapWant> swap;
   final int saves;
 
-  /// About what the songs take in each quality, by its wire. A song nobody
-  /// holds lossless counts as the file it has: it is never converted.
+  /// About what the songs take in each quality, by its wire. A song whose
+  /// best file is at or under it counts as that file.
   final Map<String, int> sizes;
+
+  /// The same for the songs [coming] alone: the room they will take.
+  final Map<String, int> comes;
 
   Map<String, Object?> toJson() => {
     'songs': songs,
@@ -94,6 +98,7 @@ class KeepLook {
     'swap': [for (final w in swap) w.toJson()],
     'saves': saves,
     'sizes': sizes,
+    'comes': comes,
   };
 
   factory KeepLook.fromJson(Map<String, Object?> j) => KeepLook(
@@ -109,6 +114,10 @@ class KeepLook {
     saves: j['saves'] as int? ?? 0,
     sizes: {
       for (final e in (j['sizes'] as Map? ?? const {}).entries)
+        '${e.key}': e.value as int,
+    },
+    comes: {
+      for (final e in (j['comes'] as Map? ?? const {}).entries)
         '${e.key}': e.value as int,
     },
   );
@@ -163,6 +172,7 @@ KeepLook keepLook(
   var songs = 0, bytes = 0, done = 0, stays = 0, coming = 0, saves = 0;
   final swap = <(int, SwapWant)>[];
   final sizes = {for (final f in formats) f: 0};
+  final comes = {for (final f in formats) f: 0};
 
   void song(String uid, List<Map<String, Object?>> files) {
     final here = [
@@ -176,7 +186,9 @@ KeepLook keepLook(
     }
     final best = files.reduce((a, b) => fileTier(b) > fileTier(a) ? b : a);
     for (final f in formats) {
-      sizes[f] = sizes[f]! + keptBytes(best, f);
+      final n = keptBytes(best, f);
+      sizes[f] = sizes[f]! + n;
+      if (here.isEmpty) comes[f] = comes[f]! + n;
     }
     if (here.isEmpty) {
       coming++;
@@ -193,6 +205,7 @@ KeepLook keepLook(
         for (final f in files)
           if (f['d'] != device &&
               f['kind'] != 'phone' &&
+              isLosslessFile(f) &&
               convertsToKeep(f, target) &&
               f['duration'] != null &&
               ((f['duration']! as num) - length).abs() <= _sameLength)
@@ -245,5 +258,6 @@ KeepLook keepLook(
     swap: [for (final (_, w) in swap) w],
     saves: saves,
     sizes: {for (final e in sizes.entries) e.key.wire: e.value},
+    comes: {for (final e in comes.entries) e.key.wire: e.value},
   );
 }

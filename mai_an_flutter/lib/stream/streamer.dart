@@ -25,13 +25,10 @@ import 'package:mai_an_core/catalogue.dart'
         StreamStatus,
         StreamWatch,
         cachedCopy,
-        clearlyAbove,
         convertedCopy,
         copyAbove,
         copyChoices,
-        copyTier,
         freeNameFor,
-        isLosslessFile,
         pickCopy,
         planFill,
         planStream,
@@ -48,7 +45,7 @@ import '../sync/swap_copy.dart';
 /// plays from the device that has it.
 enum StreamMode {
   off('off', 'Off', 'Songs not on this phone must be downloaded first.'),
-  wifi('wifi', 'On Wi-Fi only', 'Not over mobile data.'),
+  wifi('wifi', 'Wi-Fi only', 'Not over mobile data.'),
   always('always', 'Always', 'Over mobile data too: it costs data.');
 
   const StreamMode(this.wire, this.label, this.line);
@@ -264,105 +261,6 @@ class SongStreamer extends ChangeNotifier {
           : 'Back to your streaming setting: you\'re on Wi-Fi now, songs '
                 'stream as ${set == null ? 'originals' : StreamQuality.words(set)}.',
     );
-  }
-
-  // ── The original, for songs kept small (5.3) ──
-
-  static const originalsHerePref = 'play_originals';
-
-  /// Switch: Play the original when connected. A song this phone keeps as a
-  /// small copy plays from the better file another device holds, while that
-  /// costs nothing: linked directly, and not on a metered network.
-  bool get playOriginals => '${_pref(originalsHerePref) ?? ''}' == 'true';
-
-  Future<void> setPlayOriginals(bool on) async {
-    await _savePref(originalsHerePref, '$on');
-    notifyListeners();
-  }
-
-  /// The song of this phone's file at a path. Set by main.
-  Future<String?> Function(String path)? songAt;
-
-  /// How long the original may take to start before the phone's own copy
-  /// plays: a drive at rest takes longer to wake, and is awake for the next.
-  @visibleForTesting
-  static Duration originalWait = const Duration(seconds: 4);
-
-  /// This phone's files whose original plays now.
-  final _originals = <String>{};
-  bool playsOriginal(String path) => _originals.contains(path);
-
-  /// The phone's own copy of [path] was asked for, this play only.
-  String? _ownAsked;
-  void askOwn(String path) => _ownAsked = path;
-
-  /// The original plays no more for [path].
-  void endOriginal(String path) {
-    if (_originals.remove(path)) notifyListeners();
-  }
-
-  /// The better file another device holds of the song at [path], opened, or
-  /// null: then the phone's own plays. Never throws, and never waits long.
-  Future<(StreamPlan, SongStream)?> openOriginal(String path) async {
-    endOriginal(path);
-    if (!playOriginals || _ownAsked == path) return null;
-    final opening = _openOriginal(path);
-    try {
-      final o = await opening.timeout(originalWait);
-      if (o == null) return null;
-      _originals.add(path);
-      notifyListeners();
-      return o;
-    } on TimeoutException {
-      // Comes too late: let go of.
-      unawaited(
-        opening.then((o) {
-          if (o != null) release(o.$1.key);
-        }, onError: (_) {}),
-      );
-      return null;
-    } catch (e) {
-      debugPrint('The original of a song here: $e');
-      return null;
-    }
-  }
-
-  Future<(StreamPlan, SongStream)?> _openOriginal(String path) async {
-    if (_net.relayed || _net.metered || await whyNot() != null) return null;
-    if (quality.pick?.transcodes ?? false) return null;
-    if (await _metered()) return null;
-    final uid = await songAt?.call(path);
-    if (uid == null || pinned(uid) != null) return null;
-    final list = await copies(uid);
-    final own = list.where((c) => c.here && c.path == path).firstOrNull;
-    if (own == null) return null;
-    final better = [
-      for (final c in list)
-        if (!c.here &&
-            isLosslessFile({'codec': c.codec}) &&
-            clearlyAbove(copyTier(c), copyTier(own)))
-          c,
-    ];
-    if (better.isEmpty) return null;
-    final StreamPlan p;
-    try {
-      p = planStream(better, devices: devices(), prefer: preferred);
-    } on StreamFailed {
-      return null; // None of its holders is connected.
-    }
-    // Made smaller on the way it would be no better.
-    if (p.variant != null || p.sources.isEmpty) return null;
-    cache.busy.add(p.key);
-    try {
-      final s = await _openStream(p, readAhead: _readAhead);
-      _streams[p.key] = s;
-      _playsFrom(uid, p);
-      unawaited(_trim());
-      return (p, s);
-    } catch (_) {
-      cache.busy.remove(p.key);
-      rethrow;
-    }
   }
 
   /// The device a stream asks first: the household's server when there is
@@ -742,10 +640,7 @@ class SongStreamer extends ChangeNotifier {
   /// Plays [copy] for the song [uid], this play only: cleared when another
   /// song plays.
   void pin(String uid, SongCopy copy) => _pin = (uid: uid, copy: copy);
-  void unpin() {
-    _pin = null;
-    _ownAsked = null;
-  }
+  void unpin() => _pin = null;
 
   SongCopy? pinned(String uid) => _pin?.uid == uid ? _pin!.copy : null;
 
@@ -772,7 +667,10 @@ class SongStreamer extends ChangeNotifier {
 
   void _stage(String uid, StreamStage? stage, [StreamPlan? p]) {
     if (stage == null) {
-      if (_opening?.uid == uid) _opening = null;
+      if (_opening?.uid != uid) return;
+      _opening = null;
+      // Who asked before this still shows it being made.
+      notifyListeners();
       return;
     }
     _opening = (
@@ -865,9 +763,7 @@ class SongStreamer extends ChangeNotifier {
     );
     // The copy picked first: a row of this phone's file keeps its path
     // while it streams another copy.
-    var playing =
-        pinned(uid) ??
-        (path != null && playsOriginal(path) ? _from[uid] : null);
+    var playing = pinned(uid);
     if (playing == null) {
       for (final c in list) {
         if (c.here && c.path == path) playing = c;
@@ -968,21 +864,30 @@ class SongStreamer extends ChangeNotifier {
       failed = e;
     }
     if (p?.localPath != null) return (plan: p!, cached: false);
+    // A smaller copy asked for in the player is what plays, also where the
+    // file as it is came here whole before: a pick that changes nothing
+    // looks broken.
+    final picked =
+        !original &&
+        p?.variant != null &&
+        pinned(uid) == null &&
+        (quality.pick?.transcodes ?? false);
     // Brought here whole for a link at rest: it plays as it came. Without a
     // link nothing else says which copy that was.
     if (_here[uid] case final h?
         when !original &&
             pinned(uid) == null &&
-            (p == null || _inBursts || p.key == h.key)) {
+            (p == null || (_inBursts && !picked) || p.key == h.key)) {
       if (await cache.finished(h.key) != null) return (plan: h, cached: true);
       _here.remove(uid);
     }
     // A copy already whole in the cache: the one chosen, else any other.
     final pin = pinned(uid);
     for (final c in [
-      ?p?.copy,
-      for (final c in list)
-        if (pin == null || sameFile(c, pin)) c,
+      if (!picked) ?p?.copy,
+      if (!picked)
+        for (final c in list)
+          if (pin == null || sameFile(c, pin)) c,
     ]) {
       if (c.here || await cache.finished(streamKey(c)) == null) continue;
       final same =

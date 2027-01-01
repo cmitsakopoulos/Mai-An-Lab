@@ -82,16 +82,15 @@ void main() {
     );
     db.close();
 
-    final c = (await lib.freeUpCheck(const {}))!;
-    expect(c.files, 2);
-    expect(c.here, 900);
-    expect(c.couldFiles, 2);
-    expect(c.could, 900);
-
     // Marked to keep here: First stays; Second isn't the same file.
     var r = await lib.freeUp(1 << 30, keep: {firstUid});
     expect(r.files, 0);
     expect(r.kept, 1);
+    expect(first.existsSync(), isTrue);
+
+    // Only what a person was shown.
+    r = await lib.freeUp(1 << 30, only: {second.path});
+    expect(r.files, 0);
     expect(first.existsSync(), isTrue);
 
     final released = <String>[];

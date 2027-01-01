@@ -176,6 +176,17 @@ class MacOs extends HostOs {
     }
   }
 
+  @override
+  Future<String?> gatewayMac(String gateway) async {
+    try {
+      final r = await Process.run('/usr/sbin/arp', ['-n', gateway]);
+      if (r.exitCode != 0) return null;
+      return parseMacArp('${r.stdout}');
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// From ifconfig: the only place the real netmask and broadcast live.
   @override
   Future<List<Iface>?> interfaces() async {
@@ -294,6 +305,14 @@ ${args.map((a) => '    <string>${esc(a)}</string>').join('\n')}
     if (t.startsWith('gateway:')) gw = t.substring(8).trim();
   }
   return (iface: iface, gateway: gw);
+}
+
+/// `arp -n <gateway>` → normalised MAC address, or null when incomplete.
+String? parseMacArp(String out) {
+  final m = RegExp(
+    r'\bat\s+([0-9a-fA-F]{1,2}(?::[0-9a-fA-F]{1,2}){5})\b',
+  ).firstMatch(out);
+  return normalizeMac(m?.group(1));
 }
 
 /// `ifconfig` → IPv4 interfaces, without loopback and link-local.

@@ -135,7 +135,8 @@ class _ServerSetupSheetState extends State<ServerSetupSheet> {
 
   String get _qualityLine {
     if (_quality.transcodes) {
-      return '${_quality.subtitle}. An MP3 or AAC stays as it is.';
+      return '${_quality.subtitle}. Larger songs are made smaller as they '
+          'come.';
     }
     final size = switch (_library) {
       final b? when b > 0 => ': ${sizeLabel(b)} now',
@@ -204,7 +205,7 @@ class _ServerSetupSheetState extends State<ServerSetupSheet> {
               ),
             if (s != null) ...[
               SettingsSection(
-                header: 'What it keeps',
+                header: 'On the server',
                 children: [
                   for (final c in SyncChoice.ofComputers)
                     _radio(

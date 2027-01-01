@@ -7,7 +7,9 @@ import '../ui/app_switch.dart';
 import '../ui/expandable_tile.dart' show ExpandChevron, QuietPress;
 import '../ui/frost.dart';
 import '../ui/reveal.dart';
+import '../ui/slide_choice.dart';
 import '../ui/tokens.dart';
+import 'across.dart';
 
 export '../ui/app_switch.dart';
 
@@ -192,6 +194,8 @@ class SettingsTile extends StatelessWidget {
     this.titleColor,
     this.destructive = false,
     this.info,
+    this.across,
+    this.onApart,
   });
 
   /// A switch; the whole row toggles it. [switchKey] keys the switch
@@ -205,8 +209,10 @@ class SettingsTile extends StatelessWidget {
     required ValueChanged<bool>? onChanged,
     Key? switchKey,
     String? info,
+    Across? across,
   }) => SettingsTile(
     key: key,
+    across: across,
     title: title,
     subtitle: subtitle,
     leading: leading,
@@ -226,8 +232,12 @@ class SettingsTile extends StatelessWidget {
     String? value,
     required VoidCallback? onTap,
     String? info,
+    Across? across,
+    VoidCallback? onApart,
   }) => SettingsTile(
     key: key,
+    across: across,
+    onApart: onApart,
     title: title,
     subtitle: subtitle,
     leading: leading,
@@ -274,6 +284,12 @@ class SettingsTile extends StatelessWidget {
   /// opens [showSettingsInfo] and does not tap the row.
   final String? info;
 
+  /// Shows which devices share this setting, and which have something else.
+  final Across? across;
+
+  /// A tap on the latter; null lists them.
+  final VoidCallback? onApart;
+
   @override
   Widget build(BuildContext context) {
     final isAction = trailing == null && onTap != null;
@@ -301,9 +317,10 @@ class SettingsTile extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
+                  _titled(
                     title,
-                    style: SettingsStyle.title(context).copyWith(color: color),
+                    SettingsStyle.title(context).copyWith(color: color),
+                    across,
                   ),
                   if (subtitle != null) ...[
                     const SizedBox(height: 2),
@@ -324,12 +341,40 @@ class SettingsTile extends StatelessWidget {
         ),
       ),
     );
-    return Opacity(
+    final tile = Opacity(
       opacity: enabled ? 1 : 0.45,
       child: onTap == null ? row : InkWell(onTap: onTap, child: row),
     );
+    final a = across;
+    return a == null
+        ? tile
+        : ApartCorner(
+            apart: apartOf(context, a),
+            onTap:
+                onApart ??
+                () => unawaited(showAcross(context, a, title: title)),
+            row: tile,
+          );
   }
 }
+
+/// A title, and after its last word who shares the setting.
+Widget _titled(String title, TextStyle style, Across? across) => Builder(
+  builder: (context) => across == null || !TogetherIcons.any(context, across)
+      ? Text(title, style: style)
+      : Text.rich(
+          TextSpan(
+            text: title,
+            children: [
+              WidgetSpan(
+                alignment: PlaceholderAlignment.middle,
+                child: TogetherIcons(across, title: title),
+              ),
+            ],
+          ),
+          style: style,
+        ),
+);
 
 class _NavTrailing extends StatelessWidget {
   const _NavTrailing({this.value});
@@ -384,6 +429,7 @@ class SettingsPickerTile<T> extends StatelessWidget {
     this.subtitle,
     this.leading,
     this.info,
+    this.across,
   });
 
   final String title;
@@ -393,42 +439,56 @@ class SettingsPickerTile<T> extends StatelessWidget {
   final List<SettingsOption<T>> options;
   final ValueChanged<T>? onChanged;
 
+  /// The setting's key in the household, and how an option is written there.
+  final ({String key, String Function(T) wire})? across;
+
   /// See [SettingsTile.info].
   final String? info;
 
   @override
   Widget build(BuildContext context) {
     final current = options.where((o) => o.value == value).firstOrNull;
+    final a = across;
+    final here = a == null ? null : (key: a.key, value: a.wire(value));
+    final apart = apartOf(context, here);
+    Future<void> open({bool lit = false}) async {
+      // A dropdown by the row's value, not a sheet (5.3 fixes S6).
+      // Indexes, so a nullable T can be picked.
+      final i = await showAnchoredMenu<int>(
+        context,
+        alignRight: true,
+        width: 280,
+        selected: options.indexWhere((o) => o.value == value),
+        items: [
+          for (final (i, o) in options.indexed)
+            AnchoredMenuItem(
+              value: i,
+              label: o.label,
+              subtitle: o.subtitle,
+              leading: o.icon == null
+                  ? null
+                  : Icon(o.icon, size: 18, color: context.tones.dim),
+              trailing: a == null
+                  ? null
+                  : DeviceDots(
+                      standingAt(apart, (v) => v == a.wire(o.value)),
+                      lit: lit,
+                    ),
+            ),
+        ],
+      );
+      if (i != null) onChanged!(options[i].value);
+    }
+
     return SettingsTile.nav(
+      across: here,
+      onApart: onChanged == null ? null : () => unawaited(open(lit: true)),
       title: title,
       subtitle: subtitle,
       leading: leading,
       info: info,
       value: current?.label ?? '',
-      onTap: onChanged == null
-          ? null
-          : () async {
-              // A dropdown by the row's value, not a sheet (5.3 fixes S6).
-              // Indexes, so a nullable T can be picked.
-              final i = await showAnchoredMenu<int>(
-                context,
-                alignRight: true,
-                width: 280,
-                selected: options.indexWhere((o) => o.value == value),
-                items: [
-                  for (final (i, o) in options.indexed)
-                    AnchoredMenuItem(
-                      value: i,
-                      label: o.label,
-                      subtitle: o.subtitle,
-                      leading: o.icon == null
-                          ? null
-                          : Icon(o.icon, size: 18, color: context.tones.dim),
-                    ),
-                ],
-              );
-              if (i != null) onChanged!(options[i].value);
-            },
+      onTap: onChanged == null ? null : () => unawaited(open()),
     );
   }
 }
@@ -522,7 +582,7 @@ Future<SettingsOption<T>?> showSettingsPicker<T>(
 
 /// A row with a [SettingsSegmented] control: beside the title when
 /// [inline] (two or three short labels), else full width under it.
-class SettingsSegmentedTile<T> extends StatelessWidget {
+class SettingsSegmentedTile<T> extends StatefulWidget {
   const SettingsSegmentedTile({
     super.key,
     required this.title,
@@ -533,6 +593,7 @@ class SettingsSegmentedTile<T> extends StatelessWidget {
     this.leading,
     this.inline = true,
     this.info,
+    this.across,
   });
 
   final String title;
@@ -546,147 +607,115 @@ class SettingsSegmentedTile<T> extends StatelessWidget {
   /// See [SettingsTile.info].
   final String? info;
 
+  /// See [SettingsPickerTile.across].
+  final ({String key, String Function(T) wire})? across;
+
+  @override
+  State<SettingsSegmentedTile<T>> createState() =>
+      _SettingsSegmentedTileState<T>();
+}
+
+class _SettingsSegmentedTileState<T> extends State<SettingsSegmentedTile<T>>
+    with ApartShown {
   @override
   Widget build(BuildContext context) {
+    final w = widget, a = w.across;
+    final here = a == null ? null : (key: a.key, value: a.wire(w.value));
+    final apart = apartOf(context, here);
     final control = SettingsSegmented<T>(
-      value: value,
-      options: options,
-      onChanged: onChanged,
+      value: w.value,
+      options: w.options,
+      onChanged: w.onChanged,
+      corner: a == null || !apartShown
+          ? null
+          : (v) =>
+                DeviceDots(standingAt(apart, (x) => x == a.wire(v)), lit: true),
     );
-    if (inline) {
+    // In big type it goes under the title, which needs the width.
+    final big = MediaQuery.textScalerOf(context).scale(10) > 13;
+    if (w.inline && !big) {
       return SettingsTile(
-        title: title,
-        subtitle: subtitle,
-        leading: leading,
-        info: info,
+        title: w.title,
+        subtitle: w.subtitle,
+        leading: w.leading,
+        info: w.info,
+        across: here,
+        onApart: showApart,
+        // As wide as its words ask, so the title keeps the rest.
         trailing: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: 84.0 * options.length),
-          child: control,
+          constraints: BoxConstraints(
+            minWidth: 56.0 * w.options.length,
+            maxWidth: 84.0 * w.options.length,
+          ),
+          child: IntrinsicWidth(child: control),
         ),
       );
     }
     return SettingsCustomTile(
-      title: title,
-      subtitle: subtitle,
-      info: info,
+      title: w.title,
+      subtitle: w.subtitle,
+      info: w.info,
+      across: here,
+      onApart: showApart,
       child: control,
     );
   }
 }
 
-/// A compact value control: a recessed track and a raised thumb that slides
-/// to the choice, in neutral greys (it picks a value; it is not navigation,
-/// so it does not borrow the tab bars' tinted pill).
+/// Shows for a moment where the other devices stand, once their icon was
+/// tapped.
+mixin ApartShown<W extends StatefulWidget> on State<W> {
+  Timer? _shown;
+  bool get apartShown => _shown != null;
+
+  void showApart() {
+    _shown?.cancel();
+    setState(() {
+      _shown = Timer(const Duration(seconds: 4), () {
+        if (mounted) setState(() => _shown = null);
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _shown?.cancel();
+    super.dispose();
+  }
+}
+
+/// A [SlideChoice] of [SettingsOption]s, low enough to stand in a row.
 class SettingsSegmented<T> extends StatelessWidget {
   const SettingsSegmented({
     super.key,
     required this.value,
     required this.options,
     required this.onChanged,
+    this.corner,
   });
 
   final T value;
   final List<SettingsOption<T>> options;
   final ValueChanged<T> onChanged;
 
+  /// What stands at the top right of an option.
+  final Widget Function(T value)? corner;
+
   @override
-  Widget build(BuildContext context) {
-    final n = options.length;
-    final index = options.indexWhere((o) => o.value == value);
-    return Container(
-      height: 32,
-      padding: const EdgeInsets.all(2),
-      decoration: BoxDecoration(
-        color: context.tones.surface2,
-        borderRadius: BorderRadius.circular(Tokens.radiusControl),
-      ),
-      child: Stack(
-        children: [
-          if (index >= 0)
-            AnimatedAlign(
-              duration: Tokens.motionBase,
-              curve: Tokens.curveIn,
-              alignment: Alignment(n < 2 ? -1 : -1 + 2 * index / (n - 1), 0),
-              child: FractionallySizedBox(
-                widthFactor: 1 / n,
-                heightFactor: 1,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: context.tones.surfaceElevated,
-                    borderRadius: BorderRadius.circular(
-                      Tokens.radiusControl - 2,
-                    ),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x40000000),
-                        blurRadius: 4,
-                        offset: Offset(0, 1),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          Row(
-            children: [
-              for (final (i, o) in options.indexed)
-                Expanded(
-                  child: Semantics(
-                    button: true,
-                    selected: i == index,
-                    label: o.label,
-                    excludeSemantics: true,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => onChanged(o.value),
-                      child: Center(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (o.icon != null) ...[
-                                Icon(
-                                  o.icon,
-                                  size: 15,
-                                  color: i == index
-                                      ? context.tones.text
-                                      : context.tones.dim,
-                                ),
-                                const SizedBox(width: 5),
-                              ],
-                              Flexible(
-                                child: AnimatedDefaultTextStyle(
-                                  duration: Tokens.motionFast,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: i == index
-                                        ? FontWeight.w600
-                                        : FontWeight.w500,
-                                    color: i == index
-                                        ? context.tones.text
-                                        : context.tones.dim,
-                                  ),
-                                  child: Text(
-                                    o.label,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => SlideChoice<T>(
+    value: value,
+    height: 36,
+    onChanged: onChanged,
+    options: [
+      for (final o in options)
+        SlideOption(
+          o.value,
+          o.label,
+          icon: o.icon,
+          corner: corner?.call(o.value),
+        ),
+    ],
+  );
 }
 
 /// A slider row: title and the current value on one line, the slider under
@@ -815,6 +844,8 @@ class SettingsCustomTile extends StatelessWidget {
     this.title,
     this.subtitle,
     this.info,
+    this.across,
+    this.onApart,
     this.padding = const EdgeInsets.symmetric(
       horizontal: SettingsStyle.hPad,
       vertical: SettingsStyle.vPad + 2,
@@ -829,8 +860,21 @@ class SettingsCustomTile extends StatelessWidget {
   /// Beside [title]; see [SettingsTile.info]. Needs a [title].
   final String? info;
 
+  /// See [SettingsTile.across]. Needs a [title].
+  final Across? across;
+  final VoidCallback? onApart;
+
   @override
-  Widget build(BuildContext context) => Padding(
+  Widget build(BuildContext context) => switch (across) {
+    null => _panel(context),
+    final a => ApartCorner(
+      apart: apartOf(context, a),
+      onTap: onApart ?? () => unawaited(showAcross(context, a, title: title!)),
+      row: _panel(context),
+    ),
+  };
+
+  Widget _panel(BuildContext context) => Padding(
     padding: padding,
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -839,7 +883,7 @@ class SettingsCustomTile extends StatelessWidget {
           Row(
             children: [
               Expanded(
-                child: Text(title!, style: SettingsStyle.title(context)),
+                child: _titled(title!, SettingsStyle.title(context), across),
               ),
               if (info != null) SettingsInfoButton(title: title!, info: info!),
             ],
@@ -867,6 +911,50 @@ class SettingsInset extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: children,
+    ),
+  );
+}
+
+/// What the row above brings: set in under it, beside a line.
+class SettingsUnder extends StatelessWidget {
+  const SettingsUnder({
+    super.key,
+    required this.children,
+    this.indent = SettingsStyle.iconIndent,
+  });
+
+  final List<Widget> children;
+
+  /// Where the lines between start: at the titles.
+  final double indent;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(left: SettingsStyle.hPad + 6),
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border(
+          left: BorderSide(
+            color: context.palette.accent.withValues(alpha: .45),
+            width: 2,
+          ),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (i, row) in children.indexed) ...[
+            if (i > 0)
+              Divider(
+                height: 0.5,
+                thickness: 0.5,
+                indent: indent,
+                color: context.tones.borderSubtle,
+              ),
+            row,
+          ],
+        ],
+      ),
     ),
   );
 }
@@ -1015,28 +1103,30 @@ class _ModernTextFieldState extends State<ModernTextField> {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Padding(
-          padding: EdgeInsets.only(
-            left: 2,
-            bottom: widget.info == null ? 6 : 0,
-          ),
-          child: Row(
-            children: [
-              Flexible(
-                child: Text(
-                  widget.label,
-                  style: TextStyle(
-                    color: context.tones.dim,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
+        // Empty where the tile's own title says it.
+        if (widget.label.isNotEmpty)
+          Padding(
+            padding: EdgeInsets.only(
+              left: 2,
+              bottom: widget.info == null ? 6 : 0,
+            ),
+            child: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    widget.label,
+                    style: TextStyle(
+                      color: context.tones.dim,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
-              ),
-              if (widget.info != null)
-                SettingsInfoButton(title: widget.label, info: widget.info!),
-            ],
+                if (widget.info != null)
+                  SettingsInfoButton(title: widget.label, info: widget.info!),
+              ],
+            ),
           ),
-        ),
         TextField(
           key: widget.fieldKey,
           controller: widget.controller,

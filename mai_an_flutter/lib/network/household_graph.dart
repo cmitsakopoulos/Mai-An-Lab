@@ -838,10 +838,7 @@ class _HouseholdGraphState extends State<HouseholdGraph>
             '${compactCount(n.songs!)} songs'
                 '${(n.onlyHere ?? 0) > 0 ? ', ${compactCount(n.onlyHere!)} only here' : ''}',
           ),
-        (
-          Icons.high_quality_outlined,
-          'Keeps files as: ${n.keepFormat.shortLabel}',
-        ),
+        (Icons.high_quality_outlined, 'Stored as: ${n.keepFormat.shortLabel}'),
         if (!n.here && n.behind != null)
           (
             Icons.sync_rounded,

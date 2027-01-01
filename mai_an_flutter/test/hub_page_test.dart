@@ -226,19 +226,20 @@ void main() {
 
   testWidgets('pulled down, or tapped: the devices really sync', (t) async {
     await page(t, const Size(412, 915));
+    expect(find.text('Private Wi-Fi'), findsOneWidget);
     final before = mac.pings;
     await t.fling(find.text('This phone'), const Offset(0, 400), 1200);
     await _settle(t);
     expect(mac.pings, greaterThan(before));
-    expect(find.text('Connected to Test Mac'), findsOneWidget);
+    expect(find.text('Connected'), findsOneWidget);
     await t.pump(const Duration(seconds: 5));
     await _settle(t);
     await save(t, 'hub_rest');
     final again = mac.pings;
-    await t.tap(find.textContaining('Sync now'));
+    await t.tap(find.text('Sync'));
     await _settle(t);
     expect(mac.pings, greaterThan(again));
-    expect(find.text('Connected to Test Mac'), findsOneWidget);
+    expect(find.text('Connected'), findsOneWidget);
     await end(t);
   });
 

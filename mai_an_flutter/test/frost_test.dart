@@ -4,6 +4,7 @@ import 'package:mai_an_lab/core/app_config.dart';
 import 'package:mai_an_lab/settings/groups.dart' show kAccentChoices;
 import 'package:material_color_utilities/material_color_utilities.dart';
 import 'package:mai_an_lab/ui/frost.dart';
+import 'package:mai_an_lab/ui/slide_track.dart';
 import 'package:mai_an_lab/ui/sliding_segmented.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 
@@ -38,7 +39,7 @@ void main() {
         ),
       ),
     );
-    final pill = find.byType(FractionallySizedBox);
+    final pill = find.byKey(SlideTrack.pillKey);
     final x0 = t.getTopLeft(pill).dx;
     await t.tap(find.text('C'));
     await t.pump();

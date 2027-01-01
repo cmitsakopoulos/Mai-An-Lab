@@ -208,6 +208,7 @@ impl Tunnel {
                 Some(u) => Endpoint::builder(presets::Minimal)
                     .relay_mode(RelayMode::Custom(RelayMap::from(u.clone()))),
             }
+            .crypto_provider(crate::pq_provider())
             .secret_key(secret.clone());
             if matches!(role, Role::Serve { .. }) {
                 b = b.alpns(vec![ALPN.to_vec()]);
@@ -387,6 +388,7 @@ impl Tunnel {
         let path = conn.as_ref().map(path_summary).unwrap_or(json!(null));
         json!({
             "id": self.endpoint.id().to_string(),
+            "pq": true,
             "pairing": self.shared.gate.lock().unwrap().pairing.is_some(),
             "role": match self.role { Role::Dial { .. } => "dial", Role::Serve { .. } => "serve" },
             "local": self.local.map(|a| a.to_string()),

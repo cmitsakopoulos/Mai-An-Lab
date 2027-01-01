@@ -1013,6 +1013,43 @@ void main() {
     );
   });
 
+  test('a smaller quality picked plays, also where the original is here '
+      'whole', () async {
+    final cache = StreamCache(await Directory.systemTemp.createTemp('pick'));
+    final file = bytesOf(2000), prefs = <String, Object?>{};
+    final asked = <String?>[];
+    final st = SongStreamer(
+      cache: cache,
+      copies: (_) async => [
+        copy(file: 1, device: 'mac', size: 2000, sha: shaOf(file)),
+      ],
+      devices: ({fill = false}) => [
+        StreamDevice(
+          uid: 'mac',
+          name: 'Studio',
+          connected: true,
+          cap: StreamQuality.read((k) => prefs[k]).pick,
+          fetch: (_, _, _) => throw StateError('the file itself'),
+          fetchConverted: (_, _, _, as) async {
+            asked.add(as);
+            throw const SocketException('enough');
+          },
+        ),
+      ],
+      metered: () async => false,
+      pref: (k) => prefs[k],
+      savePref: (k, v) async => prefs[k] = v,
+    );
+    final e = await cache.open(shaOf(file), total: 2000, sha: shaOf(file));
+    await e.write(0, file);
+    await e.finish();
+    expect((await st.prepare('song-1')).plan.variant, isNull);
+    expect(asked, isEmpty);
+    await st.pickQuality(FormatProfile.opus192);
+    final small = await st.prepare('song-1');
+    expect((small.plan.variant, small.cached), ('opus_192k', false));
+  });
+
   test('the player\'s quality pick holds for the songs after, and ends '
       'between metered and unmetered networks (5.3 Q2.3)', () async {
     final cache = StreamCache(await Directory.systemTemp.createTemp('q23'));

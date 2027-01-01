@@ -330,8 +330,9 @@ const uiHtml = r'''<!doctype html>
     </div>
     <div class="dev-panel" data-tab="diagnostics" role="tabpanel" hidden>
     <div class="sec" id="sec-diagnostics">
-      <div class="sec-head"><div><h2>Diagnostics</h2><p>Errors the phone caught, connection history, and the live link log.</p></div><div class="right"></div></div>
+      <div class="sec-head"><div><h2>Diagnostics</h2><p>Mirror exceptions, errors the phone caught, connection history, and the live link log.</p></div><div class="right"></div></div>
       <div class="diag-cols"><div class="diag-main">
+      <div class="card" id="excCard"><div class="head"><h2>Mirror exceptions</h2><div class="right"><span id="excRight"></span></div></div><div id="diagExceptions"></div></div>
       <div class="card" id="repCard"><div class="head"><h2>Errors from the phone</h2><div class="right"><span id="repRight"></span></div></div><div class="list" id="reports"></div></div>
       <div class="card" id="connCard"><div class="head"><div class="ico blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></div><h2>Connections</h2><div class="right"><span class="sub" id="connWeek"></span></div></div><div class="diag-scroll" id="sessions"></div></div>
       </div>
@@ -366,19 +367,19 @@ const uiHtml = r'''<!doctype html>
     <!-- This Mac's own blocks; settings.js moves each into its group. -->
     <div hidden id="setMacBlocks">
       <div class="card" data-block="locations" data-group="library" data-keywords="folder folders drive drives disk volume location locations scan master music library files mac write tags fingerprint chromaprint">
-        <div class="head"><div><h2>Folders and drives</h2><div class="sub">The folders and drives that hold your music.</div></div><div class="right"><button class="ghost" id="locAdd">Add a folder or drive…</button></div></div><div id="locList"></div><div id="locFoot"></div>
+        <div class="head"><div><h2>Folders and drives</h2><div class="sub">The folders and drives that hold your music.</div></div></div><div id="locList"></div><button type="button" class="opt nav act" id="locAdd" data-ic="plus"><div><div class="t">Add a folder or drive</div></div></button><div id="locFoot"></div>
       </div>
       <div class="card" data-block="backup" data-group="advanced" data-keywords="backup back up restore snapshot schedule drive copy database catalogue safety">
         <div class="head"><div><h2>Backup</h2><div class="sub">A copy of this computer's library, in a folder you choose.</div></div><div class="right" id="bkRight"></div></div>
         <div id="bkBody"></div>
       </div>
       <div class="card" data-block="mcp" data-group="jarvis" data-keywords="mcp claude other apps tools ai assistant model context protocol api automation">
-        <div class="head"><div><h2>Other apps</h2><div class="sub">Let Claude or another app on this computer search your library and fix its details.</div></div><div class="right" id="mcpRight"></div></div>
-        <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Let other apps use the library</div><div class="x">Only apps you connect. Bigger changes wait for you in Library → Metadata → To review.</div></div><span class="switch"><input type="checkbox" id="mcpOn"><span></span></span></label>
+        <div class="head"><div><h2>Other apps</h2><div class="sub">Let Claude or another app on this computer search your library and fix its details.</div></div></div>
+        <label class="opt" data-ic="bot" style="cursor:pointer"><div><div class="t">Let other apps use the library</div><div class="x">Only apps you connect. Bigger changes wait for you in Library → Metadata → To review.</div></div><span class="switch"><input type="checkbox" id="mcpOn"><span></span></span></label>
         <div id="mcpBody"></div>
       </div>
       <div class="card" data-block="sound" data-group="playback" data-keywords="equaliser equalizer eq punch acoustic index dsp preset sound">
-        <div class="head"><div><h2>Equaliser, Punch and the acoustic index</h2><div class="sub">They have their own page, with the curve and a live preview.</div></div><div class="right"><button class="ghost" id="setOpenSound">Open Sound</button></div></div>
+        <button type="button" class="opt nav" id="setOpenSound" data-ic="eq"><div><div class="t">Equalizer &amp; Punch</div><div class="x">With the curve, the presets and the acoustic index</div></div></button>
       </div>
       <div class="card syncline" data-block="synced" data-group="sync" data-syncline data-keywords="sync now synced up to date waiting changes"></div>
       <div class="card" data-block="household" data-group="sync" data-keywords="household devices computers computer phone server role companion nas peer peers pair pairing pin qr address ip connect add sync keys forget remove other mac linux">
@@ -386,8 +387,8 @@ const uiHtml = r'''<!doctype html>
         <details class="fr" id="set-add"><summary><div class="thumb acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg></div><div class="t"><b>Add a device</b><small>A phone, or another computer</small></div></summary>
           <div class="fr-body"><div class="notice warn" id="pinPaused" hidden></div><div class="add-two"><div><h3>A phone</h3><div id="pairCard"></div></div><div><h3>Another computer</h3><div id="hhAdd"></div></div></div></div></details>
       </div>
-      <div class="card" data-block="layout" data-group="sync" data-keywords="send sent receive received transfers transfer format folder layout music files keep keeps every song choose quality original opus where music lives library copies storage space mark pin stream streaming cache clear limit quick copies drive free">
-        <div class="head"><div><h2>Music on this computer</h2><div class="sub">Every device sees every song. This is about the files; changing it deletes nothing.</div></div><div class="right" id="layRight"></div></div><div id="layBody"></div>
+      <div data-block="layout" data-group="sync" data-keywords="this device remote server what it keeps send sent receive received transfers transfer format folder layout music files keep keeps every song choose quality original opus where music lives library copies storage space mark pin stream streaming cache clear limit drive drives disk mirror same as copy once clean up playlists free">
+        <div id="layBody"></div>
       </div>
       <div class="card" data-block="libhealth" data-group="sync" data-keywords="health database sql sqlite library songs synced behind damaged check">
         <details class="fr" id="set-health"><summary><div class="thumb acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l3-7 4 14 3-7h5"/></svg></div><div class="t"><b>Library health</b><small>Whether every device is up to date</small></div><div class="end" id="healthSetRight"></div></summary><div class="fr-body" id="healthSetBody"></div></details>
@@ -398,69 +399,69 @@ const uiHtml = r'''<!doctype html>
         <details class="fr" id="set-unpair"><summary><div class="thumb bad"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg></div><div class="t"><b>Unpair everything</b><small>Start again with a new PIN</small></div></summary><div class="fr-body" id="dangerCard"></div></details>
       </div>
       <div class="card" data-block="logins" data-group="online" data-keywords="soulseek login logins account accounts password username sign in credentials household">
-        <div class="head"><div><h2>Logins</h2><div class="sub">One login for all your devices.</div></div><div class="right" id="loginsRight"></div></div>
+        <div class="head"><div><h2>Logins</h2><div class="sub">One login for all your devices.</div></div></div>
         <div id="loginsCard"></div>
       </div>
       <div class="card" data-block="quality" data-group="online" data-keywords="default quality download flac mp3 aac opus hi-res hires cd bitrate tier format smaller stream streaming">
         <div class="head"><h2>Downloads</h2></div>
-        <div class="opt" style="border-top:0"><div><div class="t">Default quality</div><div class="x">Used for every download, on all your devices.</div></div><select id="shQuality" aria-label="Default quality"></select></div>
-        <div class="opt fc-opt"><div><div class="t">Default format</div><div class="x">For smaller copies and streaming, on all your devices.</div></div><div id="shFormat"></div></div>
+        <div class="opt" data-ic="hq"><div><div class="t">Default quality</div><div class="x">Used for every download.</div></div><select id="shQuality" aria-label="Default quality"></select></div>
+        <div class="opt fc-opt" data-ic="file"><div><div class="t">Default format</div><div class="x">For smaller copies and streaming.</div></div><div id="shFormat"></div></div>
       </div>
       <div class="card" data-block="sharing" data-group="online" data-keywords="soulseek share shared sharing folder files upload uploads rescan">
-        <div class="head"><div><h2>Soulseek sharing</h2><div class="sub">Shared while this computer is online on Soulseek. Your phone has its own folder.</div></div></div>
+        <div class="head"><div><h2>Sharing</h2><div class="sub">Shared while this computer is online on Soulseek. Your phone has its own folder.</div></div></div>
         <div id="sharingCard"></div>
       </div>
       <div class="card" data-block="selfupdate" data-group="updates" data-keywords="update updates upgrade version github release new companion restart">
         <div class="head"><div><h2>Companion updates</h2><div class="sub">New versions of this app, from its GitHub releases.</div></div><div class="right" id="cuRight"></div></div>
         <div id="cuBody"></div>
-        <label class="opt" style="cursor:pointer"><div><div class="t">Check daily</div><div class="x">Once a day this computer asks GitHub whether a newer Companion is out. Nothing installs until you click Update &amp; restart. The phone checks for its own updates.</div></div><span class="switch"><input type="checkbox" id="cuAuto"><span></span></span></label>
+        <label class="opt" data-ic="clock" style="cursor:pointer"><div><div class="t">Check daily</div><div class="x">Once a day, in the background. Nothing installs by itself.</div></div><span class="switch"><input type="checkbox" id="cuAuto"><span></span></span></label>
       </div>
       <div class="card" data-block="colours" data-group="look" data-keywords="theme appearance light dark mode accent colour color yellow">
-        <div class="head"><h2>Colours</h2></div>
-        <div class="opt" style="border-top:0"><div><div class="t">Theme</div><div class="x">For this page. Auto follows the computer.</div></div><div class="seg" id="themeSeg" role="group" aria-label="Theme"><button type="button" data-t="auto">Auto</button><button type="button" data-t="light">Light</button><button type="button" data-t="dark">Dark</button></div></div>
-        <div class="opt" style="display:block"><div class="t">Accent colour</div><div class="x">The same on all your devices.</div><div class="acc-dots" id="shAccent" role="radiogroup" aria-label="Accent colour"></div></div>
+        <div class="head"><h2>Color</h2></div>
+        <div class="opt"><div><div class="t">Theme</div><div class="x">For this page. Auto follows the computer.</div></div><div class="seg" id="themeSeg" role="group" aria-label="Theme"><button type="button" data-t="auto">Auto</button><button type="button" data-t="light">Light</button><button type="button" data-t="dark">Dark</button></div></div>
+        <div class="opt" style="display:block"><div class="t">Accent color</div><div class="acc-dots" id="shAccent" role="radiogroup" aria-label="Accent color"></div></div>
       </div>
       <div class="card" data-block="libopen" data-group="look" data-keywords="library sort order date added artist album title default">
-        <div class="head"><h2>Library</h2></div>
-        <div class="opt" style="border-top:0"><div><div class="t">Library sort</div><div class="x">How songs are sorted, on all your devices.</div></div><select id="shSort" aria-label="Library sort"></select></div>
+        <div class="head"><h2>Pages</h2></div>
+        <div class="opt" data-ic="sort"><div><div class="t">Library sort</div></div><select id="shSort" aria-label="Library sort"></select></div>
       </div>
       <div class="card" data-block="facts" data-group="metadata" data-keywords="metadata fill missing details year genre isrc cover covers musicbrainz lookup tags">
-        <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Fill in missing details</div><div class="x" id="factsSay">Looks up what your songs lack, like the year, genre or cover, and covers for search results.</div></div><span class="switch"><input type="checkbox" id="factsOn"><span></span></span></label>
-        <div class="opt"><div><div class="t">What was found</div><div class="x">Tracks, albums and artists, with what is still missing.</div></div><button class="ghost" id="setOpenMeta">Open Metadata</button></div>
+        <label class="opt" data-ic="spark" style="cursor:pointer"><div><div class="t">Fill in missing details</div><div class="x" id="factsSay">Looks up what your songs lack, like the year, genre or cover, and covers for search results.</div></div><span class="switch"><input type="checkbox" id="factsOn"><span></span></span></label>
+        <button type="button" class="opt nav" id="setOpenMeta" data-ic="disc"><div><div class="t">What was found</div><div class="x">Tracks, albums and artists, with what is still missing</div></div></button>
       </div>
       <div class="card" data-block="general" data-group="mac" data-keywords="notifications login startup launch">
         <div class="head"><h2>General</h2></div>
-        <label class="opt" id="notifyRow" style="cursor:pointer;border-top:0"><div><div class="t">Notifications</div><div class="x">When tracks arrive, a build finishes or the phone installs an update.</div></div><span class="switch"><input type="checkbox" id="notify"><span></span></span></label>
-        <label class="opt" id="loginRow" style="cursor:pointer"><div><div class="t" id="loginT">Open at login</div><div class="x" id="loginX">Start in the background when you log in to this computer.</div></div><span class="switch"><input type="checkbox" id="login"><span></span></span></label>
+        <label class="opt" id="notifyRow" data-ic="bell" style="cursor:pointer"><div><div class="t">Notifications</div><div class="x">When tracks arrive, a build finishes or the phone installs an update.</div></div><span class="switch"><input type="checkbox" id="notify"><span></span></span></label>
+        <label class="opt" id="loginRow" data-ic="power" style="cursor:pointer"><div><div class="t" id="loginT">Open at login</div><div class="x" id="loginX">Start in the background when you log in to this computer.</div></div><span class="switch"><input type="checkbox" id="login"><span></span></span></label>
       </div>
       <div class="card" data-block="phoneapp" data-group="updates" data-keywords="phone app apk update build install">
-        <div class="opt" style="border-top:0"><div><div class="t">Mai An on your phone</div><div class="x" id="phoneAppSay">This computer can send your phone a new version.</div></div><button class="ghost" id="setOpenUpdates">Open Updates</button></div>
+        <button type="button" class="opt nav" id="setOpenUpdates" data-ic="phone"><div><div class="t">Mai An on your phone</div><div class="x" id="phoneAppSay">This computer can send your phone a new version.</div></div></button>
       </div>
       <div class="card" data-block="page" data-group="mac" data-keywords="other devices browser remote page sign in code tablet laptop server web access signed in sessions">
-        <div class="head"><div><h2>Other devices</h2><div class="sub">Open Mai An in a browser on another device.</div></div><div class="right" id="pageRight"></div></div>
-        <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Open this page to other devices</div><div class="x">Each browser signs in once with a code from here, from the phone, or from <span class="mono">maian page-link</span>.</div></div><span class="switch"><input type="checkbox" id="pageOn"><span></span></span></label>
+        <div class="head"><div><h2>Other devices</h2><div class="sub">Open Mai An in a browser on another device.</div></div></div>
+        <label class="opt" data-ic="lan" style="cursor:pointer"><div><div class="t">Open this page to other devices</div><div class="x">Each browser signs in once with a code from here, from the phone, or from <span class="mono">maian page-link</span>.</div></div><span class="switch"><input type="checkbox" id="pageOn"><span></span></span></label>
         <div id="pageBody"></div>
       </div>
       <div class="card" data-block="musicapps" data-group="mac" data-keywords="music apps subsonic opensubsonic navidrome airsonic symfonium player iphone ipad windows password stream">
-        <div class="head"><div><h2>Music apps</h2><div class="sub">Play your library in any app that knows Subsonic.</div></div><div class="right" id="musicAppsRight"></div></div>
-        <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Let other music apps play your library</div><div class="x">On your home network. They can listen, not change anything.</div></div><span class="switch"><input type="checkbox" id="musicAppsOn"><span></span></span></label>
+        <div class="head"><div><h2>Music apps</h2><div class="sub">Play your library in any app that knows Subsonic.</div></div></div>
+        <label class="opt" data-ic="note" style="cursor:pointer"><div><div class="t">Let other music apps play your library</div><div class="x">On your home network. They can listen, not change anything.</div></div><span class="switch"><input type="checkbox" id="musicAppsOn"><span></span></span></label>
         <div id="musicAppsBody"></div>
       </div>
       <div class="card" data-block="services" data-group="mac" data-keywords="services background discovery usb cable analysis offload ffmpeg awake sleep cores">
-        <div class="head"><div><h2>Background services</h2><div class="sub">Turn off what you don't need. Switches are remembered.</div></div><div class="right" id="svcRight"></div></div><div class="svcs" id="svcs"></div>
+        <details class="fr" id="set-services"><summary data-ic="chip"><div class="t"><b>Background services</b><small>What runs while the page is closed</small></div><div class="end" id="svcRight"></div></summary><div class="fr-body"><div class="svcs" id="svcs"></div></div></details>
       </div>
       <div class="card" data-block="care" data-of="phone" data-group="advanced" data-keywords="database wipe clear index dsp features pca recompute cache artwork preview backup restore maintenance">
-        <div class="head"><div><h2>The phone's database</h2><div class="sub">Back up the phone's library, or clear parts of it. Your music files are never touched.</div></div><div class="right"><button class="ghost" id="setOpenCare">Open</button></div></div>
+        <button type="button" class="opt nav" id="setOpenCare" data-ic="disk"><div><div class="t">The phone's database</div><div class="x">Back it up, or clear parts of it. Music files are never touched.</div></div></button>
       </div>
       <div class="card" data-block="diag" data-group="advanced" data-keywords="diagnostics reports errors bugs crash log connections journal activity">
-        <div class="head"><div><h2>Diagnostics <span class="count" id="tabDiag"></span></h2><div class="sub">Errors from the phone, past connections, and the log.</div></div><div class="right"><button class="ghost" id="setOpenDiag">Open</button></div></div>
+        <button type="button" class="opt nav" id="setOpenDiag" data-ic="alert"><div><div class="t">Diagnostics <span class="count" id="tabDiag"></span></div><div class="x">Errors from the phone, past connections, and the log</div></div></button>
       </div>
       <div class="card" data-block="rawcfg" data-of="phone" data-group="advanced" data-keywords="raw configuration config.toml toml file advanced" data-needs="config.raw_read">
-        <div class="head"><div><h2>Raw configuration</h2><div class="sub">Edits the phone's config.toml directly; saved exactly as typed.</div></div><div class="right"><button class="ghost" id="setRawCfg">Edit config.toml…</button></div></div>
+        <button type="button" class="opt nav" id="setRawCfg" data-ic="file"><div><div class="t">Edit config.toml</div><div class="x">Raw configuration, saved exactly as typed</div></div></button>
       </div>
       <div class="card" data-block="about" data-group="about" data-keywords="about version project github">
         <div class="head"><div><h2>Mai An Companion</h2><div class="sub">Your music on every device, from one library.</div></div></div>
-        <div class="opt" style="border-top:0"><div class="t">This computer</div><div class="small mute" id="ver"></div></div>
+        <div class="opt"><div class="t">This computer</div><div class="small mute" id="ver"></div></div>
         <div class="opt" id="aboutPhone" hidden><div class="t" id="aboutPhoneT"></div><div class="small mute" id="aboutPhoneV"></div></div>
         <div class="opt"><div class="t">Project GitHub</div><button class="ghost" id="aboutRepo">Copy link</button></div>
       </div>

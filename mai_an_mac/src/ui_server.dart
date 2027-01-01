@@ -7,13 +7,10 @@ import 'package:mai_an_core/catalogue.dart'
     show
         DeviceRole,
         StreamQuality,
-        KeepMode,
         LibraryHealth,
         LyricsLookupError,
-        freeUpOrder,
         isInside,
         isPlainName,
-        musicHere,
         musicSpread,
         songIdForRef,
         storedLyrics;
@@ -73,7 +70,6 @@ class UiServer {
   final void Function(String)? log;
 
   /// A Free up space run is going (5.0 D.5).
-  bool _freeing = false;
 
   /// "Quit" on the page: stop the whole program.
   final void Function()? onQuit;
@@ -748,6 +744,7 @@ class UiServer {
       },
       'drive_away': server.locations.anyAway,
       'damaged': server.fileCheck.toPage()?['lost'] ?? 0,
+      'exceptions': server.driveLooks.allExceptions(),
     };
   }
 
@@ -763,6 +760,17 @@ class UiServer {
     },
     'computers': [for (final p in server.peers.all) p.toPage()],
     'devices': server.keys.list(),
+    // The songs on each of the other devices.
+    if (server.home.catalogueOpen)
+      'holds': {
+        for (final r in server.home.catalogue.db.select(
+          'SELECT COALESCE(l.device, l.uid) AS d, '
+          'COUNT(DISTINCT f.song_id) AS songs, SUM(f.size) AS bytes '
+          'FROM files f JOIN locations l ON l.id = f.location_id '
+          'GROUP BY 1',
+        ))
+          '${r['d']}': {'songs': r['songs'], 'bytes': r['bytes'] ?? 0},
+      },
     'others': server.knownElsewhere(),
     // Songs with a file on one device only, by its uid: Forget says them.
     'only_here': server.home.catalogueOpen
@@ -1249,10 +1257,6 @@ class UiServer {
         final b = await _body(req);
         server.removeTransfers(['${b['id']}']);
         return _ok(req);
-      case '/api/quality':
-        final b = await _body(req);
-        server.settings.set('quality', '${b['quality']}');
-        return _ok(req);
       case '/api/open-folder':
         final d = Directory(server.receiveDir)..createSync(recursive: true);
         await HostOs.current.open(d.path);
@@ -1333,13 +1337,15 @@ class UiServer {
         }
         await server.sayRecord(force: true);
         return _ok(req, server.layout.toPage());
-      // Copies on this computer's own disk, for while the music's drive is
-      // away (5.3).
-      case '/api/quick-copies':
-        final on = (await _body(req))['on'];
-        if (on is! bool) return _bad(req, 'Say on: true or false');
-        server.setQuickCopies(on);
-        return _ok(req, server.quick.toPage());
+      // What each drive holds, and what can be done with it (5.3).
+      case '/api/drives':
+        try {
+          return _ok(req, await server.driveControl.ask(await _body(req)));
+        } on StateError catch (e) {
+          return _bad(req, e.message);
+        } on ArgumentError catch (e) {
+          return _bad(req, '${e.message}');
+        }
       // This computer's stream cache limit and Clear (5.0 D2.10).
       case '/api/stream-cache/limit':
         final b = await _body(req);
@@ -1352,31 +1358,6 @@ class UiServer {
           'freed': freed,
           'used': await server.playback.streamUsage(),
           'limit': server.playback.streamLimit,
-        });
-      // Stream from first and On slow connections (5.3 R10).
-      case '/api/stream-prefs':
-        final b = await _body(req);
-        final first = b['first'];
-        final orig = b['originals_metered'];
-        if (first == null && orig == null) {
-          return _bad(req, 'Pick how songs stream here');
-        }
-        if (first != null) {
-          if (first is! String || first.isEmpty) {
-            return _bad(req, 'Pick a device to stream from first');
-          }
-          server.settings.set('stream_first', first);
-        }
-        if (orig != null && orig is! bool) {
-          return _bad(
-            req,
-            'Turn Stream originals on metered networks on or off',
-          );
-        }
-        if (orig is bool) server.setStreamOriginals(orig);
-        return _ok(req, {
-          'first': server.streamFirst,
-          ...server.streamQualityJson(),
         });
       case '/api/play/quality':
         // The page player's streaming quality pick (5.3).
@@ -1407,60 +1388,6 @@ class UiServer {
       // Cancels the songs coming here.
       case '/api/library/fetch/cancel':
         return _ok(req, {'cancelled': server.layout.cancelComing()});
-      // Free up space (5.0 D.5): `check` says how much music is here and
-      // how much could go; otherwise files go, longest unplayed first,
-      // until `bytes` are freed, each under the last-copy rule.
-      case '/api/library/free_up':
-        final b = await _body(req);
-        if (server.layout.mode == KeepMode.all) {
-          return _bad(
-            req,
-            'This computer mirrors the library, so what goes would come '
-            'back. Choose Songs I choose under What it keeps first.',
-          );
-        }
-        final me = server.home.sync.deviceUid;
-        final keep = server.layout.keep;
-        if (b['check'] == true) {
-          final here = musicHere(server.home.catalogue, device: me);
-          final could = freeUpOrder(
-            server.home.catalogue,
-            device: me,
-            keep: keep,
-            limit: 100000,
-          );
-          return _ok(req, {
-            'here': here.bytes,
-            'files': here.files,
-            'could': could.fold<int>(0, (t, f) => t + f.size),
-            'couldFiles': could.length,
-          });
-        }
-        final want = b['bytes'];
-        if (want is! num || want <= 0) {
-          return _bad(req, 'Choose how much space to free');
-        }
-        if (_freeing) return _bad(req, 'Already freeing up space');
-        _freeing = true;
-        final Map<String, Object?> result;
-        try {
-          final r = await server.locations.freeUp(
-            want.toInt(),
-            device: me,
-            keep: keep,
-            learn: server.phoneHashesFor,
-          );
-          if (r.files > 0) server.changed();
-          result = {
-            'bytes': r.bytes,
-            'files': r.files,
-            'kept': r.kept,
-            'failed': r.failed,
-          };
-        } finally {
-          _freeing = false;
-        }
-        return _ok(req, result);
       case '/api/library/convert':
         final args = await _body(req);
         final songs = <String>{
@@ -1496,6 +1423,7 @@ class UiServer {
             device: server.home.sync.deviceUid,
             known: await server.phoneHashesFor(ids),
             dryRun: check,
+            made: server.copies.smallerMade,
           );
           if (!check) server.changed();
           final rowOf = <int, String>{
@@ -1505,6 +1433,14 @@ class UiServer {
           return _ok(req, {
             'files': r.files,
             'failed': r.failed,
+            if (check)
+              'back': server.copies.askedOn({
+                for (final id in ids)
+                  if (!r.kept.containsKey(id))
+                    if (server.home.catalogue.song(id)?['uid']
+                        case final String u)
+                      u,
+              }),
             'kept': [
               for (final MapEntry(key: id, value: c) in r.kept.entries)
                 {'p': rowOf[id], ...c.toJson()},
@@ -1716,19 +1652,28 @@ class UiServer {
           'application/json',
           jsonEncode({'logins': server.loginStatus()}),
         );
-      // A setting that is the same on every device (5.3).
+      // A setting the devices share (5.3): `to` says for whom, and without
+      // it the value goes where the one before it was kept. No value: back
+      // to the household's.
       case '/api/settings/share':
         final b = await _body(req);
         final setting = SharedSetting.of(b['key']);
         final value = b['value'];
-        if (setting == null || value is! String) {
+        final to = b['to'];
+        if (setting == null ||
+            value is! String? ||
+            !const [null, 'household', 'device'].contains(to)) {
           return _bad(req, 'Unknown setting');
         }
         if (server.sharedSettings() == null) {
           return _bad(req, 'The library is not open', 409);
         }
         try {
-          server.shareSetting(setting, value);
+          server.shareSetting(
+            setting,
+            value,
+            household: to == null ? null : to == 'household',
+          );
         } on FormatException {
           return _bad(req, 'Not one of the choices');
         }
@@ -1736,7 +1681,29 @@ class UiServer {
           req,
           200,
           'application/json',
-          jsonEncode({'shared': server.sharedSettings()}),
+          jsonEncode({
+            'shared': server.sharedSettings(),
+            'across': server.acrossDevices(),
+          }),
+        );
+      // A device's icon, on every device (5.3).
+      case '/api/devices/icon':
+        final b = await _body(req);
+        final uid = b['uid'], icon = b['icon'];
+        if (uid is! String ||
+            icon is! String? ||
+            (icon != null && !kDeviceIcons.any((i) => i.$1 == icon))) {
+          return _bad(req, 'Unknown icon');
+        }
+        if (server.acrossDevices() == null) {
+          return _bad(req, 'The library is not open', 409);
+        }
+        server.pickDeviceIcon(uid, icon);
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode({'across': server.acrossDevices()}),
         );
       case final p when p.startsWith('/api/friends/'):
         return _friends(req, p.substring('/api/friends/'.length));
@@ -2396,7 +2363,7 @@ class UiServer {
               [
                 for (final p in picked) {'path': p},
               ],
-              quality: '${b['quality'] ?? server.settings.quality}',
+              quality: '${b['quality'] ?? 'original'}',
               precomputeDsp: b['dsp'] != false,
             ),
           );
@@ -2627,7 +2594,8 @@ class UiServer {
             }),
           );
         }
-        final quality = '${b['quality'] ?? server.settings.quality}';
+        // As it is, up to the quality the phone keeps its songs in.
+        final quality = '${b['quality'] ?? 'original'}';
         final dsp = b['dsp'] != false;
         if (b['wait'] == true) {
           final q = await server.queueTracks(

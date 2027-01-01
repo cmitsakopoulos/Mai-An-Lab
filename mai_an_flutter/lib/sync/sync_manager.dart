@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:mai_an_core/catalogue.dart'
     show
+        KeepFrom,
+        KeepRule,
         DeviceRecord,
         DeviceRole,
         FillWhy,
@@ -485,6 +487,11 @@ class CompanionSyncManager extends ChangeNotifier {
       ? 'cable'
       : 'wifi';
 
+  /// How the active connection is carried: `'cable'`, `'wifi'`, `'remote'`,
+  /// or `'none'` when disconnected.
+  String get currentVia =>
+      isConnected && client != null ? _viaKind(client!) : 'none';
+
   /// Stay reachable's switch and settings (Android; null elsewhere).
   Reachability? reachability;
 
@@ -661,6 +668,10 @@ class CompanionSyncManager extends ChangeNotifier {
   /// The Hub's graph as last seen, and its lens (5.3 hub polish).
   late final GraphMemory graphMemory = GraphMemory(_pref, _savePref);
 
+  /// A preference of this phone, for what rides along with syncing.
+  Object? readPref(String key) => _pref(key, null);
+  Future<void> writePref(String key, Object value) => _savePref(key, value);
+
   /// What this phone keeps of the library (5.0 D.3, 5.2 C7).
   late final KeepHere keepHere = KeepHere(_pref, (key, value) async {
     await _savePref(key, value);
@@ -672,9 +683,155 @@ class CompanionSyncManager extends ChangeNotifier {
     ..choose(marked: keepHere.keep, all: keepHere.choice == SyncChoice.mirror);
 
   void _nowKept() => coming.choose(
-    marked: keepHere.keep,
+    marked: {...keepHere.keep, ..._ruled},
     all: keepHere.choice == SyncChoice.mirror,
   );
+
+  /// The songs of the drive and the playlists kept here, as last read.
+  Set<String> _ruled = const {};
+
+  /// The songs to hold here under Songs I choose: those marked, and those of
+  /// [KeepHere.rule] as they are now.
+  Future<List<String>> keptSongs(LibraryRepository repo) async {
+    final marked = keepHere.keep.toList(), rule = keepHere.rule;
+    final all = rule.from == KeepFrom.all || rule.idle
+        ? marked
+        : await repo.ruledSongs(
+            rule,
+            marked,
+            keepHere.sameAs?.folders ?? const [],
+          );
+    final ruled = {...all}..removeAll(marked);
+    if (!setEquals(ruled, _ruled)) {
+      _ruled = ruled;
+      _nowKept();
+    }
+    return all;
+  }
+
+  /// What this phone holds (5.3): the songs chosen, every song, or those of
+  /// [drive] too. Deletes nothing.
+  Future<void> setKeepFrom(
+    KeepFrom from, {
+    ({String of, String name, List<String> folders})? drive,
+    FormatProfile? format,
+  }) async {
+    await keepHere.setSame(from == KeepFrom.same ? drive : null);
+    if (from == KeepFrom.all) {
+      await setSyncChoice(SyncChoice.mirror);
+    } else if (keepHere.mode == KeepMode.all) {
+      await setSyncChoice(SyncChoice.independent);
+    }
+    if (format != null) await pickKeepFormat(format);
+    _ruleChanged();
+  }
+
+  /// Keeps the playlists [uids] here, and no others: a song added to one
+  /// later comes too.
+  Future<void> keepPlaylists(Set<String> uids) async {
+    await keepHere.setPlaylists(uids);
+    _ruleChanged();
+  }
+
+  void _ruleChanged() {
+    coming.pause(on: false);
+    notifyListeners();
+    unawaited(lookAgain());
+    unawaited(fillKeep());
+  }
+
+  /// Why the song [uid] comes here by itself, so that removing it here would
+  /// only bring it back; null when nothing but a download asks for it.
+  String? comesByItself(String uid) => coming.all
+      ? 'this phone keeps every song'
+      : _ruled.contains(uid)
+      ? 'a drive or playlist kept on this phone has it'
+      : null;
+
+  /// The songs held here by choice: what Free up space leaves.
+  Set<String> get held => {...keepHere.keep, ..._ruled};
+
+  /// What holding the songs [rule] names, in its format, comes to beside
+  /// those held already. [folders]: of the drive it follows.
+  Future<KeepLook?> lookAt(
+    KeepRule rule, {
+    List<String> folders = const [],
+  }) async {
+    final repo = librarySync?.repository();
+    if (repo == null) return null;
+    return repo.keepLook(
+      (rule.from == KeepFrom.all ? KeepMode.all : KeepMode.picked).name,
+      rule.from == KeepFrom.all
+          ? const []
+          : await repo.ruledSongs(rule, const [], folders),
+      target: rule.format,
+      formats: [rule.format],
+    );
+  }
+
+  /// Brings the songs [rule] names as they are now, once; how many.
+  Future<int> copyOnce(KeepRule rule, {List<String> folders = const []}) async {
+    final repo = librarySync?.repository();
+    if (repo == null) return 0;
+    final uids = await repo.ruledSongs(rule, const [], folders);
+    await keepSongs(uids, as: rule.format);
+    unawaited(lookAgain());
+    return uids.length;
+  }
+
+  /// Whether this is an iPhone: which qualities it can hold.
+  bool get iphone => _iphone;
+
+  /// The playlists that can be kept here.
+  Future<List<({int id, String uid, String name, int songs})>>
+  keepablePlaylists() async =>
+      await librarySync?.repository()?.keepablePlaylists() ?? const [];
+
+  /// Asks the computer for its drives again.
+  Future<void> askPlaces() async {
+    try {
+      if (await client?.ping(timeout: const Duration(seconds: 3))
+          case final info?) {
+        _notePlaces(info);
+        if (info.containsKey('lan_trusted')) {
+          _lanTrusted = info['lan_trusted'] == true;
+          _lanCanTrust = info['lan_can_trust'] == true;
+        }
+      }
+    } catch (_) {
+      // It says so itself with its next answer.
+    }
+  }
+
+  /// Asks the computer about one of its drives; see [CompanionClient.drives].
+  Future<Map<String, Object?>> askDrives(Map<String, Object?> body) async {
+    final c = client;
+    if (!isConnected || c == null) {
+      throw StateError('Connect to the computer first');
+    }
+    final r = await c.drives(body);
+    if (body['do'] == 'rule') _noteRule(body['key'], r);
+    return r;
+  }
+
+  /// What a drive says of its rule, before the computer's next word.
+  void _noteRule(Object? key, Map<String, Object?> facts) {
+    final c = computerPlaces;
+    if (c == null) return;
+    final now = jsonEncode({
+      'name': c.name,
+      'places': [
+        for (final p in c.places)
+          p['key'] == key
+              ? {
+                  ...({...p}..remove('lists')),
+                  ...({...facts}..remove('places')),
+                }
+              : p,
+      ],
+    });
+    unawaited(_savePref(_placesPref, now).then((_) => notifyListeners()));
+  }
 
   /// What this phone keeps (5.3 H2). Nothing is deleted: songs already
   /// here stay until Free up space removes those not marked. The missing
@@ -693,6 +850,19 @@ class CompanionSyncManager extends ChangeNotifier {
     await _publishKeepFormat(keepHere.format);
     unawaited(lookAgain());
     unawaited(fillKeep());
+  }
+
+  /// Picks the quality of new songs. The household's default is followed,
+  /// whatever it becomes ([SyncChoice.automatic]); any other is this
+  /// phone's own.
+  Future<void> pickKeepFormat(FormatProfile f) async {
+    if (f == keepHere.format) return;
+    if (keepHere.fixed) throw StateError(KeepHere.fixedSays);
+    if (f == keepHere.automaticFormat && keepHere.choice != SyncChoice.mirror) {
+      return setSyncChoice(SyncChoice.automatic);
+    }
+    if (keepHere.automatic) await setSyncChoice(SyncChoice.independent);
+    await setKeepFormat(f);
   }
 
   /// What this phone holds and what its choice comes to, as last looked at
@@ -722,12 +892,21 @@ class CompanionSyncManager extends ChangeNotifier {
     }
   }
 
-  Future<KeepLook> _look(LibraryRepository repo) => repo.keepLook(
+  Future<KeepLook> _look(LibraryRepository repo) async => repo.keepLook(
     keepHere.mode.name,
-    keepHere.keep.toList(),
+    await keptSongs(repo),
     target: keepHere.format,
     formats: FormatProfile.keepable(iphone: _iphone),
   );
+
+  /// Immutable, on or off: see [KeepHere.fixedFormat].
+  Future<void> setFixed(bool on) async {
+    await keepHere.setFixed(on);
+    // Off, the household's default may be another by now.
+    await _publishKeepFormat(keepHere.format);
+    unawaited(lookAgain());
+    if (!on) unawaited(fillKeep());
+  }
 
   /// Whether larger files here give way to copies in the quality chosen.
   Future<void> setSwap(bool on) async {
@@ -917,10 +1096,12 @@ class CompanionSyncManager extends ChangeNotifier {
     final want = [
       for (final w in await repo.fillWanted(
         keepHere.mode.name,
-        keepHere.keep.toList(),
+        await keptSongs(repo),
+        marked: keepHere.keep.toList(),
         target: keepHere.format.wire,
         picked: picked,
-        keptPrefix: root == null ? null : '$root/',
+        // The files of an Immutable phone aren't swapped for others.
+        keptPrefix: root == null || keepHere.fixed ? null : '$root/',
         limit: 1 << 30,
       ))
         if (!coming.failed.containsKey(w['uid']) && !later.contains(w['uid']))
@@ -1034,7 +1215,8 @@ class CompanionSyncManager extends ChangeNotifier {
   /// Undo.
   Future<List<String>> stopComing([Iterable<String>? uids]) async {
     final now = coming.now;
-    if (coming.all) {
+    // What a drive or a playlist asks for would only be asked for again.
+    if (coming.all || (uids ?? _ruled).any(_ruled.contains)) {
       coming.pause(on: true);
       if (now != null) streamer?.stopFill(now);
       return const [];
@@ -1046,7 +1228,8 @@ class CompanionSyncManager extends ChangeNotifier {
           if (repo != null)
             for (final w in await repo.fillWanted(
               keepHere.mode.name,
-              keepHere.keep.toList(),
+              await keptSongs(repo),
+              marked: keepHere.keep.toList(),
               target: keepHere.format.wire,
               limit: 1 << 30,
             ))
@@ -1196,7 +1379,7 @@ class CompanionSyncManager extends ChangeNotifier {
   /// Returns when they come.
   Future<KeepWhen> keepSongs(List<String> uids, {FormatProfile? as}) async {
     if (uids.isEmpty) return keepWhen;
-    await keepHere.pick(uids, as);
+    await keepHere.pick(uids, keepHere.fixed ? null : as);
     await keepHere.mark(uids, on: true);
     _fillLater.removeAll(uids);
     coming
@@ -1531,17 +1714,22 @@ class CompanionSyncManager extends ChangeNotifier {
     }
     // Grey songs only it had, and what may be freed, read again.
     await librarySync?.onChanged?.call();
-    final c = client;
-    if (c != null && isConnected) {
-      unawaited(
-        librarySync!.run(
-          c,
-          stop: () => !identical(client, c),
-          keepFormat: keepHere.format,
-        ),
-      );
-    }
+    await passOn();
     return true;
+  }
+
+  /// Tells the computer connected now what was just chosen here, without
+  /// waiting for the next round.
+  Future<void> passOn() async {
+    final c = client;
+    if (c == null || !isConnected) return;
+    unawaited(
+      librarySync?.run(
+        c,
+        stop: () => !identical(client, c),
+        keepFormat: keepHere.format,
+      ),
+    );
   }
 
   /// Where [k] may be on the home network: the address it was last
@@ -2469,8 +2657,72 @@ class CompanionSyncManager extends ChangeNotifier {
     }
   }
 
+  /// Whether the computer reported its current network as a trusted private
+  /// LAN (`lan_trusted` in ping / `net.trust`), or null from older Companions.
+  bool? _lanTrusted;
+  bool _lanCanTrust = false;
+
+  /// True while connected on a private/trusted LAN (or when the computer says
+  /// its current router is trusted).
+  bool get lanTrusted =>
+      _lanTrusted ?? (isConnected && !viaRemote() && !_onCable());
+
+  /// True when the connected computer can read its default gateway MAC.
+  bool get lanCanTrust => _lanCanTrust;
+
+  /// True when the computer can read its router MAC and the two devices are
+  /// currently on the same Wi-Fi/LAN, so the user can toggle Private/Public.
+  bool get canToggleNetworkTrust =>
+      isConnected &&
+      !_onCable() &&
+      _lanCanTrust &&
+      !captivePortal &&
+      (!viaRemote() || onDirectPrivateLan);
+
+  /// Marks the computer's current router as private ([trusted] = true) or
+  /// public ([trusted] = false) and switches the active link accordingly.
+  Future<bool> setCurrentNetworkTrusted(bool trusted) async {
+    final c = client;
+    if (!isConnected || c == null) return false;
+    final r = await c.setNetworkTrusted(trusted);
+    final ok = r['ok'] == true;
+    if (!ok) return false;
+    _lanTrusted = r['lan_trusted'] == true;
+    _lanCanTrust = r['lan_can_trust'] == true;
+    notifyListeners();
+    if (_lanTrusted == true && viaRemote() && !captivePortal) {
+      _homeCheckedAt = null;
+      unawaited(
+        _tryHomePath({'lan': r['lan'], 'lan_trusted': true}, near: true),
+      );
+    } else if (_lanTrusted == false &&
+        !viaRemote() &&
+        !_onCable() &&
+        (remote?.enrolled ?? false)) {
+      unawaited(_switchToEncrypted());
+    }
+    return true;
+  }
+
+  /// Moves an active plaintext LAN session onto the encrypted iroh tunnel.
+  Future<void> _switchToEncrypted() async {
+    final r = remote;
+    if (r == null || !r.enrolled || viaRemote()) return;
+    final a = await _askRemote((_) {});
+    if (a != null && a.info['authorized'] == true) {
+      await _take(a);
+    } else if (!viaRemote()) {
+      _setDisconnected('Switched to encrypted link');
+      if (_attending) unawaited(probeOnce());
+    }
+  }
+
   void _startListener() {
-    if (listener != null || host.inBackground) return;
+    // Enrolled phones connect via PQ-mTLS first and never broadcast UDP
+    // discovery queries onto unknown/public Wi-Fi.
+    if (listener != null || host.inBackground || (remote?.enrolled ?? false)) {
+      return;
+    }
     final l = listener =
         _listenerFactory?.call(_onBeaconReceived) ??
         BeaconListener(onDeviceFound: _onBeaconReceived, localIp: _askFrom);
@@ -2574,6 +2826,14 @@ class CompanionSyncManager extends ChangeNotifier {
       // A new server: it still asks what it keeps, and where (H2).
       'setup': ?info['setup'],
     };
+    _notePlaces(info);
+    if (info.containsKey('lan_trusted')) {
+      _lanTrusted = info['lan_trusted'] == true;
+      _lanCanTrust = info['lan_can_trust'] == true;
+    } else if (!viaRemote(c) && !_onCable()) {
+      _lanTrusted = true;
+      _lanCanTrust = false;
+    }
     // A USB session's 127.0.0.1 is useless for reconnecting over Wi-Fi
     // later; keep the last LAN address.
     if (!_loopback.contains(c.host)) {
@@ -2591,6 +2851,10 @@ class CompanionSyncManager extends ChangeNotifier {
     _macLive = (info['live'] as num? ?? 0) >= 1;
     _healthAt = null;
     _notePing(info);
+    if (viaRemote(c) && info['lan_trusted'] == true && !captivePortal) {
+      _homeCheckedAt = null;
+      unawaited(_tryHomePath(info));
+    }
     // Mismatched link protocols: stay paired so updates still arrive, and
     // exchange nothing else (the hub shows [linkProblem]).
     if (c.linkBlocked != null) {
@@ -2614,6 +2878,38 @@ class CompanionSyncManager extends ChangeNotifier {
     }
     _syncLive();
     _dropUnusedRemote(c);
+  }
+
+  static const _placesPref = 'companion_places';
+
+  /// The disks the computer keeps its music on, kept for while it is away.
+  void _notePlaces(Map<String, Object?> info) {
+    final places = info['places'];
+    if (places is! List) return;
+    final now = jsonEncode({
+      'name': discoveredServer?['name'],
+      'places': places,
+    });
+    if (now == _pref(_placesPref, '')) return;
+    unawaited(_savePref(_placesPref, now).then((_) => notifyListeners()));
+  }
+
+  /// The disks with music of the computer this phone is with, or was last;
+  /// null when none ever said.
+  ({String name, List<Map<String, Object?>> places})? get computerPlaces {
+    try {
+      final j = jsonDecode('${_pref(_placesPref, '')}');
+      if (j is! Map) return null;
+      return (
+        name: '${j['name'] ?? 'the computer'}',
+        places: [
+          for (final p in j['places'] as List)
+            (p as Map).cast<String, Object?>(),
+        ],
+      );
+    } on FormatException {
+      return null;
+    }
   }
 
   /// Once connected over USB or Wi-Fi, close an open remote tunnel so the
@@ -2794,11 +3090,12 @@ class CompanionSyncManager extends ChangeNotifier {
 
   Future<void> _lookOnce() async {
     final lan = await _lanInReach();
-    // Away from the saved network the tunnel runs alongside: it takes
-    // seconds, and the LAN can't answer anyway.
-    final away = await _warmRemote(lan);
+    final safeFirst = remote?.enrolled ?? false;
+    // Enrolled phones verify via PQ-mTLS first (or USB cable) so plaintext
+    // Bearer tokens are never sent blindly onto unknown/public Wi-Fi.
+    final away = safeFirst ? await _warmRemote(false) : await _warmRemote(lan);
     if (isConnected) return;
-    final at = _candidates(lan: lan);
+    final at = _candidates(lan: safeFirst ? false : lan);
     final missed = List<String?>.filled(at.length + 1, null);
     final homes = [
       for (final (h, _, _) in at)
@@ -3110,6 +3407,9 @@ class CompanionSyncManager extends ChangeNotifier {
     final info = await c.ping(timeout: timeout);
     if (info['status'] != 'ok') throw const _NotACompanion();
     if (info['authorized'] == true) return (client: c, info: info);
+    // Never spray other computers' Bearer tokens in plaintext over LAN Wi-Fi:
+    // only retry alternate keys over loopback (USB or the encrypted tunnel).
+    if (!_loopback.contains(h)) return (client: c, info: info);
     // The tunnel knows whom it reached: that key first.
     final r = remote;
     final peer = r != null && r.carries(h, p) ? r.peer : null;
@@ -3669,6 +3969,14 @@ class CompanionSyncManager extends ChangeNotifier {
       return;
     }
     _offer(c, info);
+    _notePlaces(info);
+    if (info.containsKey('lan_trusted')) {
+      _lanTrusted = info['lan_trusted'] == true;
+      _lanCanTrust = info['lan_can_trust'] == true;
+    } else if (!viaRemote(c) && !_onCable()) {
+      _lanTrusted = true;
+      _lanCanTrust = false;
+    }
     // Set up meanwhile, on its page or by another phone.
     _noteSetup(info['setup'] == true);
     _macLive = (info['live'] as num? ?? 0) >= 1;
@@ -3741,6 +4049,11 @@ class CompanionSyncManager extends ChangeNotifier {
     bool near = false,
   }) async {
     if (!viaRemote() || !(near || await _lanInReach())) return;
+    // Never downgrade an encrypted tunnel to plaintext HTTP on a public,
+    // untrusted, or captive-portal Wi-Fi network.
+    if (captivePortal || info['lan_trusted'] == false || _lanTrusted == false) {
+      return;
+    }
     final now = _clock.elapsed;
     final last = _homeCheckedAt;
     if (last != null && now - last < _homeCheckEvery) return;
@@ -4040,6 +4353,21 @@ class CompanionSyncManager extends ChangeNotifier {
       case 'p2p.addrs':
         remote?.useReach(f['reach']);
         unawaited(remote?.useAddrs(f['id'], f['addrs']));
+      case 'net.trust':
+        _lanTrusted = f['lan_trusted'] == true;
+        _lanCanTrust = f['lan_can_trust'] == true;
+        notifyListeners();
+        if (_lanTrusted == true && viaRemote() && !captivePortal) {
+          _homeCheckedAt = null;
+          unawaited(
+            _tryHomePath({'lan': f['lan'], 'lan_trusted': true}, near: true),
+          );
+        } else if (_lanTrusted == false &&
+            !viaRemote() &&
+            !_onCable() &&
+            (remote?.enrolled ?? false)) {
+          unawaited(_switchToEncrypted());
+        }
       case 'cmd' when QueueShare.ops.contains(f['op']):
         touch();
         final q = _queueShare;

@@ -32,8 +32,8 @@ export function notify(body, {kind = 'confirm', title = '', route = ''} = {}) {
 }
 
 /// [quiet]: the caller shows the error itself.
-export async function post(p, body, {quiet = false} = {}) {
-  const r = await fetch(p, {method: 'POST', headers: {...H, 'content-type': 'application/json'}, body: JSON.stringify(body || {})});
+export async function post(p, body, {quiet = false, keepalive = false} = {}) {
+  const r = await fetch(p, {method: 'POST', keepalive, headers: {...H, 'content-type': 'application/json'}, body: JSON.stringify(body || {})});
   signedOut(r);
   const j = await r.json().catch(() => ({}));
   if (!r.ok && j.error && !quiet) notify(j.error, {kind: 'problem'});
@@ -75,6 +75,7 @@ export function sv(tag, attrs) {
 }
 
 export const ICON = {
+  cloud: 'M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z',
   left: 'M15 5l-7 7 7 7',
   // The quality button and where it plays (5.0 D2.7).
   hq: 'M3 6h18v12H3z|M7 9v6|M10 9v6|M7 12h3|M16 9a2 2.5 0 1 0 .01 0|M16.5 13.5 18 15.5',
@@ -84,6 +85,17 @@ export const ICON = {
   box: 'M21 8 12 3 3 8v8l9 5 9-5z|M3 8l9 5 9-5|M12 13v8',
   x: 'M6 6l12 12|M18 6 6 18',
   mac: 'M4 5h16v10H4z|M2 19h20',
+  // What a device can be shown as (5.3).
+  desktop: 'M3 4h18v12H3z|M12 16v4|M8 20h8',
+  tablet: 'M6 3h12a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z|M11 18h2',
+  tv: 'M3 8h18v12H3z|m8 3 4 5 4-5',
+  headphones: 'M4 15v-3a8 8 0 0 1 16 0v3|M4 14h3v6H5a1 1 0 0 1-1-1z|M20 14h-3v6h2a1 1 0 0 0 1-1z',
+  car: 'm5 11 2-5h10l2 5|M3 11h18v6H3z|M7 14h.01|M17 14h.01|M6 17v2|M18 17v2',
+  home: 'm3 11 9-7 9 7|M5 10v10h14V10|M10 20v-5h4v5',
+  work: 'M3 8h18v12H3z|M9 8V5h6v3|M3 13h18',
+  star: 'm12 3 2.7 5.6 6.1.8-4.5 4.2 1.1 6.1-5.4-2.9-5.4 2.9 1.1-6.1L3.2 9.4l6.1-.8z',
+  heart: 'M12 20S4 15 4 9.3A4.3 4.3 0 0 1 12 7a4.3 4.3 0 0 1 8 2.3C20 15 12 20 12 20z',
+  moon: 'M20 14.5A8.5 8.5 0 1 1 9.5 4 7 7 0 0 0 20 14.5z',
   phone: 'M8 2.5h8a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2z|M11 18.5h2',
   battery: 'M3 8h15a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z|M22 11v2',
   bolt: 'M13 2 4 14h7l-1 8 9-12h-7z',
@@ -452,7 +464,7 @@ function populateMenu(pop, items, isSub = false) {
         if (subMenu) subTimer = setTimeout(() => closeSub(false), 95);
       },
     }, it.icon ? icon(it.icon) : el('i'), it.sub ? el('span', {}, el('span', {}, it.label), el('small', {}, it.sub)) : el('span', {class: it.count != null ? 'grow ell' : null}, it.label),
-      it.count != null ? el('small', {class: 'cnt'}, String(it.count)) : null, it.on && it.tick ? icon('check') : null);
+      it.count != null ? el('small', {class: 'cnt'}, String(it.count)) : null, it.mark || null, it.on && it.tick ? icon('check') : null);
     if (it.tick) { b.setAttribute('role', 'menuitemradio'); b.setAttribute('aria-checked', String(!!it.on)); }
     pop.append(b);
   }
@@ -721,11 +733,11 @@ export function usbStatus(s) {
 
 export const SVCS = [
   ['phone', 'Phone connection', 'Lets the phone pair, sync, offload and fetch updates.', s => s.services.listening ? ['on', 'Listening on port ' + s.port] : ['', 'Off: the phone can\'t reach this computer']],
-  ['beacon', 'Discovery', 'Announces this computer on the network every 2 s so the phone finds it.', s => !s.services.phone ? ['', 'Needs the phone connection'] : s.services.beacon_live ? ['on', 'Announcing'] : ['', 'Off: a phone that paired before still connects']],
-  ['usb', 'USB cable', 'Connects a phone plugged into this computer: no Wi-Fi, no pairing, no USB debugging (Android accessory mode, as wired Android Auto).', usbStatus],
-  ['offload', 'Analysis for the phone', 'Analyses tracks the phone offloads (ffmpeg).', s => s.services.offload ? (s.offload.active ? ['busy', 'Analysing now'] : ['on', 'Ready']) : ['', 'Off: the phone analyses on its own']],
+  ['beacon', 'Discovery', 'Lets the phone find this computer on the network.', s => !s.services.phone ? ['', 'Needs the phone connection'] : s.services.beacon_live ? ['on', 'Announcing'] : ['', 'Off: a phone that paired before still connects']],
+  ['usb', 'USB cable', 'Connects a phone that is plugged in, without Wi-Fi or pairing.', usbStatus],
+  ['offload', 'Analysis for the phone', 'Works out how the phone’s songs sound, in its place.', s => s.services.offload ? (s.offload.active ? ['busy', 'Analysing now'] : ['on', 'Ready']) : ['', 'Off: the phone analyses on its own']],
   ['awake', 'Keep the computer awake', 'While tracks are analysed, sent or downloaded; on a server on mains power, always.', s => s.services.standby ? ['on', 'Always awake: this is the server'] : s.services.awake_now ? ['busy', 'Holding the computer awake now'] : [s.services.awake ? 'on' : '', s.services.awake ? 'Only while a job runs' : 'Off: the computer may sleep mid-job']],
-  ['watch', 'Watch for new builds', 'Checks the build folders every 4 s and offers each new APK.', s => !s.update.watch_dir ? ['', 'No folder chosen'] : [s.services.watch ? 'on' : '', s.services.watch ? 'Watching' : 'Off']],
-  ['stop_gradle', 'Stop Gradle after builds', 'Frees 1–2 GB of memory after each build; the next one starts a little slower.', s => [s.services.stop_gradle ? 'on' : '', s.services.stop_gradle ? 'Stops after each build' : 'Gradle stays running']],
+  ['watch', 'Watch for new builds', 'Offers each new APK from the build folder to the phone.', s => !s.update.watch_dir ? ['', 'No folder chosen'] : [s.services.watch ? 'on' : '', s.services.watch ? 'Watching' : 'Off']],
+  ['stop_gradle', 'Stop Gradle after builds', 'Frees 1–2 GB of memory. The next build starts a little slower.', s => [s.services.stop_gradle ? 'on' : '', s.services.stop_gradle ? 'Stops after each build' : 'Gradle stays running']],
 ];
 ''';
