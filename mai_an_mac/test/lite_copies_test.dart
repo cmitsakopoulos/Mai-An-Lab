@@ -65,6 +65,27 @@ void main() {
     expect(b.path, endsWith('/capped/f_b.m4a'));
   });
 
+  test('MP3 is made too, and only the format wanted stays', () async {
+    const opus = FormatProfile.opus192, mp3 = FormatProfile.mp3At256;
+    if (ff == null || !ff!.makes(mp3) || !ff!.makes(opus)) {
+      return markTestSkipped('needs ffmpeg with Opus and MP3');
+    }
+    final lite = LiteCopies(Directory('${tmp.path}/formats'));
+    final before = await lite.stream('s', flac, ff!, format: opus);
+    await before.done;
+    final other = await lite.stream('s2', flac, ff!, format: opus);
+    await other.done;
+    final c = await lite.stream('s', flac, ff!, format: mp3);
+    await c.done;
+    expect(c.file.path, endsWith('.mp3'));
+    final p = await ff!.probeAudio(c.file.path);
+    expect((p?.codec, p?.sampleRate), ('mp3', 48000));
+    lite.dropOthers('s', mp3);
+    expect(before.file.existsSync(), isFalse);
+    expect(c.file.existsSync(), isTrue);
+    expect(other.file.existsSync(), isTrue, reason: 'another song');
+  });
+
   group('Opus for a listener, sent as it is made', () {
     const opus = FormatProfile.opus192;
 

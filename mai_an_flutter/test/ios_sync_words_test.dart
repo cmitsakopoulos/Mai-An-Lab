@@ -443,8 +443,8 @@ void main() {
     expect(
       find.textContaining(
         'A metered network is mobile data, or a Wi-Fi the phone marks '
-        'as metered (a hotspot, a capped plan). On other networks songs '
-        'stream as the original.',
+        'as metered (a hotspot, a capped plan). What is chosen for '
+        'mobile data holds there',
       ),
       findsOneWidget,
     );

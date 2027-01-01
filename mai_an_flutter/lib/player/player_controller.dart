@@ -114,6 +114,9 @@ class PlayerController extends ChangeNotifier {
   /// the row doesn't stream.
   Future<QualityMenu?> Function(String path)? qualityMenu;
 
+  /// The household's default for a smaller copy, as this phone plays it.
+  FormatProfile Function()? smallerFormat;
+
   /// Picks the streaming quality (5.3), kept for the songs that follow;
   /// null goes back to the setting. The row at [path] plays again at it.
   Future<void> Function(String path, FormatProfile? quality)? pickQuality;

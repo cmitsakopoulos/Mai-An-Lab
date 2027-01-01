@@ -7,14 +7,16 @@ import 'disk_room.dart';
 import 'ffmpeg.dart';
 import 'lite_copies.dart';
 
-/// An Opus 192 copy of every song of this computer, on its own disk (5.3):
+/// A small copy of every song of this computer, on its own disk (5.3):
 /// what plays while the drive with the music is unplugged or asleep. The
 /// drive then holds the lossless files, and is asked for them only when
 /// they are what is wanted. A song that is here only as an MP3 or AAC is
 /// copied as it is: it is small already, and is never converted.
 ///
-/// They are made one at a time, giving way to songs being played, and go
-/// once their song's file is gone from the library.
+/// They are made in the household's default format, one at a time, giving
+/// way to songs being played, and go once their song's file is gone from the
+/// library. When the default changes, each is made again, and the one before
+/// goes only then.
 class QuickCopies {
   QuickCopies(
     this._cat, {
@@ -26,11 +28,12 @@ class QuickCopies {
     this.server,
     required this.room,
     required this.away,
+    FormatProfile Function()? format,
     this.ffmpeg,
     this.turn,
     this.onChange,
     this.log,
-  });
+  }) : _wantedFormat = format ?? (() => FormatProfile.opus192);
 
   final Catalogue _cat;
   final Directory dir;
@@ -58,9 +61,13 @@ class QuickCopies {
   final void Function(String line)? log;
 
   static const setting = 'quick_copies';
-  static const format = FormatProfile.opus192;
 
-  late final LiteCopies _opus = LiteCopies(dir, capBytes: null);
+  final FormatProfile Function() _wantedFormat;
+
+  /// What they are made in.
+  FormatProfile get format => _wantedFormat();
+
+  late final LiteCopies _small = LiteCopies(dir, capBytes: null);
 
   /// Why nothing is made now, or null.
   String? waits;
@@ -94,14 +101,25 @@ class QuickCopies {
   void stop() => _stopped = true;
 
   /// What plays for copy [c] of this computer while its drive is away: its
-  /// Opus copy, or the very file when it was small already. Null: neither
-  /// is here.
-  ({File file, bool asIs})? of(SongCopy c) {
+  /// small copy, in `as` (the format before, until the new one is made), or
+  /// the very file, `as` null, when it was small already. Null: neither is
+  /// here.
+  ({File file, FormatProfile? as})? of(SongCopy c) {
     final key = streamKey(c);
-    if (_opus.ready(key, format) case final f?) return (file: f, asIs: false);
+    if (_small.ready(key, format) case final f?) return (file: f, as: format);
     final f = _asIs(key, c.path);
-    return f.existsSync() ? (file: f, asIs: true) : null;
+    if (f.existsSync()) return (file: f, as: null);
+    for (final as in FormatProfile.smallerFormats) {
+      if (_small.ready(key, as) case final f?) return (file: f, as: as);
+    }
+    return null;
   }
+
+  /// Whether the copy of [c] is here as it is wanted now.
+  bool _made(SongCopy c) => switch (of(c)) {
+    null => false,
+    final q => q.as == null || q.as == format,
+  };
 
   File _asIs(String key, String path) {
     final dot = path.lastIndexOf('.');
@@ -160,7 +178,7 @@ class QuickCopies {
     final missing = <SongCopy>[];
     var need = 0, have = 0, size = 0;
     for (final c in all) {
-      final f = of(c)?.file;
+      final f = _made(c) ? of(c)!.file : null;
       final n = f?.lengthSync() ?? _about(c);
       need += n;
       if (f == null) {
@@ -172,9 +190,11 @@ class QuickCopies {
     }
     _say(waits, done: have, songs: all.length, bytes: size, needs: need);
     _prune(all);
-    final off = <int>{};
+    final off = <int>{}, wanted = format;
     for (final c in missing) {
       if (_stopped || on() != true) return;
+      // Another was chosen meanwhile: the next round makes that.
+      if (format != wanted) return soon();
       final key = streamKey(c), at = _locationOf[c.fileId]!;
       if (c.sha == null || _cant.contains(key) || off.contains(at)) continue;
       if (away(at)) {
@@ -212,21 +232,18 @@ class QuickCopies {
       return part.rename(to.path);
     }
     if (!makes) {
-      waits = 'Making them needs ffmpeg with Opus';
+      waits = 'Making them needs ffmpeg with ${format.family.label}';
       return null;
     }
-    final copy = await _opus.stream(
-      key,
-      path,
-      ffmpeg!.background,
-      format: format,
-    );
+    final as = format;
+    final copy = await _small.stream(key, path, ffmpeg!.background, format: as);
     await copy.done;
+    _small.dropOthers(key, as);
     return copy.file;
   }
 
   /// About what the copy of [c] takes.
-  static int _about(SongCopy c) => c.lossless
+  int _about(SongCopy c) => c.lossless
       ? ((c.duration ?? 240) * format.bitrateKbps! * 125).round()
       : c.size ?? 0;
 
@@ -260,6 +277,7 @@ class QuickCopies {
     'on': on() == true,
     'offered': offered || on() == true,
     'can': makes,
+    'as': format.transferLabel,
     'done': done,
     'songs': songs,
     'bytes': bytes,

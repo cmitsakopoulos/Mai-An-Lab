@@ -140,7 +140,7 @@ void main() {
       copies[1] = copy(file: 2, device: 'srv', codec: 'opus', bitrate: 192);
       await isOwn();
     });
-    test('when Optimised was picked in the player', () async {
+    test('when a smaller copy was picked in the player', () async {
       await st.pickQuality(FormatProfile.opus192);
       final s = source();
       // No cap on this fake device, so the pick alone decides.

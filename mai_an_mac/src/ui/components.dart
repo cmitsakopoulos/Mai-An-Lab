@@ -4,6 +4,7 @@
 const uiComponentsJs = r'''
 import {el, icon, btn, badge, empty, more, closeMenu, notify, hl, post, size, notice} from '/js/core.js';
 import {getConfirmSpec, formatConfirm} from '/js/rpc.js';
+import {formatCard} from '/js/format_card.js';
 
 let openOverlays = 0;
 export function hasOpenOverlay() { return openOverlays > 0; }
@@ -359,6 +360,15 @@ export function renderManifestForm(sections = [], {
           if (ok === false) input.checked = !next;
         });
         ctl = el('label', {class: 'switch'}, input, el('span', {}));
+      } else if (field.formats) {
+        // Its qualities, on the one card; '' stands for its Automatic.
+        const opts = field.options || [], auto = opts.find(o => o.value === '');
+        ctl = formatCard({
+          label: field.label || key, value: val === '' ? null : val, usual: field.usual, offers: opts.map(o => o.value).filter(Boolean),
+          auto: auto ? {label: auto.label, say: auto.say || ''} : null, wait: 900,
+          onPick: async v => await maybeConfirm(v ?? '') ? onChange(key, v ?? '', field) : false,
+        });
+        if (isDisabled) ctl.querySelectorAll('button').forEach(b => { b.disabled = true; });
       } else if (type === 'enum' || type === 'select') {
         const opts = [...(field.options || c.options || [])];
         if (val != null && val !== '' && !opts.some(o => String(typeof o === 'object' ? o.value : o) === String(val))) opts.push({value: val, label: String(val)});

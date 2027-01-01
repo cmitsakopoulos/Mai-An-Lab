@@ -116,10 +116,15 @@ const kSettingMeta = <String, SettingMeta>{
     keywords: ['stream', 'mobile data', 'cellular', 'wifi'],
     def: 'wifi',
   ),
-  'companion.stream_originals_metered': SettingMeta(
+  'companion.stream_wifi': SettingMeta(
     'sync',
-    keywords: ['stream', 'quality', 'metered', 'mobile data', 'original'],
-    def: false,
+    keywords: ['stream', 'quality', 'format', 'opus', 'aac', 'mp3', 'wifi'],
+    def: 'original',
+  ),
+  'companion.stream_mobile': SettingMeta(
+    'sync',
+    keywords: ['stream', 'quality', 'metered', 'mobile data', 'opus', 'mp3'],
+    def: 'opus_192k',
   ),
   'companion.play_originals': SettingMeta(
     'sync',

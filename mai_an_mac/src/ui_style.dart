@@ -264,6 +264,18 @@ textarea{width:100%;min-height:80px;resize:vertical;font:12.5px/1.5 -apple-syste
 .seg{display:inline-flex;background:var(--card2);border-radius:10px;padding:3px;border:1px solid var(--line)}
 .seg button{border:0;background:none;padding:5px 11px;border-radius:7px;color:var(--mute);font-weight:600}
 .seg button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.fcard{display:flex;flex-direction:column;gap:8px;min-width:0;max-width:100%}
+.fcard .seg{display:flex;align-self:flex-start;max-width:100%}
+.fcard .seg button{position:relative;padding:6px 13px;white-space:nowrap}
+.fcard .seg button:hover:not(.on){color:var(--ink)}
+.fcard .seg button:focus-visible{outline:2px solid var(--accent);outline-offset:-1px}
+.fcard .seg button.on{background:var(--accent-soft);box-shadow:inset 0 0 0 1.5px var(--accent)}
+.fcard .seg button.usual::after{content:"";position:absolute;left:50%;bottom:2px;width:12px;height:2px;margin-left:-6px;border-radius:2px;background:var(--accent)}
+.fc-more{display:flex;align-items:center;flex-wrap:wrap;gap:4px 9px;min-height:34px;font-size:12px;color:var(--mute)}
+.fc-more .fc-say{overflow-wrap:anywhere}
+.fc-more .fc-say:empty{display:none}
+.fc-tag{padding:1px 8px;border-radius:99px;background:var(--accent-soft);color:var(--ink);font-size:11px;font-weight:650}
+.opt.fc-opt{flex-wrap:wrap}
 .switch{position:relative;width:38px;height:22px;flex:none;display:inline-block}
 .switch input{opacity:0;width:0;height:0;position:absolute}
 .switch span{position:absolute;inset:0;background:var(--card3);border-radius:99px;transition:.18s;cursor:pointer}
@@ -613,9 +625,13 @@ button.more[aria-expanded=true]{color:var(--ink);background:var(--card2);opacity
 .menu-pop .note{padding:6px 10px 4px;font-size:11.5px;color:var(--mute);line-height:1.4}
 
 /* Choices side by side: the player's quality and Plays on. */
-.menu-pop:has(.tiles){width:340px;max-width:calc(100vw - 16px);padding:8px}
-.menu-pop:has(.tiles) .head{border:0;margin:0;padding:4px 6px 8px}
-.menu-pop:has(.tiles) .note{padding:7px 6px 3px}
+.menu-pop .fcard{padding:2px 6px 4px}
+.menu-pop .fcard .seg{align-self:stretch}
+.menu-pop .fcard .seg button{flex:1;padding:7px 6px;text-align:center;justify-content:center}
+.menu-pop .fc-more .seg{flex:1}
+.menu-pop:has(.tiles,.fcard){width:340px;max-width:calc(100vw - 16px);padding:8px}
+.menu-pop:has(.tiles,.fcard) .head{border:0;margin:0;padding:4px 6px 8px}
+.menu-pop:has(.tiles,.fcard) .note{padding:7px 6px 3px}
 .menu-pop .tiles{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(96px,1fr);gap:6px;overflow-x:auto}
 .menu-pop .tiles.compact{grid-auto-columns:minmax(148px,1fr)}
 .menu-pop .mtile{position:relative;flex-direction:column;justify-content:flex-start;gap:5px;min-width:0;padding:11px 6px 9px;border-radius:10px;

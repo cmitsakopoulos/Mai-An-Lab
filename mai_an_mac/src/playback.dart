@@ -10,7 +10,6 @@ import 'ffmpeg.dart';
 import 'copy_format.dart';
 import 'home.dart';
 import 'os/os.dart';
-import 'quick_copies.dart';
 import 'rpc.dart';
 
 /// Play anywhere (Library 4.0 step 2.9): which file plays a song on this
@@ -103,13 +102,13 @@ class MacPlayback {
   final bool Function()? phoneSleeps;
 
   /// The highest quality streamed from the phone (5.3 stream quality):
-  /// null for originals, the chosen tier on a metered path, Optimised
+  /// null for originals, the chosen tier on a metered path, a smaller one
   /// when only the relay is left. Above it, a copy on a computer comes
   /// first, else the phone's converted ([phoneMakes]), else its
   /// smallest.
   final FormatProfile? Function()? phoneCap;
 
-  /// What the phone sends for Optimised (5.3): Opus while it is being made
+  /// The smaller copy the phone sends (5.3): Opus while it is being made
   /// (its `file.range` version 3), an iPhone or an older app AAC made whole
   /// first (version 2). Null: only its files as they are.
   final FormatProfile? Function()? phoneMakes;
@@ -195,7 +194,7 @@ class MacPlayback {
         // 5.3 H3: a fill, not a song being heard: the phone sends it only on
         // Wi-Fi or the cable, whatever its Stream songs setting says.
         if (background) 'bg': true,
-        // 5.3: the part of the phone's Optimised copy.
+        // 5.3: the part of the phone's smaller copy.
         'as': ?as,
       },
       Duration(
@@ -279,7 +278,7 @@ class MacPlayback {
 
   /// The copy of a file of this computer on its own disk, for while the
   /// drive with the music is away (5.3).
-  ({File file, bool asIs})? Function(SongCopy c)? quick;
+  ({File file, FormatProfile? as})? Function(SongCopy c)? quick;
 
   /// How the first of this computer's own files among [all] with a quick
   /// copy plays: the file it stands for, and what it is itself.
@@ -289,14 +288,20 @@ class MacPlayback {
     for (final c in all) {
       if (!c.here || c.root == null) continue;
       if (quick?.call(c) case final q?) {
-        return q.asIs
-            ? (of: c, format: c.format, lossless: c.lossless, label: c.label)
-            : (
-                of: c,
-                format: 'opus',
-                lossless: false,
-                label: QuickCopies.format.transferLabel,
-              );
+        return switch (q.as) {
+          null => (
+            of: c,
+            format: c.format,
+            lossless: c.lossless,
+            label: c.label,
+          ),
+          final made => (
+            of: c,
+            format: made.codec!.toLowerCase(),
+            lossless: false,
+            label: made.transferLabel,
+          ),
+        };
       }
     }
     return null;
@@ -520,6 +525,7 @@ class MacPlayback {
             // For the song being heard only: a fill is on Wi-Fi or the
             // cable, and this computer converts what it keeps itself.
             optimised: makes ?? StreamQuality.optimised,
+            sends: makes,
             fetchConverted: !background && makes != null
                 ? (c, start, length, as) async {
                     final r = await _droppable(
@@ -781,7 +787,7 @@ class MacPlayback {
   }
 
   /// The first part of [copy] is on the way, [got] of [of] bytes here, for
-  /// the songs being opened from it: an Optimised copy is made then.
+  /// the songs being opened from it: a smaller copy is made then.
   void arrives(SongCopy copy, int got, int of) {
     final key = streamKey(copy);
     for (final ref in _stages.keys.toList()) {
@@ -943,13 +949,7 @@ class MacPlayback {
     final c = plan.copy!, key = plan.key;
     // A converted copy has its own format, whatever the file was (5.3).
     final as = variantFormat(plan.variant);
-    final fmt = as == null
-        ? c.format
-        : as.isOpus
-        ? 'opus'
-        : as.isLossy
-        ? 'aac'
-        : 'flac';
+    final fmt = as?.codec?.toLowerCase() ?? c.format;
     if (can.isNotEmpty && !can.contains(fmt)) {
       try {
         await st.fill();

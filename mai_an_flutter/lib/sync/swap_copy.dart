@@ -82,7 +82,9 @@ Future<String> swapCopy({
     if ((length - seconds).abs() > 2) {
       throw const SwapRefused('The new copy is not as long as the song');
     }
-    if (format.isOpus != (facts.codec == 'OPUS')) {
+    if (format.byComputer
+        ? facts.codec != format.codec
+        : facts.codec == 'OPUS') {
       throw SwapRefused('The new copy is not ${format.shortLabel}');
     }
     if (path == old) kept = await was.copy('${aside.path}/old');

@@ -91,7 +91,7 @@ void main() {
     }
   });
 
-  /// The phone's Isobel is lossless: what Optimised is made from.
+  /// The phone's Isobel is lossless: what a smaller copy is made from.
   void lossless() => home.catalogue.db.execute(
     "UPDATE files SET codec = 'flac', bitrate = NULL, bit_depth = 16, "
     "sample_rate = 44100 WHERE path = '/sdcard/Isobel.m4a'",
@@ -339,7 +339,7 @@ void main() {
     expect(sw.elapsed, lessThan(const Duration(seconds: 1)));
   });
 
-  test('on a metered or relayed path the phone sends its Optimised '
+  test('on a metered or relayed path the phone sends its smaller '
       'copy, when it can make one (5.3 stream quality)', () async {
     lossless();
     final data = Uint8List.fromList(List.generate(700000, (i) => i % 251));
@@ -411,7 +411,7 @@ void main() {
     final data = Uint8List.fromList(List.generate(300000, (i) => i % 251));
     const ref = '/sdcard/Isobel.m4a';
     for (final (converts, words) in [
-      (true, 'Making the Optimised copy on Pixel…'),
+      (true, 'Making the Opus 192 copy on Pixel…'),
       (false, 'Getting the song from Pixel…'),
     ]) {
       final pb = phoneWith(

@@ -2,8 +2,10 @@
 // Delete from library on its own.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_core/catalogue.dart' show FormatProfile;
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/library/track_menu.dart';
+import 'package:mai_an_lab/ui/format_card.dart';
 
 const _track = Track(
   id: 1,
@@ -152,23 +154,20 @@ void main() {
           cancels: downloading,
           line: canGet ? '4.6 MB' : 'Archive (not connected)',
           run: canGet ? () => ran.add('download') : null,
-          quality: canGet && !downloading ? 'Opus 192' : null,
-          as: [
-            if (canGet && !downloading) ...[
-              (
-                title: 'Saves space',
-                line: 'Opus 192 · 4.6 MB',
-                usual: true,
-                run: () => ran.add('small'),
-              ),
-              (
-                title: 'Original files',
-                line: '29.6 MB',
-                usual: false,
-                run: () => ran.add('original'),
-              ),
-            ],
-          ],
+          as: !canGet || downloading
+              ? null
+              : (
+                  now: FormatProfile.opus192,
+                  usual: FormatProfile.opus192,
+                  offers: [
+                    FormatProfile.original,
+                    ...FormatProfile.smallerFormats,
+                  ],
+                  says: (f) => f == FormatProfile.original
+                      ? 'FLAC 16/44.1 · 950 kbps · 29.6 MB'
+                      : 'about ${f.bitrateKbps! ~/ 40} MB',
+                  run: (f) => ran.add(f.wire),
+                ),
         ),
         edit: () => ran.add('edit'),
       );
@@ -199,13 +198,22 @@ void main() {
 
     // The dropdown at its end: another quality for this song.
     await menu();
-    expect(find.text('Original files'), findsNothing);
+    expect(find.byType(FormatCard), findsNothing);
     await tester.tap(find.text('Opus 192'));
     await tester.pumpAndSettle();
     expect(ran, ['download'], reason: 'opening it downloads nothing');
-    await tester.tap(find.text('Original files'));
+    expect(find.text('Default'), findsOneWidget);
+    await tester.tap(find.text('Original'));
     await tester.pumpAndSettle();
-    expect(ran, ['download', 'original']);
+    expect(find.textContaining('950 kbps'), findsOneWidget);
+    await tester.tap(find.text('MP3'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('320'));
+    await tester.pumpAndSettle();
+    expect(ran, ['download'], reason: 'choosing downloads nothing');
+    await tester.tap(find.text('Download as MP3 320'));
+    await tester.pumpAndSettle();
+    expect(ran, ['download', 'mp3_320k']);
     ran.removeLast();
 
     await menu(downloading: true);

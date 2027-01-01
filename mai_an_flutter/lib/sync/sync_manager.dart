@@ -1762,8 +1762,9 @@ class CompanionSyncManager extends ChangeNotifier {
         );
       } on CompanionHttpError catch (e) {
         // The computer's own answer: asking again gives the same one.
-        if (e.status == 400 && as == StreamQuality.optimised.wire) {
-          _noOpus.add(uid); // Its ffmpeg makes none: AAC instead.
+        if (e.status == 400) {
+          // Its ffmpeg makes none, or it is too old to know it: another.
+          (_refused[uid] ??= {}).add(as);
           throw StreamFailed(e.message);
         }
         if (e.status == 422) throw StreamFailed(e.message); // This song only.
@@ -1774,14 +1775,18 @@ class CompanionSyncManager extends ChangeNotifier {
         rethrow;
       }
     };
-    // What Optimised is from a computer: Opus 192, else AAC 256, which an
-    // iPhone plays too.
-    FormatProfile optimised(String uid) => _iphone || _noOpus.contains(uid)
-        ? FormatProfile.aac256
-        : StreamQuality.optimised;
-    // The highest quality streamed (5.3 stream quality): originals on the
-    // home network and on an unmetered direct path; Optimised on a metered
-    // one, and when only the relay is left.
+    // What a computer sends for [wanted]: that, else Opus 192, else AAC 256,
+    // which an iPhone plays too.
+    FormatProfile sends(String uid, FormatProfile wanted) {
+      final no = _refused[uid] ?? const <String>{};
+      return [wanted, if (!_iphone) StreamQuality.optimised].firstWhere(
+        (f) => !no.contains(f.wire),
+        orElse: () => FormatProfile.aac256,
+      );
+    }
+
+    // The highest quality streamed (5.3): what was chosen for Wi-Fi or for
+    // mobile data, and the smaller one when only the relay is left.
     final cost = linkCost;
     final quality = streamer?.quality ?? const StreamQuality();
     final cap = cost == null
@@ -1798,7 +1803,8 @@ class CompanionSyncManager extends ChangeNotifier {
           direct: cost != null && !cost.relayed,
           fetch: via(live, curUid),
           cap: cap,
-          optimised: optimised(curUid),
+          optimised: sends(curUid, quality.smaller),
+          sends: cap == null ? null : sends(curUid, cap),
           fetchConverted: _noConvert.contains(curUid)
               ? null
               : converted(live, curUid),
@@ -1816,7 +1822,8 @@ class CompanionSyncManager extends ChangeNotifier {
             name: '${k.name} via ${cur?.name ?? 'the computer'}',
             connected: true,
             cap: cap,
-            optimised: optimised(k.uid),
+            optimised: sends(k.uid, quality.smaller),
+            sends: cap == null ? null : sends(k.uid, cap),
             fetch: via(live, k.uid, holder: k.uid),
             fetchConverted: _noConvert.contains(k.uid)
                 ? null
@@ -1911,8 +1918,8 @@ class CompanionSyncManager extends ChangeNotifier {
   /// Computers that said they can't convert songs (no ffmpeg), this run.
   final Set<String> _noConvert = {};
 
-  /// Those whose ffmpeg makes no Opus (5.3).
-  final Set<String> _noOpus = {};
+  /// The qualities each said it can't make (5.3).
+  final Map<String, Set<String>> _refused = {};
 
   /// Stands in for the real path in tests.
   @visibleForTesting
@@ -2535,7 +2542,7 @@ class CompanionSyncManager extends ChangeNotifier {
     if (viaRemote(c)) remote?.accepted();
     // Updated or mended since, it may convert songs now.
     if (!isConnected) {
-      _noOpus.clear();
+      _refused.clear();
       _noConvert.clear();
     }
     client = c;

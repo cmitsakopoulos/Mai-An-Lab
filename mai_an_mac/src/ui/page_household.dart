@@ -7,6 +7,8 @@ import {$, el, fill, icon, btn, post, get, notify, agoMs, size, fieldError, viaO
 import {app} from '/js/state.js';
 import {confirmPrompt, openSheet, choosePath} from '/js/components.js';
 import {stepOf} from '/js/health.js';
+import {formatCard, formatOf} from '/js/format_card.js';
+import {DEFAULT_FORMAT} from '/js/formats.js';
 
 let rev = null, info = null, loading = false, adding = false, devSig = null;
 
@@ -287,7 +289,7 @@ function renderLayout(s) {
   if (!L || !$('layBody')) return;
   const choice = L.choice, look = L.look || {}, formats = L.formats || [];
   const sp = s.stream_prefs;
-  const key = [s.quality, s.receive_dir, s.stream_cache?.used, s.stream_cache?.limit, JSON.stringify(sp || null), s.role, choice, L.format, L.kept, L.missing, L.above, JSON.stringify(look), JSON.stringify(s.quick || null), s.waiting_songs, s.drive_away, s.mac?.free, (s.fetch || {}).left, (s.fetch || {}).waiting].join('|');
+  const key = [s.quality, s.receive_dir, s.stream_cache?.used, s.stream_cache?.limit, JSON.stringify(sp || null), s.role, choice, L.format, (s.shared || {}).smaller_format, L.kept, L.missing, L.above, JSON.stringify(look), JSON.stringify(s.quick || null), s.waiting_songs, s.drive_away, s.mac?.free, (s.fetch || {}).left, (s.fetch || {}).waiting].join('|');
   if (key === layoutKey) return;
   layoutKey = key;
   const cur = CHOICES.find(c => c[0] === choice) || CHOICES[1];
@@ -305,7 +307,7 @@ function renderLayout(s) {
         ...(server ? [...CHOICES].reverse() : CHOICES).map(([k, name, text]) => el('button', {class: 'rad' + (choice === k ? ' on' : ''), role: 'radio', 'aria-checked': String(choice === k), onclick: () => setChoice(k, choice, server)},
           el('span', {class: 'rad-o'}), el('span', {}, el('b', {}, name), el('small', {}, text + (server && k === 'mirror' ? ' Suggested for a server.' : '')))))),
       mirrors ? null : el('div', {class: 'tiny mute', style: 'padding:2px 0 10px'}, kept + '. Choose more in the Library: a song’s ⋯ menu, Download to this computer.'),
-      opt('Quality', qualityText(L, curFmt, server), qualityPick(L, formats, server))),
+      el('div', {class: 'opt fc-opt'}, el('div', {}, el('div', {class: 't'}, 'Quality'), el('div', {class: 'x'}, qualityText(L, curFmt, server))), qualityPick(s, formats, server))),
     ...quickCopies(s),
     server ? null : fold('streaming', {ic: 'wave', title: 'Streaming', sub: 'Songs whose files are on another device'},
       ...(sp ? streamPrefs(sp) : []), s.stream_cache ? cacheSetting(s.stream_cache) : null),
@@ -325,21 +327,24 @@ function qualityText(L, f, server) {
 }
 
 // Each quality with the room the songs take in it.
-function qualityPick(L, formats, server) {
-  const sizes = (L.look || {}).sizes || {};
-  const text = f => f.label + (sizes[f.wire] ? ' · ' + size(sizes[f.wire]) : '') + ((server ? f.wire === 'original' : f.suggested) ? ' · suggested' : '');
-  const pick = el('select', {'aria-label': 'Quality', onchange: async () => {
-    // Songs that come smaller are no copy to fall back on: said before.
-    if (L.choice === 'mirror' && L.format === 'original' && !await confirmPrompt({
-      title: 'Save new songs as ' + (formats.find(f => f.wire === pick.value) || {}).label + '?',
-      message: 'New songs come here as smaller copies. The files already here stay as they are.\n\nThe lossless file of a new song is then only on the device it came from: delete it there, and it is gone.',
-      confirm: 'Save smaller copies', cancel: 'Keep Original'})) { pick.value = L.format; return; }
-    const r = await post('/api/layout', {format: pick.value});
-    if (!r._ok) { pick.value = L.format; return; }
-    layoutKey = null;
-    notify('Songs that come here now: ' + r.format_label);
-  }}, ...formats.map(f => el('option', {value: f.wire, selected: f.wire === L.format}, text(f))));
-  return pick;
+function qualityPick(s, formats, server) {
+  const L = s.layout;
+  return formatCard({
+    value: L.format, offers: formats.map(f => f.wire), sizes: (L.look || {}).sizes,
+    usual: server ? 'original' : (s.shared || {}).smaller_format || DEFAULT_FORMAT,
+    wait: 900,
+    onPick: async format => {
+      // Songs that come smaller are no copy to fall back on: said before.
+      if (L.choice === 'mirror' && L.format === 'original' && !await confirmPrompt({
+        title: 'Save new songs as ' + formatOf(format).label + '?',
+        message: 'New songs come here as smaller copies. The files already here stay as they are.\n\nThe lossless file of a new song is then only on the device it came from: delete it there, and it is gone.',
+        confirm: 'Save smaller copies', cancel: 'Keep Original'})) return false;
+      const r = await post('/api/layout', {format});
+      if (!r._ok) return false;
+      layoutKey = null;
+      notify('Songs that come here now: ' + r.format_label);
+    },
+  });
 }
 
 // How much of what it keeps is here, and the room it takes.
@@ -383,7 +388,7 @@ function quickCopies(s) {
   return [fold('quick', {ic: 'bolt', title: 'Quick copies', sub: how || 'Off'},
     el('label', {class: 'opt', style: 'cursor:pointer'},
       el('div', {}, el('div', {class: 't'}, 'Keep a small copy of each song here'),
-        el('div', {class: 'x'}, "Your music is on another drive. An Opus copy on this computer's own disk starts at once, and plays while the drive sleeps or is unplugged. The files on the drive are never changed.")),
+        el('div', {class: 'x'}, 'Your music is on another drive. A small copy' + (q.as ? ' (' + q.as + ')' : '') + ' on this computer\'s own disk starts at once, and plays while the drive sleeps or is unplugged. The files on the drive are never changed.')),
       el('span', {class: 'switch'}, input, el('span', {}))))];
 }
 

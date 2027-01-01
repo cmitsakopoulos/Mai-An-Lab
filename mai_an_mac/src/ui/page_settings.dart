@@ -12,6 +12,8 @@ import {renderMcp, initMcp} from '/js/mcp.js';
 import {renderPageAccess, initPageAccess} from '/js/page_access.js';
 import {renderMusicApps, initMusicApps} from '/js/music_apps.js';
 import {renderHousehold} from '/js/household.js';
+import {formatCard} from '/js/format_card.js';
+import {FORMATS, DEFAULT_FORMAT} from '/js/formats.js';
 import {renderHealth} from '/js/health.js';
 import {renderBackup} from '/js/backup.js';
 import {app} from '/js/state.js';
@@ -464,6 +466,8 @@ function renderShared(s) {
   };
   pick('shSort', 'library_sort', SORT_BY, 'date');
   pick('shQuality', 'default_quality', QUALITY, '');
+  fill('shFormat', formatCard({label: 'Default format', value: h.smaller_format || DEFAULT_FORMAT, offers: FORMATS.filter(f => f.kbps).map(f => f.wire),
+    onPick: v => share('smaller_format', v)}));
   const now = h.accent || ACCENT, own = !ACCENTS.some(a => a[1] === now);
   const choose = async hex => { await share('accent', hex); renderShared(app.S); };
   const colour = el('input', {type: 'color', value: now.toLowerCase(), 'aria-label': 'Another colour'});

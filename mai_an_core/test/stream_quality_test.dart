@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:mai_an_core/catalogue.dart';
@@ -44,12 +45,14 @@ void main() {
     FormatProfile? cap,
     bool converts = true,
     FormatProfile optimised = FormatProfile.opus192,
+    FormatProfile? sends,
   }) => StreamDevice(
     uid: 'mac',
     name: 'Studio',
     connected: true,
     cap: cap,
     optimised: optimised,
+    sends: sends,
     fetch: (c, s, n) async => (bytes: Uint8List(0), total: 0),
     fetchConverted: converts
         ? (c, s, n, as) async {
@@ -95,6 +98,8 @@ void main() {
       (FormatProfile.aac256, 'aac256', 'aac'),
       (FormatProfile.aac192, 'aac_192k', 'aac'),
       (FormatProfile.cd, 'flac_16', 'flac'),
+      (FormatProfile.mp3At256, 'mp3_256k', 'mp3'),
+      (FormatProfile.opus160, 'opus_160k', 'mp4'),
     ]) {
       final q = plan([hiRes], mac(cap: f));
       expect((q.variant, q.ext, q.label), (wire, ext, f.transferLabel));
@@ -212,7 +217,7 @@ void main() {
     expect((p.copy, p.variant), (onBox, null));
   });
 
-  group('Optimised', () {
+  group('a smaller copy', () {
     const small = StreamQuality.optimised;
 
     test('is Opus 192 from a device that makes it, else AAC 256', () async {
@@ -224,7 +229,7 @@ void main() {
       expect(p.key, 'sha1.opus_192k');
       await p.sources.single.fetch(0, 10);
       expect(asked, ['1 opus_192k']);
-      final q = plan([hiRes], mac(cap: small, optimised: FormatProfile.aac256));
+      final q = plan([hiRes], mac(cap: small, sends: FormatProfile.aac256));
       expect(
         (q.variant, q.label, q.ext, q.optimised),
         ('aac256', 'AAC 256', 'aac', true),
@@ -232,7 +237,9 @@ void main() {
       expect(plan([hiRes], mac()).optimised, isFalse);
     });
 
-    test('leaves an AAC or MP3 at 320 or less as it is', () {
+    test('leaves an AAC or MP3 as it is, whatever was chosen', () {
+      expect(plan([aac320], mac(cap: FormatProfile.aac192)).variant, isNull);
+      expect(plan([aac320], mac(cap: FormatProfile.mp3At192)).variant, isNull);
       expect(plan([aac320], mac(cap: small)).variant, isNull);
       expect(plan([aac256], mac(cap: small)).variant, isNull);
       // Next to the lossless file, the 320 one is good enough to send.
@@ -250,6 +257,14 @@ void main() {
         plan([hiRes], mac(cap: small), can: {'opus', 'flac'}).variant,
         'opus_192k',
       );
+      expect(
+        plan(
+          [hiRes],
+          mac(cap: FormatProfile.mp3At320),
+          can: {'mp3', 'flac'},
+        ).variant,
+        'mp3_320k',
+      );
     });
   });
 
@@ -257,13 +272,26 @@ void main() {
     const dflt = StreamQuality();
     const small = StreamQuality.optimised;
 
-    test('unmetered: originals; metered or the relay: Optimised', () {
+    test('Wi-Fi: originals; mobile data or the relay: the default', () {
       expect(dflt.capFor(relayed: false, metered: false), isNull);
       expect(dflt.capFor(relayed: false, metered: true), small);
       expect(dflt.capFor(relayed: true, metered: false), small);
-      const on = StreamQuality(originalsMetered: true);
+      const on = StreamQuality(
+        smaller: FormatProfile.mp3At320,
+        onMetered: FormatProfile.original,
+      );
       expect(on.capFor(relayed: false, metered: true), isNull);
-      expect(on.capFor(relayed: true, metered: true), small);
+      expect(on.capFor(relayed: true, metered: true), FormatProfile.mp3At320);
+    });
+
+    test('one for each network, and the relay takes the one for data', () {
+      const q = StreamQuality(
+        unmetered: FormatProfile.high,
+        onMetered: FormatProfile.opus160,
+      );
+      expect(q.capFor(relayed: false, metered: false), FormatProfile.high);
+      expect(q.capFor(relayed: false, metered: true), FormatProfile.opus160);
+      expect(q.capFor(relayed: true, metered: false), FormatProfile.opus160);
     });
 
     test('the player\'s pick wins over the setting', () {
@@ -273,69 +301,104 @@ void main() {
       expect(p.capFor(relayed: false, metered: false), small);
     });
 
-    test('read from settings; the sizes offered before are Optimised', () {
-      StreamQuality read(Map<String, Object?> m) =>
-          StreamQuality.read((k) => m[k]);
+    test('read from settings, those from before among them', () {
+      StreamQuality read(Map<String, Object?> m, {bool iphone = false}) =>
+          StreamQuality.read((k) => m[k], iphone: iphone);
       final none = read({});
-      expect((none.originalsMetered, none.pick), (false, null));
-      expect(read({'stream_slow': 'original'}).originalsMetered, isTrue);
-      expect(read({'stream_slow': 'small'}).originalsMetered, isFalse);
-      // Once the switch is stored, the old setting is ignored.
+      expect(
+        (none.smaller, none.unmetered, none.onMetered, none.pick),
+        (small, FormatProfile.original, null, null),
+      );
+      const original = FormatProfile.original;
+      expect(read({'stream_slow': 'original'}).onMetered, original);
+      expect(read({'stream_slow': 'small'}).onMetered, isNull);
+      expect(read({'stream_originals_metered': 'true'}).onMetered, original);
       expect(
         read({
           'stream_slow': 'original',
           'stream_originals_metered': 'false',
-        }).originalsMetered,
-        isFalse,
+        }).onMetered,
+        isNull,
+      );
+      // Once a type is stored, the switch is ignored.
+      expect(
+        read({
+          'stream_originals_metered': 'true',
+          'stream_format_metered': 'default',
+        }).onMetered,
+        isNull,
+      );
+      final set = read({
+        'smaller_format': 'mp3_256k',
+        'stream_format': 'aac_320k',
+        'stream_format_metered': 'opus_160k',
+      });
+      expect(
+        (set.smaller, set.unmetered, set.onMetered),
+        (FormatProfile.mp3At256, FormatProfile.high, FormatProfile.opus160),
+      );
+      // An iPhone plays no Opus.
+      expect(
+        read({'smaller_format': 'opus_256k'}, iphone: true).smaller,
+        FormatProfile.high,
       );
       FormatProfile? pick(String v) =>
           read({'stream_quality_override': v}).pick;
       expect(pick('original'), FormatProfile.original);
-      for (final v in [
-        'opus_192k',
-        'opus_256k',
-        'aac_320k',
-        'aac_256k',
-        'flac_16',
-      ]) {
-        expect(pick(v), small, reason: v);
+      for (final f in FormatProfile.smallerFormats) {
+        expect(pick(f.wire), f);
       }
-      expect((pick(''), pick('hires'), pick('?')), (null, null, null));
+      expect(
+        (pick(''), pick('hires'), pick('flac_16'), pick('?')),
+        (null, null, null, null),
+      );
     });
 
-    test('the player\'s list: two rows, what each is, and why', () {
+    test('the player\'s list: what each is for the song, and why', () {
       String? ticked(QualityMenu m) => [
         for (final e in m.picks)
           if (e.chosen) e.title,
       ].singleOrNull;
       final song = copy(9, bitDepth: 24, sampleRate: 96000, size: 112000000);
       var m = dflt.menu(relayed: false, metered: false, copy: song);
-      expect([for (final e in m.picks) e.title], ['Original', 'Optimised']);
-      expect(m.picks[0].detail, 'FLAC 24/96 · 112 MB');
-      expect(m.picks[1].detail, 'Opus 192 · ~5 MB');
+      expect(
+        [for (final e in m.picks) e.title],
+        [
+          'Original',
+          for (final f in FormatProfile.smallerFormats) f.transferLabel,
+        ],
+      );
+      expect(m.picks[0].detail, 'FLAC 24/96 · 4480 kbps · 112 MB');
+      final opus = m.picks.singleWhere((e) => e.quality == small);
+      expect((opus.detail, opus.usual), ('~5 MB', true));
+      expect(m.picks.where((e) => e.usual), hasLength(1));
       expect((ticked(m), m.yours), ('Original', false));
       m = dflt.menu(relayed: true, metered: false);
-      expect(ticked(m), 'Optimised');
-      expect(m.setting, 'Optimised: only the relay connects the two now');
+      expect(ticked(m), 'Opus 192');
+      expect(m.setting, 'Opus 192: only the relay connects the two now');
       const mine = StreamQuality(pick: FormatProfile.original);
       m = mine.menu(relayed: false, metered: true);
       expect(
         (ticked(m), m.yours, m.setting),
-        ('Original', true, 'Optimised: metered network'),
+        ('Original', true, 'Opus 192: your setting for mobile data'),
       );
       m = mine.menu(relayed: false, metered: true, pinned: true);
       expect(ticked(m), isNull);
-      // A file that is small already says so.
+      // An MP3 or AAC plays as it is: nothing else to choose.
       m = dflt.menu(relayed: true, metered: false, copy: aac320);
-      expect(m.picks[1].detail, 'Small already');
-      // What an iPhone gets for it.
-      m = dflt.menu(
-        relayed: true,
-        metered: false,
+      expect((m.picks.single.title, ticked(m)), ('Original', 'Original'));
+      // A phone makes one: that is what comes, whatever was asked.
+      m = const StreamQuality(smaller: FormatProfile.mp3At320).menu(
+        relayed: false,
+        metered: true,
         copy: song,
-        sends: FormatProfile.aac256,
+        offers: [small],
+        sends: small,
       );
-      expect(m.picks[1].detail, contains('AAC 256'));
+      expect((m.picks.length, ticked(m)), (2, 'Opus 192'));
+      // The same after a trip between the phone and the computer.
+      final back = QualityMenuJson.read(jsonDecode(jsonEncode(m.toJson())))!;
+      expect(back.picks, m.picks);
     });
   });
 
@@ -367,7 +430,7 @@ void main() {
     test('what it waits for before it starts', () {
       expect(at(stage: StreamStage.linking).words, 'Reconnecting to Studio…');
       expect(at(stage: StreamStage.waking).words, 'Waking Studio…');
-      expect(at(stage: StreamStage.converting).words, contains('Optimised'));
+      expect(at(stage: StreamStage.converting).words, contains('smaller'));
       expect(at(stage: StreamStage.starting).trouble, isFalse);
     });
 

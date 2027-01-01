@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show StreamQuality, StreamStage, StreamStatus;
+    show FormatProfile, StreamQuality, StreamStage, StreamStatus;
 
 import '../../stream/stream_path.dart' show streamedSong;
 import '../player_controller.dart';
@@ -10,8 +10,8 @@ import 'player_transport.dart';
 
 /// What the player shows of a streamed song: its [stage], how it does in
 /// [full] (for the menus; null: nothing to say), the [words] worth a line on
-/// the player itself, whether there is [trouble], whether Optimised would
-/// help ([easier]), how far the song is here, as a fraction ([until]), and
+/// the player itself, whether there is [trouble], whether a smaller copy
+/// would help ([easier]), how far the song is here, as a fraction ([until]), and
 /// before it plays how much of its first part came ([arrived]).
 typedef StreamView = ({
   StreamStage? stage,
@@ -141,10 +141,14 @@ class StreamSays extends ValueNotifier<StreamView> {
           );
   }
 
-  /// Switches what streams to Optimised, from the same second.
+  /// What [makeEasier] switches to: the household's default.
+  FormatProfile get easier =>
+      player.smallerFormat?.call() ?? StreamQuality.optimised;
+
+  /// Switches what streams to [easier], from the same second.
   void makeEasier() => unawaited(
-    PlayerTransport(player).remote?.pickQuality(StreamQuality.optimised) ??
-        player.pickQuality?.call(player.currentPath, StreamQuality.optimised),
+    PlayerTransport(player).remote?.pickQuality(easier) ??
+        player.pickQuality?.call(player.currentPath, easier),
   );
 
   @override

@@ -625,6 +625,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     pref: syncHost.pref,
     savePref: syncHost.savePref,
     onSort: (sort) => library.setSort(LibrarySort.fromConfig(sort)),
+    onSmaller: () => unawaited(sync.lookAgain()),
   );
   settings.addListener(() => unawaited(sharedSettings.reconcile()));
   // Friends (PLAN_FRIENDS F1): the same on the phone as on the Companion.
@@ -805,7 +806,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     route: () => sync.routeWords,
     beforeKeep: Platform.isIOS ? macCopy.beginRange : null,
     onKeep: macCopy.served,
-    // 5.3 stream quality: the Optimised copy for the computer's player, made
+    // 5.3 stream quality: the smaller copy for the computer's player, made
     // here and kept for the parts that follow. Android makes Opus in the
     // app's Rust library and sends it as it is made (file.range v3); an
     // iPhone makes AAC with its encoder bridge, whole first (v2). Without
@@ -1293,6 +1294,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   };
   // The streaming quality pick (5.3): kept for the songs that follow; a
   // streamed row plays again at it, from the same place.
+  p.smallerFormat = () => streamer.quality.smaller;
   p.qualityMenu = (path) async {
     final uid = streamedSong(path);
     return uid == null ? null : streamer.qualityMenu(uid: uid);

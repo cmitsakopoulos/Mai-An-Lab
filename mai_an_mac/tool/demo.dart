@@ -471,7 +471,7 @@ Future<void> _livePhone(
     );
   }
 
-  // The second song streams as Optimised, once its copy is made; the third
+  // The second song streams as Opus 192, once its copy is made; the third
   // as the original, on a link too slow for it: what the player shows of
   // each can be looked at.
   var picked = '', since = DateTime.now(), on = 0;
@@ -640,23 +640,26 @@ Future<void> _livePhone(
         if (i == 1 || i == 2)
           'quality': {
             'picks': [
-              {
-                'value': 'original',
-                'title': 'Original',
-                'detail': 'FLAC 24/96 · 112 MB',
-                'chosen': !small,
-              },
-              {
-                'value': 'opus_192k',
-                'title': 'Optimised',
-                'detail': 'Opus 192 · ~5 MB',
-                'chosen': small,
-              },
+              for (final f in [
+                FormatProfile.original,
+                ...FormatProfile.smallerFormats,
+              ])
+                {
+                  'value': f.wire,
+                  'title': f.shortLabel,
+                  'detail': f == FormatProfile.original
+                      ? 'FLAC 24/96 · 4480 kbps · 112 MB'
+                      : '~${f.bitrateKbps! ~/ 40} MB',
+                  'chosen': small
+                      ? f == FormatProfile.opus192
+                      : f == FormatProfile.original,
+                  'default': f == FormatProfile.opus192,
+                },
             ],
             // The third song plays as the original: a pick of one's own.
             'yours': picked.isNotEmpty || i == 2,
-            'auto': 'Optimised',
-            'setting': 'Optimised: metered network',
+            'auto': 'Opus 192',
+            'setting': 'Opus 192: your setting for mobile data',
           },
       };
     }

@@ -21,6 +21,7 @@ import 'package:mai_an_lab/player/queue_store.dart';
 import 'package:mai_an_lab/player/ui/mini_player.dart';
 import 'package:mai_an_lab/player/ui/now_playing.dart';
 import 'package:mai_an_lab/player/ui/player_menus.dart';
+import 'package:mai_an_lab/ui/format_card.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 
 import 'fake_backend.dart';
@@ -68,7 +69,10 @@ void main() {
     'duration': 206.0,
   }, here: 'phone');
 
+  WidgetTester? tester0;
+
   Future<void> start(WidgetTester tester) async {
+    tester0 = tester;
     if (_shots != null) {
       final root = Platform.environment['FLUTTER_ROOT'];
       for (final (family, file) in [
@@ -136,19 +140,46 @@ void main() {
   );
 
   /// The one tile of [group] that is in use.
-  String? ticked([int group = 0]) => find
-      .descendant(
-        of: find
-            .ancestor(
-              of: find.byIcon(Icons.check_circle_rounded),
-              matching: find.byType(InkWell),
+  /// What is in use on the card of qualities; with [group], the device's
+  /// tile under it.
+  String? ticked([int group = 0]) => group == 0
+      ? tester0!
+            .widgetList<Semantics>(
+              find.descendant(
+                of: find.byType(FormatCard),
+                matching: find.byType(Semantics),
+              ),
             )
-            .at(group),
-        matching: find.byType(Text),
-      )
-      .evaluate()
-      .map((e) => (e.widget as Text).data)
-      .firstOrNull;
+            .where((w) => w.properties.selected ?? false)
+            .map((w) => w.properties.label!.replaceAll(', the default', ''))
+            .join(' ')
+      : find
+            .descendant(
+              of: find.ancestor(
+                of: find.byIcon(Icons.check_circle_rounded),
+                matching: find.byType(InkWell),
+              ),
+              matching: find.byType(Text),
+            )
+            .evaluate()
+            .map((e) => (e.widget as Text).data)
+            .firstOrNull;
+
+  /// A tap on the card, and the moment until it counts.
+  Future<void> choose(WidgetTester tester, String label) async {
+    await tester.tap(
+      find.descendant(of: find.byType(FormatCard), matching: find.text(label)),
+    );
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+  }
+
+  /// Puts the menu away: a pick leaves it open.
+  Future<void> away(WidgetTester tester) async {
+    await tester.tapAt(const Offset(200, 20));
+    await tester.pumpAndSettle();
+  }
 
   Slider bar(WidgetTester tester) => tester.widget(find.byType(Slider));
 
@@ -182,7 +213,7 @@ void main() {
     }
     await seen(tester);
     expect(
-      find.textContaining('Making the Optimised copy'),
+      find.textContaining('Making the '),
       findsNothing,
       reason: 'the pill shows it, without words',
     );
@@ -190,7 +221,7 @@ void main() {
     for (var i = 0; i < 5; i++) {
       await tester.pump(const Duration(milliseconds: 200));
     }
-    const making = 'Making the Optimised copy on Studio Mac…';
+    const making = 'Making the smaller copy on Studio Mac…';
     expect(find.text(making), findsOneWidget);
     await _shot(tester, 'menu_making');
     // Ready with the menu open: it says so, and the pill has settled.
@@ -263,7 +294,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('the part that is here, and the way to Optimised', (
+  testWidgets('the part that is here, and the way to a smaller copy', (
     tester,
   ) async {
     await start(tester);
@@ -292,7 +323,7 @@ void main() {
     );
     await seen(tester);
     await _shot(tester, 'weak');
-    await tester.tap(find.text('Weak connection · Use Optimised'));
+    await tester.tap(find.text('Weak connection · Use Opus 192'));
     expect(picked, [FormatProfile.opus192]);
     status = null;
     await seen(tester);
@@ -351,30 +382,34 @@ void main() {
 
     await open();
     await _shot(tester, 'menu');
-    expect(find.text('Optimised · Opus 192'), findsOneWidget);
+    expect(find.text('Opus 192'), findsNWidgets(2));
     expect(find.text('From Studio Mac'), findsOneWidget);
-    expect(find.text('FLAC 24/96\n112 MB'), findsOneWidget);
     expect(ticked(), 'Auto');
     // Side by side, and low.
     expect(
       tester.getCenter(find.text('Auto')).dy,
       tester.getCenter(find.text('Original')).dy,
     );
-    expect(tester.getSize(find.byType(BottomSheet)).height, lessThan(240));
+    expect(tester.getSize(find.byType(BottomSheet)).height, lessThan(260));
     // One copy: nothing to choose there.
     expect(find.textContaining('Play it from'), findsNothing);
-    await tester.tap(find.text('Original'));
-    await tester.pumpAndSettle();
+    await choose(tester, 'Original');
     expect(picked, [FormatProfile.original]);
+    await away(tester);
 
     streamsAs = null;
     await open();
     await _shot(tester, 'menu_yours');
     expect(find.text('Original · FLAC 24/96'), findsOneWidget);
     expect(ticked(), 'Original');
-    await tester.tap(find.text('Auto'));
-    await tester.pumpAndSettle();
+    await choose(tester, 'Auto');
     expect(picked, [FormatProfile.original, null]);
+    // A type and then its bitrate is one pick.
+    await tester.tap(find.text('MP3'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await choose(tester, '320');
+    expect(picked.skip(2), [FormatProfile.mp3At320]);
+    await away(tester);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -465,7 +500,8 @@ void main() {
     expect((ticked(), ticked(1)), ('Auto', 'Pixel'));
     // About 300 with the app's font; the tests' own is wider and wraps.
     expect(tester.getSize(find.byType(BottomSheet)).height, lessThan(360));
-    await tester.tap(find.text('Optimised'));
+    await choose(tester, 'Opus');
+    await away(tester);
     await hear();
     expect(sent, [
       {'op': 'quality', 'quality': 'opus_192k'},
@@ -476,9 +512,10 @@ void main() {
 
     await open();
     await _shot(tester, 'there_yours');
-    expect(ticked(), 'Optimised');
+    expect(ticked(), 'Opus 192 kbps');
     expect(find.textContaining('For the next songs too'), findsOneWidget);
-    await tester.tap(find.text('Auto'));
+    await choose(tester, 'Auto');
+    await away(tester);
     await hear();
     expect(sent.last, {'op': 'quality', 'quality': null});
     expect(find.byIcon(Icons.tune_rounded), findsNothing);
@@ -489,7 +526,7 @@ void main() {
     await hear();
     expect(sent.last, {'op': 'copy', 'loc': 'folder', 'path': '/x.flac'});
 
-    // A weak connection: Optimised is one tap away here too.
+    // A weak connection: the smaller copy is one tap away here too.
     stream = {
       'stage': 'playing',
       'words': 'Weak connection',
@@ -498,7 +535,7 @@ void main() {
     };
     await tester.runAsync(mac.refresh);
     await seen(tester);
-    await tester.tap(find.textContaining('Use Optimised'));
+    await tester.tap(find.textContaining('Use Opus 192'));
     await hear();
     expect(sent.last, {'op': 'quality', 'quality': 'opus_192k'});
     stream = null;
@@ -511,7 +548,7 @@ void main() {
     await _shot(tester, 'there_own');
     expect(find.text('Playing on Studio Mac'), findsNWidgets(2));
     expect(find.textContaining('the only copy'), findsOneWidget);
-    expect(find.text('Optimised'), findsNothing);
+    expect(find.byType(FormatCard), findsNothing);
     await tester.tapAt(const Offset(200, 20));
     await tester.pumpAndSettle();
 

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:mai_an_core/formats.dart';
 import 'package:mai_an_core/shared_settings.dart' show kAccentChoices;
 
 import 'ui/app.dart';
@@ -7,6 +8,7 @@ import 'ui/components.dart';
 import 'ui/core.dart';
 import 'ui/download_jobs.dart';
 import 'ui/edit.dart';
+import 'ui/format_card.dart';
 import 'ui/mac_player.dart';
 import 'ui/morph.dart';
 import 'ui/net_graph.dart';
@@ -58,11 +60,28 @@ final _accentsJs =
       for (final (name, hex) in kAccentChoices) [name, hex],
     ])};\n';
 
+/// The qualities a file can be kept or streamed in, for the format card.
+final _formatsJs =
+    'export const FORMATS = ${jsonEncode([
+      for (final f in FormatProfile.deviceFormats)
+        {
+          'wire': f.wire,
+          'family': f.family.name,
+          'type': f.family.label,
+          'label': f.transferLabel,
+          'says': f.transcodes ? f.subtitle : 'The same file, unchanged',
+          if (f.isLossy) 'kbps': f.bitrateKbps,
+        },
+    ])};\n'
+    "export const DEFAULT_FORMAT = '${FormatProfile.suggested().wire}';\n";
+
 /// Native ES modules for the Mac Companion control page (no JS build step).
 /// Served by `UiServer` under `/js/...` with `text/javascript; charset=utf-8`.
 final Map<String, String> uiModules = Map.unmodifiable({
   '/js/app.js': uiAppJs,
   '/js/accents.js': _accentsJs,
+  '/js/formats.js': _formatsJs,
+  '/js/format_card.js': uiFormatCardJs,
   '/js/state.js': uiStateJs,
   '/js/look.js': uiLookJs,
   '/js/rpc.js': uiRpcJs,

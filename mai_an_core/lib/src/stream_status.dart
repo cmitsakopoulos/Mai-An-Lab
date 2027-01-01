@@ -9,7 +9,7 @@ enum StreamStage {
   /// The phone holding it is asleep and was called.
   waking,
 
-  /// The device holding it makes the Optimised copy.
+  /// The device holding it makes the smaller copy.
   converting,
 
   /// Its first part is on the way.
@@ -91,7 +91,7 @@ class StreamStatus {
   /// What the original is, "FLAC 24/96": also while a copy of it plays.
   final String? file;
 
-  /// What the Optimised copy is, "Opus 192", while it is made and sent.
+  /// What the smaller copy is, "Opus 192", while it is made and sent.
   final String? into;
 
   /// How much of the first part came, as a fraction, while it is on the way
@@ -118,7 +118,7 @@ class StreamStatus {
   bool get trouble =>
       stage == StreamStage.playing && (_weak || (waiting && !whole));
 
-  /// Whether Optimised would help: offered beside [words].
+  /// Whether a smaller copy would help: offered beside [words].
   bool get easier => original && trouble && behind;
 
   String? get words {
@@ -126,7 +126,7 @@ class StreamStatus {
     return switch (stage) {
       StreamStage.linking => 'Reconnecting to $by…',
       StreamStage.waking => 'Waking $by…',
-      StreamStage.converting => 'Making the Optimised copy on $by…',
+      StreamStage.converting => 'Making the ${into ?? 'smaller'} copy on $by…',
       StreamStage.starting => 'Getting the song from $by…',
       StreamStage.playing when whole => null,
       StreamStage.playing when waiting =>

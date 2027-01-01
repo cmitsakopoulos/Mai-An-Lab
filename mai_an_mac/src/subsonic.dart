@@ -193,8 +193,7 @@ class Subsonic {
       id.startsWith(kind) ? id.substring(kind.length) : null;
 
   /// The quality a stream is made in (`as` of this computer's own files), or
-  /// null for the file as it is. The nearest of ours to what was asked: an
-  /// app that wants MP3 gets AAC, which plays wherever MP3 does.
+  /// null for the file as it is. The nearest of ours to what was asked.
   static String? quality(_Query q, SubSong song) {
     final format = q['format']?.toLowerCase(), most = q.number('maxBitRate', 0);
     if (format == 'raw' || (format == null && most == 0)) return null;
@@ -213,6 +212,12 @@ class Subsonic {
                   : kbps >= 192
                   ? FormatProfile.opus192
                   : FormatProfile.opus160
+            : format == 'mp3'
+            ? kbps >= 320
+                  ? FormatProfile.mp3At320
+                  : kbps >= 256
+                  ? FormatProfile.mp3At256
+                  : FormatProfile.mp3At192
             : kbps >= 320
             ? FormatProfile.high
             : kbps >= 256

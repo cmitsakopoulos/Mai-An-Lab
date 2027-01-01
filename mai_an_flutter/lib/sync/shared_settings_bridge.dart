@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:mai_an_core/catalogue.dart' show StreamQuality;
 import 'package:mai_an_core/shared_settings.dart';
 
 import '../core/app_config.dart';
@@ -8,9 +9,10 @@ import '../data/library_repository.dart';
 import '../settings/config_controller.dart';
 
 /// The phone's half of the shared settings (5.3): accent colour, library
-/// sort and default quality are the same on every device.
+/// sort, default quality and default format are the same on every device.
 ///
-/// They stay in config.toml, as before. A choice made here goes out to the
+/// They stay in config.toml, as before; the default format, which is chosen
+/// on a computer, in prefs, where what streams and what is kept is. A choice made here goes out to the
 /// household, one made elsewhere replaces the one here
 /// ([sharedSettingStep]); what was last agreed is kept in prefs.
 class SharedSettingsBridge {
@@ -20,6 +22,7 @@ class SharedSettingsBridge {
     required Object? Function(String) pref,
     required Future<void> Function(String, Object?) savePref,
     this.onSort,
+    this.onSmaller,
   }) : _pref = pref,
        _savePref = savePref;
 
@@ -30,6 +33,9 @@ class SharedSettingsBridge {
 
   /// The library's sort was changed on another device: the open list follows.
   final void Function(String sort)? onSort;
+
+  /// The default format was changed on another device.
+  final void Function()? onSmaller;
 
   static const markPref = 'shared_setting_marks';
 
@@ -51,6 +57,8 @@ class SharedSettingsBridge {
         'default_quality',
         s.initial,
       ),
+      SharedSetting.smallerFormat =>
+        '${_pref(StreamQuality.smallerPref) ?? s.initial}',
     }.trim();
     return switch (s) {
           SharedSetting.accent => s.parse(
@@ -62,6 +70,11 @@ class SharedSettingsBridge {
   }
 
   Future<bool> _apply(SharedSetting s, String value) async {
+    if (s == SharedSetting.smallerFormat) {
+      await _savePref(StreamQuality.smallerPref, value);
+      onSmaller?.call();
+      return true;
+    }
     final ok = await settings.update(switch (s) {
       SharedSetting.accent => {
         'appearance': {'accent_color': value},
@@ -72,6 +85,7 @@ class SharedSettingsBridge {
       SharedSetting.defaultQuality => {
         'general': {'default_quality': value},
       },
+      SharedSetting.smallerFormat => const {},
     });
     if (ok && s == SharedSetting.librarySort) onSort?.call(value);
     return ok;

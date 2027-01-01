@@ -6,10 +6,11 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import 'package:mai_an_core/shared_settings.dart';
+
 import '../src/ffmpeg.dart';
 import '../src/home.dart';
 import '../src/peers.dart';
-import '../src/quick_copies.dart';
 import '../src/server.dart';
 import '../src/waiting_songs.dart';
 
@@ -79,7 +80,7 @@ void main() {
   test(
     'songs play from the quick copies while the drive is away',
     () async {
-      if (ffmpeg == null || !ffmpeg!.makes(QuickCopies.format)) {
+      if (ffmpeg == null || !ffmpeg!.makes(FormatProfile.opus192)) {
         return markTestSkipped('needs ffmpeg with Opus');
       }
       await song('Army of Me.flac');
@@ -174,11 +175,22 @@ void main() {
         (await server.playback.fileFor(own['file']! as int))!.path,
         startsWith(server.quick.dir.path),
       );
-      // A round while it is away keeps them.
+      // A round while it is away keeps them, also when the household wants
+      // another format now: it can't be made without the drive.
+      server.shareSetting(SharedSetting.smallerFormat, 'mp3_192k');
       await server.quick.run();
-      expect(server.quick.done, 2);
+      expect((await ask('Army of Me', as: 'opus_192k')).total, opus.total);
+      final mp3Away = await ask('Army of Me', as: 'mp3_192k');
+      expect(mp3Away.total, closeTo(8 * 24000, 8000));
 
       plugIn();
+      await server.quick.run();
+      expect((server.quick.done, server.quick.waits), (2, null));
+      final small = [
+        for (final f in server.quick.dir.listSync())
+          if (f is File) f.path.split('.').last,
+      ];
+      expect(small..sort(), ['mp3', 'mp3']);
       expect((await ask('Army of Me')).sha, of('Army of Me').sha);
       server.setQuickCopies(false);
       await server.quick.run();

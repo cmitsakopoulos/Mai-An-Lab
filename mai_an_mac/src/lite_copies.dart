@@ -166,8 +166,7 @@ class LiteCopies {
     try {
       final files = [
         for (final e in dir.listSync())
-          if (e is File &&
-              (e.path.endsWith('.m4a') || e.path.endsWith('.flac')))
+          if (e is File && const ['.m4a', '.mp3', '.flac'].any(e.path.endsWith))
             e,
       ]..sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
       var total = 0;
@@ -179,6 +178,23 @@ class LiteCopies {
         }
       }
     } catch (_) {}
+  }
+
+  /// Removes every copy of [key] but the one in [format].
+  void dropOthers(String key, FormatProfile format) {
+    if (!dir.existsSync()) return;
+    final keep = {
+      for (final streamed in [true, false])
+        _file(key, format, streamed: streamed).path,
+    };
+    final name = _safe(key);
+    for (final f in dir.listSync()) {
+      final at = f.uri.pathSegments.last;
+      if (f is! File || keep.contains(f.path) || at.contains('.is.')) continue;
+      if (!at.startsWith('$name.') || at.endsWith('.part')) continue;
+      _clear(f);
+      _clear(_mark(f));
+    }
   }
 
   static String _safe(String key) =>

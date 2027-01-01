@@ -421,7 +421,7 @@ class StreamLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final v = says.value;
-    final words = v.easier ? 'Weak connection · Use Optimised' : v.words;
+    final words = v.easier ? 'Weak connection · Use ${says.easier.transferLabel}' : v.words;
     return AnimatedSwitcher(
       duration: Tokens.motionBase,
       child: words == null

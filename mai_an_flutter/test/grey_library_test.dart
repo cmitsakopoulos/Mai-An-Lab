@@ -287,6 +287,12 @@ void main() {
     expect(bring('Here'), isNull);
     expect(bring('On the computer')!.line, '29.6 MB');
     expect(bring('On the computer')!.run, isNotNull);
+    final as = bring('On the computer')!.as;
+    if (as != null) {
+      expect(as.offers.first, FormatProfile.original);
+      expect(as.says(FormatProfile.original), contains('29.6 MB'));
+      expect(as.usual, FormatProfile.opus192);
+    }
     expect(bring('Drive')!.line, 'Archive drive (not connected)');
     expect(bring('Drive')!.run, isNull);
     spy.coming.choose(marked: const {}, all: true);

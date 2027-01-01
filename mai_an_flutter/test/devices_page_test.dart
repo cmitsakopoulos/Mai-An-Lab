@@ -253,32 +253,30 @@ void main() {
   testWidgets('what it keeps and streaming open where they stand', (t) async {
     await page(t);
     Future<void> tap(String label) async {
-      await t.ensureVisible(find.text(label));
+      await t.ensureVisible(find.text(label).last);
       await t.pumpAndSettle();
-      await t.tap(find.text(label));
+      await t.tap(find.text(label).last);
+      await t.pumpAndSettle();
+      // A quality stands a moment before it counts.
+      await t.pump(const Duration(seconds: 1));
       await t.pumpAndSettle();
     }
 
     await tap('What it keeps');
     expect(find.text('Songs I choose'), findsOneWidget);
-    expect(find.text('Automatic'), findsOneWidget);
+    expect(find.text('Auto'), findsOneWidget);
     expect(find.text('Shrink songs already here'), findsNothing);
     await save(t, 'keeps');
     // The quality is a pick like any other.
     await tap('Quality');
     await save(t, 'quality');
-    await t.tap(find.text('Original').last);
-    await t.pumpAndSettle();
+    await tap('Original');
     expect(m.keepHere.choice, SyncChoice.independent);
     expect(m.keepHere.format, FormatProfile.original);
     // Named, the one Automatic takes is a pick too.
-    await tap('Quality');
-    await t.tap(find.text('Automatic').last);
-    await t.pumpAndSettle();
+    await tap('Auto');
     expect(m.keepHere.automatic, isTrue);
-    await tap('Quality');
-    await t.tap(find.text('Opus 192').last);
-    await t.pumpAndSettle();
+    await tap('Opus');
     expect(m.keepHere.automatic, isFalse);
     expect(m.keepHere.format, FormatProfile.opus192);
     await tap('Every song');
@@ -288,10 +286,15 @@ void main() {
     await tap('What it keeps');
     await tap('Streaming');
     // Only once songs stream over mobile data at all.
-    expect(find.text('Full quality on mobile data'), findsNothing);
+    expect(find.text('On Wi-Fi'), findsOneWidget);
+    expect(find.text('On mobile data'), findsNothing);
     await m.streamer!.setMode(StreamMode.always);
     await t.pumpAndSettle();
-    expect(find.text('Full quality on mobile data'), findsOneWidget);
+    await tap('On mobile data');
+    await save(t, 'streaming_data');
+    await tap('AAC');
+    expect(m.streamer!.quality.onMetered, FormatProfile.aac192);
+    expect(m.streamer!.quality.unmetered, FormatProfile.original);
     // Off until asked for; the phone's own files play as ever.
     expect(m.streamer!.playOriginals, isFalse);
     await tap('Play the original when connected');

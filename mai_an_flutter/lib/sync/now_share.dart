@@ -182,7 +182,7 @@ class NowShare {
 
   /// How the row playing streams (5.3), for the page's player: what it
   /// waits for, how much is here, and what it streams as when that is the
-  /// Optimised copy.
+  /// smaller copy.
   StreamStatus? Function()? streamStatus;
   String? Function()? streamsAs;
 

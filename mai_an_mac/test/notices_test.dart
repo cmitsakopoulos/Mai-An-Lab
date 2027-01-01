@@ -187,7 +187,7 @@ done
       s.meteredChanged();
       expect(s.streamQuality.pick, isNull);
       expect(shown.single, startsWith('Streaming: Back to your streaming'));
-      expect(shown.single, contains('stream as Optimised'));
+      expect(shown.single, contains('stream as Opus 192'));
       // Picked on the metered network, then off it: originals again.
       s.setStreamPick(FormatProfile.original);
       s.macMetered = false;
@@ -200,7 +200,7 @@ done
       expect(shown, hasLength(2));
     });
 
-    test('only the relay: Optimised, said once per stretch (5.3)', () {
+    test('only the relay: a smaller copy, said once per stretch (5.3)', () {
       final s = make();
       final shown = <String>[];
       s.notifier = (t, b) => shown.add('$t: $b');
@@ -223,14 +223,14 @@ done
       s.phoneNetForTests = (relayed: true, metered: false);
       s.sayRelayOnly(phone);
       s.sayRelayOnly(phone);
-      expect(shown.single, contains('Optimised quality'));
+      expect(shown.single, contains('stream as AAC 256'));
       // Direct again (seen as the next song is planned), then the relay.
       s.phoneNetForTests = (relayed: false, metered: false);
       s.playback.phoneCap!();
       s.phoneNetForTests = (relayed: true, metered: false);
       s.sayRelayOnly(phone);
       expect(shown, hasLength(2));
-      // Optimised already on a metered path: the relay lowers nothing.
+      // Smaller already on a metered path: the relay lowers nothing.
       s.phoneNetForTests = (relayed: false, metered: false);
       s.playback.phoneCap!();
       s.phoneNetForTests = (relayed: true, metered: true);

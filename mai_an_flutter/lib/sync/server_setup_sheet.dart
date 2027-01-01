@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:mai_an_core/catalogue.dart' show FormatProfile;
 
 import '../library/grey_actions.dart' show sizeLabel;
+import '../settings/format_tile.dart';
 import '../settings/settings_kit.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
@@ -213,16 +214,14 @@ class _ServerSetupSheetState extends State<ServerSetupSheet> {
                       subtitle: _keeps(c),
                       onTap: () => setState(() => _choice = c),
                     ),
-                  SettingsPickerTile<FormatProfile>(
-                    leading: const SettingsIcon(Icons.high_quality_rounded),
+                  SettingsFormatTile(
+                    icon: Icons.high_quality_rounded,
                     title: 'Quality',
                     subtitle: _qualityLine,
                     value: _quality,
-                    options: [
-                      for (final f in FormatProfile.deviceFormats)
-                        SettingsOption(f, f.shortLabel, subtitle: f.subtitle),
-                    ],
-                    onChanged: (f) => setState(() => _quality = f),
+                    offers: FormatProfile.deviceFormats,
+                    usual: FormatProfile.original,
+                    onChanged: (f) => setState(() => _quality = f!),
                   ),
                 ],
               ),

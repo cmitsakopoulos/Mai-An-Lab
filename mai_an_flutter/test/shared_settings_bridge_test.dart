@@ -3,10 +3,12 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_core/catalogue.dart' show FormatProfile;
 import 'package:mai_an_core/shared_settings.dart';
 import 'package:mai_an_lab/core/config_file.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/settings/config_controller.dart';
+import 'package:mai_an_lab/sync/keep_here.dart';
 import 'package:mai_an_lab/sync/shared_settings_bridge.dart';
 
 void main() {
@@ -54,6 +56,25 @@ void main() {
     expect(settings.string('appearance', 'accent_color', ''), '#2EC4B6');
     expect(settings.string('general', 'library_sort', ''), 'album');
     expect(sorts, ['album']);
+  });
+
+  test('the default format, chosen on a computer, comes in', () async {
+    var told = 0;
+    final b = SharedSettingsBridge(
+      repository: () => repo,
+      settings: settings,
+      pref: (k) => prefs[k],
+      savePref: (k, v) async => prefs[k] = v,
+      onSmaller: () => told++,
+    );
+    await b.reconcile();
+    expect(await household(SharedSetting.smallerFormat), isNull);
+    await repo.shareSetting('smaller_format', 'mp3_256k');
+    await b.reconcile();
+    await b.reconcile();
+    expect((prefs['smaller_format'], told), ('mp3_256k', 1));
+    final keep = KeepHere.reading((k) => prefs[k]);
+    expect((keep.automatic, keep.format), (true, FormatProfile.mp3At256));
   });
 
   test('a choice here goes out, a later one elsewhere comes in', () async {

@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io' show Platform;
 
 import 'package:mai_an_core/catalogue.dart'
-    show FormatProfile, KeepMode, parseDeviceKeepFormat;
+    show FormatProfile, KeepMode, StreamQuality, parseDeviceKeepFormat;
 
 /// What this device keeps (5.3 H2); in which quality is asked apart
 /// ([KeepHere.format]). Whether the rest streams, and on mobile data, is
@@ -83,9 +83,11 @@ class KeepHere {
     await _write(autoPref, 'on');
   }
 
-  /// The quality Automatic takes.
-  static FormatProfile get automaticFormat =>
-      FormatProfile.suggested(iphone: Platform.isIOS);
+  /// The quality Automatic takes: the household's default.
+  FormatProfile get automaticFormat => FormatProfile.smaller(
+    _read(StreamQuality.smallerPref),
+    iphone: Platform.isIOS,
+  );
 
   /// Unset reads as What I mark. The old Only what I add (Streamed) folds
   /// into it (5.3 H2): with nothing marked the two hold the same.

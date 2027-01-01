@@ -28,9 +28,17 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 - **A common Soulseek search no longer freezes the page** (Companion). It was
   sent every file of every answer, close to 30 MB at a time; now only what it
   shows.
-- **Choose the quality of one download** (phone). Hold a song that streams:
-  "Download to this phone" has a dropdown with each quality and its size. A tap
-  on the row takes your usual one, and a song keeps what you picked for it.
+- **One card to choose a quality.** Pick a file type, Original, Opus, AAC or MP3,
+  and then a bitrate; the size follows as you tap, and Original says what the file
+  is, such as "FLAC 16/44.1 · 950 kbps · 24.4 MB". It is the same card for one
+  download (hold a song that streams, then the dropdown on "Download to this
+  phone"), for everything a device keeps, and for streaming, with one choice for
+  Wi-Fi and one for mobile data.
+- **One default format for the household**, set on the Companion: Settings →
+  Soulseek → Downloads. It is Opus 192 until you choose, reaches every device at its
+  next sync, and is marked on every card.
+- **MP3 as a smaller copy**, at 192, 256 or 320 kbps. As with the others, it is
+  only ever made from a lossless file.
 - **Pin what you use to the menu** (Companion). Metadata, Sound, Updates and
   Diagnostics each have a "Pin to menu" button. Right-click a pin to take it out.
 - **Search is not empty before you search** (Companion): your last searches, new
@@ -355,35 +363,32 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   the Mac listens on a fixed port (48945) with a port-forward hint, the
   phone links to the server first, and slow paths stream smaller copies.
 
-- **Two streaming qualities: Original and Optimised** (phone and Companion).
-  Original is the file as it is. Optimised is Opus 192: far smaller than
-  lossless, and close to it by ear. The computer and the Android phone convert
-  while they send, so a song starts without waiting for its copy. Where Opus
-  can't be made or played (an iPhone, an older version on the other device),
-  Optimised is AAC 256. On Wi-Fi songs stream as Original; on metered
-  networks as Optimised, unless **Stream originals on metered networks** is
-  on. Now playing's quality button lets you pick; the pick holds for the
-  songs that follow, until you move between Wi-Fi and mobile data. On the
-  Companion the music goes on in the old quality until the new one is ready,
-  and the next song comes in the new one too. This replaces the list of
-  formats on both devices.
+- **Songs stream as the original or as a smaller copy** (phone and Companion).
+  A smaller copy is the default format unless you pick another. Opus is converted
+  while it is sent, so a song starts without waiting for its copy; AAC and MP3 are
+  made whole first. Where Opus can't be made or played (an iPhone, an older version
+  on the other device), AAC 256 takes its place. Out of the box, songs stream as
+  the original on Wi-Fi and smaller on mobile data. Now playing's quality button
+  lets you pick; the pick holds for the songs that follow, until you move between
+  Wi-Fi and mobile data. On the Companion the music goes on in the old quality
+  until the new one is ready, and the next song comes in the new one too.
 - **You can see how a streamed song is doing** (phone and Companion). While
-  its Optimised copy is made, colour fills the quality button; its name
+  its smaller copy is made, colour fills the quality button; its name
   changes to "Opus 192" when the copy is made. Then a light fills it by how
   much of the start has arrived. A light passes over the button while the
   device is reached. The seek bar's lighter part is what has arrived. Words
   come only for trouble, or once a wait passes five seconds. When the
-  original is too much for the connection, one tap switches to Optimised.
+  original is too much for the connection, one tap switches to the smaller one.
   The quality menu shows on top what plays, and what it is waiting for.
   The Companion's quality button names the file itself, "FLAC 24/96" or
   "Opus 192", instead of an HQ icon.
 - **The quality of a song playing on the computer, from the phone.** The
-  quality button now works there too: Original or Optimised for songs streamed
+  quality button now works there too: any type and bitrate for songs streamed
   from the phone, or another copy of the song. It plays on while the other one
   is fetched. Needs this version on both. *(Untested on devices.)*
 - **The quality and Plays on menus are low, with the choices side by side**
-  (phone and Companion): Auto, Original and Optimised, each with an icon and
-  its size, and under them the devices that have the song. Auto is what "Let
+  (phone and Companion): Auto and the file types, and under them the devices that
+  have the song. Auto is what "Let
   the app choose" was, and says what it uses now.
   *(Untested on devices.)*
 - **Plays on shows the device** (phone and Companion): a phone or a computer,
@@ -394,7 +399,7 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   their direct addresses inside the encrypted link and try them before the
   relay; the Companion asks your router to open its port (UPnP, PCP or
   NAT-PMP) and says whether it did. Addresses are never published. When
-  only the relay connects, songs stream at *Optimised* quality
+  only the relay connects, songs stream as the smaller copy
   and a notification says so, once. The connection says plainly how it got
   there: "Reached Studio Mac directly at its home address", or "Through the
   relay" with why and each end's NAT and IPv4/IPv6, in Settings and on the

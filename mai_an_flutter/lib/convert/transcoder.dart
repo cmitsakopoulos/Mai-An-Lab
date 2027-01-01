@@ -297,7 +297,7 @@ class TranscodeCapabilities {
   /// Non-transcoding profiles ([FormatProfile.original], [FormatProfile.hiRes])
   /// return `false` because they pass through untouched.
   bool canEncodeLocally(FormatProfile profile) {
-    if (!profile.transcodes || profile.isOpus) return false;
+    if (!profile.transcodes || profile.byComputer) return false;
     if (profile == FormatProfile.cd) return supportsFlacEncode;
     if (profile == FormatProfile.aacVbr) return supportsAacVbr;
     final kbps = profile.bitrateKbps;

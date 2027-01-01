@@ -18,6 +18,8 @@ import {
   chosenOutput, setOutput, onMacChange, onServer, SERVER_NO_PLAY, stopMac,
   macCopy, macReplan, macRoute, macRouteBack, macFork, canPlay as browserPlays,
 } from '/js/macplayer.js';
+import {formatCard} from '/js/format_card.js';
+import {DEFAULT_FORMAT} from '/js/formats.js';
 
 let npBase = 0, npAt = 0, npScrub = false, npWant = null, npArt;
 // While playback moves between devices, neither side has it for a moment:
@@ -116,7 +118,7 @@ export function renderMini(s) {
     // While the copy is made the original's name stays, as on the phone.
     // Once it is made and on its way it is the copy's.
     into = stage === 'starting' && n.stream.into, small = (!!n.optimised || !!into) && !making, file = fileSays(n),
-    qWord = small ? 'OPTIMISED' : n.optimised || streamed(n) ? 'ORIGINAL' : 'QUALITY',
+    qWord = small ? 'SMALLER' : n.optimised || streamed(n) ? 'ORIGINAL' : 'QUALITY',
     qType = (small ? into || n.label : file) || 'Choose';
   const qb = $('miniQual');
   qb.hidden = !canQ;
@@ -249,13 +251,15 @@ async function openQuality(b, n) {
   openMenu(b, [
     {head: 'Playing now', label: qualitySays(n), sub: howSays(n), live: true},
     ...(quality ? [
-      {title: 'Streaming quality', tiles: [
-        {label: 'Auto', sub: quality.auto ? 'Now ' + quality.auto : null, icon: 'auto', on: ticked && !quality.yours, run: () => stream(null)},
-        ...quality.picks.map(e => ({
-          label: e.title, sub: e.detail, icon: e.value === 'original' ? 'eq' : 'bolt',
-          on: e.chosen && quality.yours, run: () => stream(e.value, e.title),
-        })),
-      ]},
+      {el: formatCard({
+        label: 'Streaming quality', offers: quality.picks.map(e => e.value),
+        value: quality.yours ? (quality.picks.find(e => e.chosen) || {}).value : null,
+        usual: (quality.picks.find(e => e.default) || {}).value,
+        details: Object.fromEntries(quality.picks.map(e => [e.value, e.detail])),
+        auto: {label: 'Auto', say: quality.auto ? 'Now ' + quality.auto : ''},
+        wait: 700,
+        onPick: v => stream(v, (quality.picks.find(e => e.value === v) || {}).title),
+      })},
       {note: ticked && quality.yours ? 'For the next songs too, until the network changes.' : quality.setting + '.'},
     ] : []),
     ...(others ? [
@@ -274,30 +278,30 @@ const streamed = n => !!n.stream || n.from === 'phone' || n.from === 'computer';
 /// What the song's own file is: "FLAC 24/96", or "FLAC" when no more is known.
 const fileSays = n => (n.stream && n.stream.file) || (n.optimised ? '' : n.label) || (n.format && !n.optimised ? String(n.format).toUpperCase() : '');
 
-/// What plays, in a few words: "Optimised · Opus 192", "Original · FLAC".
+/// What plays, in a few words: "Opus 192", "Original · FLAC".
 function qualitySays(n) {
   const what = (n.optimised && n.label) || fileSays(n);
-  if (n.optimised) return 'Optimised' + (what ? ' · ' + what : '');
+  if (n.optimised) return what || 'A smaller copy';
   return (streamed(n) ? 'Original' + (what ? ' · ' : '') : '') + what || 'This song';
 }
 
-/// Switches what's streamed to Optimised, offered when the original is too
+/// Switches what's streamed to the household's smaller copy, offered when the original is too
 /// much for the connection.
-async function streamOptimised(b) {
-  const n = app.NP;
+async function streamSmaller(b) {
+  const n = app.NP, quality = ((app.S && app.S.shared) || {}).smaller_format || DEFAULT_FORMAT;
   if (!n) return;
   b.disabled = true;
   try {
-    if (n.mac) { if ((await post('/api/play/quality', {quality: 'opus_192k'}))._ok) await macReplan(); }
-    else await rpcCall('player.quality', {quality: 'opus_192k'}, {timeoutMs: 60000});
+    if (n.mac) { if ((await post('/api/play/quality', {quality}))._ok) await macReplan(); }
+    else await rpcCall('player.quality', {quality}, {timeoutMs: 60000});
   } catch (e) { notify(e.message || String(e), {kind: 'problem'}); } finally { b.disabled = false; }
 }
 
 /// The quality button while a streamed song gets ready: colour fills it
-/// while its Optimised copy is made and stays around the middle, as how far
+/// while its smaller copy is made and stays around the middle, as how far
 /// the copy is isn't known. While the song is on its way a light fills it
 /// from the left, by how much came. Any other wait is a light passing over. When
-/// the same song turns from Original into Optimised, or back ([word]), one
+/// the same song turns from the original into a smaller copy, or back ([word]), one
 /// sweep brings the new name. The words are in the menu.
 function paintMaking(qb, n, making, waits, word) {
   const was = qb._shown;
@@ -911,7 +915,7 @@ export function initPlayer() {
     openMenu(b, [{head: 'Plays on', sub: live ? howSays(n) : '', live}, {tiles: outputItems(), title: 'Plays on'}]);
   });
   toggle($('miniQual'), b => app.NP && openQuality(b, app.NP));
-  $('miniGo').addEventListener('click', e => streamOptimised(e.currentTarget));
+  $('miniGo').addEventListener('click', e => streamSmaller(e.currentTarget));
   $('miniPlay').addEventListener('click', () => {
     if (!app.NP) return;
     npBase = npPos(); npAt = performance.now();

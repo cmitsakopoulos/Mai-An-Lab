@@ -286,7 +286,7 @@ void main() {
     );
     expect(mac.streamFirst, 'server');
     final q0 = mac.streamQuality;
-    expect(q0.originalsMetered, isFalse);
+    expect(q0.onMetered, isNull);
     expect(mac.streamPreferred, isNull, reason: 'no server paired yet');
     await mac.peers.add('127.0.0.1:${server.port}', server.pin);
     await mac.peers.syncAll();
@@ -312,7 +312,7 @@ void main() {
     );
     expect(mac.streamPreferred, isNull);
     final q = mac.streamQuality;
-    expect((q.originalsMetered, q.pick), (true, null));
+    expect((q.onMetered, q.pick), (FormatProfile.original, null));
 
     // The page player's pick (5.3): kept, said in its list; the setting's
     // own quality, or null, goes back to it.
@@ -320,19 +320,22 @@ void main() {
       'quality': 'aac_256k',
     });
     expect((p1, m1['yours']), (200, true));
-    expect(mac.streamQuality.pick, StreamQuality.optimised);
+    expect(mac.streamQuality.pick, FormatProfile.aac256);
     final ticked = [
       for (final e in m1['picks'] as List)
         if ((e as Map)['chosen'] == true) e['title'],
     ];
-    expect(ticked, ['Optimised']);
+    // What a phone makes, as far as is known.
+    expect(ticked, ['Opus 192']);
     final (p2, m2) = await postUi(macUi.port, '/api/play/quality', {
       'quality': 'original',
     });
     // Also what the setting gives here: it was picked.
     expect((p2, m2['yours'], m2['auto']), (200, true, 'Original'));
-    await postUi(macUi.port, '/api/play/quality', {'quality': 'flac_16'});
-    expect(mac.streamQuality.pick, StreamQuality.optimised);
+    final (p5, _) = await postUi(macUi.port, '/api/play/quality', {
+      'quality': 'flac_16',
+    });
+    expect((p5, mac.streamQuality.pick), (400, FormatProfile.original));
     final (p3, _) = await postUi(macUi.port, '/api/play/quality', {
       'quality': null,
     });

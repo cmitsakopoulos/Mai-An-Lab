@@ -20,7 +20,10 @@ enum Quality {
   opus256(FormatProfile.opus256),
   opus192(FormatProfile.opus192),
   opus160(FormatProfile.opus160),
-  aac192(FormatProfile.aac192);
+  aac192(FormatProfile.aac192),
+  mp3At320(FormatProfile.mp3At320),
+  mp3At256(FormatProfile.mp3At256),
+  mp3At192(FormatProfile.mp3At192);
 
   const Quality(this.profile);
 
@@ -30,7 +33,7 @@ enum Quality {
   /// Canonical wire key (`original`, `flac_16`, `aac_vbr_max`, `aac_320k`…).
   String get wire => profile.wire;
 
-  /// Output file extension when transcoding (`flac` or `m4a`), or `null` for
+  /// Output file extension when transcoding (`flac`, `m4a` or `mp3`), or `null` for
   /// [original].
   String? get extension => profile.extension;
 
@@ -44,6 +47,9 @@ enum Quality {
     FormatProfile.opus192 => opus192,
     FormatProfile.opus160 => opus160,
     FormatProfile.aac192 => aac192,
+    FormatProfile.mp3At320 => mp3At320,
+    FormatProfile.mp3At256 => mp3At256,
+    FormatProfile.mp3At192 => mp3At192,
     FormatProfile.aacVbr => aacVbrMax,
   };
 
@@ -120,6 +126,7 @@ class Ffmpeg {
     this.hasAacAt, {
     this.nice,
     this.hasOpus = true,
+    this.hasMp3 = true,
   });
 
   /// Construct an [Ffmpeg] bound to explicit executable paths and capabilities
@@ -129,6 +136,7 @@ class Ffmpeg {
     this.probe,
     this.hasAacAt = false,
     this.hasOpus = true,
+    this.hasMp3 = true,
   }) : nice = null;
 
   final String path;
@@ -138,8 +146,11 @@ class Ffmpeg {
   /// It makes Opus (`libopus`): nearly every build does.
   final bool hasOpus;
 
+  /// It makes MP3 (`libmp3lame`), as nearly every build does too.
+  final bool hasMp3;
+
   /// Whether this ffmpeg can make [f].
-  bool makes(FormatProfile f) => !f.isOpus || hasOpus;
+  bool makes(FormatProfile f) => f.isOpus ? hasOpus : !f.isMp3 || hasMp3;
 
   /// The `nice` this runs under (see [background]), or null.
   final String? nice;
@@ -155,6 +166,7 @@ class Ffmpeg {
             hasAacAt,
             nice: n,
             hasOpus: hasOpus,
+            hasMp3: hasMp3,
           ),
           null => this,
         };
@@ -205,13 +217,14 @@ class Ffmpeg {
   static Future<Ffmpeg?> find() async {
     final p = which('ffmpeg');
     if (p == null) return null;
-    var aacAt = false, opus = false;
+    var aacAt = false, opus = false, mp3 = false;
     try {
       final r = await Process.run(p, ['-hide_banner', '-encoders']);
       aacAt = '${r.stdout}'.contains('aac_at');
       opus = '${r.stdout}'.contains('libopus');
+      mp3 = '${r.stdout}'.contains('libmp3lame');
     } catch (_) {}
-    return Ffmpeg._(p, which('ffprobe'), aacAt, hasOpus: opus);
+    return Ffmpeg._(p, which('ffprobe'), aacAt, hasOpus: opus, hasMp3: mp3);
   }
 
   /// dsp.py's decode: mono s16le at [kDspSampleRate], skipping 15 s and
@@ -382,7 +395,9 @@ class Ffmpeg {
       throw StateError('ffmpeg source not found: $src');
     }
     if (!makes(profile)) {
-      throw StateError("This computer's ffmpeg doesn't make Opus");
+      throw StateError(
+        "This computer's ffmpeg doesn't make ${profile.family.label}",
+      );
     }
     final srcProbe = await probeAudio(src);
     final ext = profile.extension ?? 'm4a';
@@ -506,8 +521,8 @@ void _verifyOutput({
         '${outProbe.sampleRate ?? '?'}Hz',
       );
     }
-  } else if (profile.extension == 'm4a') {
-    final codec = profile.isOpus ? 'opus' : 'aac';
+  } else if (profile.isLossy) {
+    final codec = profile.codec!.toLowerCase();
     if (outProbe.codec != codec) {
       throw StateError(
         'ffmpeg output verification failed: expected $codec, '

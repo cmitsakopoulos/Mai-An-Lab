@@ -440,11 +440,12 @@ void main() {
                 title: StreamQuality.words(f),
                 detail: null,
                 chosen: f == (picked ?? StreamQuality.optimised),
+                usual: f == StreamQuality.optimised,
               ),
           ],
           yours: picked != StreamQuality.optimised,
-          auto: 'Optimised',
-          setting: 'Optimised',
+          auto: 'Opus 192',
+          setting: 'Opus 192',
         ))
         ..pickQuality = (f) async => picked = f;
       final q =

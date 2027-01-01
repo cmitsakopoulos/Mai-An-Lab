@@ -8,6 +8,7 @@
 /// it streams, vibration, light or dark) is not here.
 library;
 
+import 'formats.dart' show FormatProfile;
 import 'src/catalogue.dart';
 import 'src/friends/cells.dart';
 
@@ -20,7 +21,15 @@ enum SharedSetting {
   librarySort('library_sort', 'date', {'date', 'artist', 'album', 'track'}),
 
   /// The quality a download asks for; `''` asks every time.
-  defaultQuality('default_quality', '', {'', 'mp3', 'cd', 'hires'});
+  defaultQuality('default_quality', '', {'', 'mp3', 'cd', 'hires'}),
+
+  /// What a smaller copy is, for downloads and streaming, where nobody
+  /// picks another: the wire of one of [FormatProfile.smallerFormats].
+  smallerFormat('smaller_format', 'opus_192k', {
+    ...['opus_160k', 'opus_192k', 'opus_256k'],
+    ...['aac_192k', 'aac_256k', 'aac_320k'],
+    ...['mp3_192k', 'mp3_256k', 'mp3_320k'],
+  });
 
   const SharedSetting(this.key, this.initial, [this.choices]);
 

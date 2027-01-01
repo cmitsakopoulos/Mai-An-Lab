@@ -8,6 +8,19 @@ library;
 
 import 'search_result.dart';
 
+/// The file types a quality is chosen by (5.3): first the type, then, where
+/// there are several, the bitrate.
+enum FormatFamily {
+  original('Original'),
+  cd('CD'),
+  opus('Opus'),
+  aac('AAC'),
+  mp3('MP3');
+
+  const FormatFamily(this.label);
+  final String label;
+}
+
 /// Every audio format profile Mai-An names across download tiers, host
 /// conversions, transfers and per-device storage rules.
 enum FormatProfile {
@@ -107,7 +120,7 @@ enum FormatProfile {
   ),
 
   /// Opus 192 kbps: what a smaller copy is unless another is chosen, and
-  /// "Optimised" when streaming (5.3). Hard to tell from the original.
+  /// The default for a smaller copy (5.3). Hard to tell from the original.
   opus192(
     wire: 'opus_192k',
     label: 'Opus 192',
@@ -151,6 +164,54 @@ enum FormatProfile {
     subtitle: 'AAC 192 kbps',
     extension: 'm4a',
     mimeType: 'audio/mp4',
+    isLossy: true,
+    transcodes: true,
+    bitrateKbps: 192,
+    maxSampleRate: 48000,
+  ),
+
+  /// MP3 320 kbps: what plays everywhere, for the same sound at more bytes.
+  mp3At320(
+    wire: 'mp3_320k',
+    label: 'MP3 320',
+    shortLabel: 'MP3 320',
+    tierLabel: 'MP3 320',
+    transferLabel: 'MP3 320',
+    subtitle: 'MP3 320 kbps',
+    extension: 'mp3',
+    mimeType: 'audio/mpeg',
+    isLossy: true,
+    transcodes: true,
+    bitrateKbps: 320,
+    maxSampleRate: 48000,
+  ),
+
+  /// MP3 256 kbps: what plays everywhere, for the same sound at more bytes.
+  mp3At256(
+    wire: 'mp3_256k',
+    label: 'MP3 256',
+    shortLabel: 'MP3 256',
+    tierLabel: 'MP3 256',
+    transferLabel: 'MP3 256',
+    subtitle: 'MP3 256 kbps',
+    extension: 'mp3',
+    mimeType: 'audio/mpeg',
+    isLossy: true,
+    transcodes: true,
+    bitrateKbps: 256,
+    maxSampleRate: 48000,
+  ),
+
+  /// MP3 192 kbps: what plays everywhere, for the same sound at more bytes.
+  mp3At192(
+    wire: 'mp3_192k',
+    label: 'MP3 192',
+    shortLabel: 'MP3 192',
+    tierLabel: 'MP3 192',
+    transferLabel: 'MP3 192',
+    subtitle: 'MP3 192 kbps',
+    extension: 'mp3',
+    mimeType: 'audio/mpeg',
     isLossy: true,
     transcodes: true,
     bitrateKbps: 192,
@@ -218,8 +279,8 @@ enum FormatProfile {
   /// Default explanatory subtitle (`16-bit FLAC`, `MP3 / AAC 320 kbps`…).
   final String subtitle;
 
-  /// Output file extension without dot when [transcodes] is true (`flac` or
-  /// `m4a`), or `null` when the source file is kept as-is.
+  /// Output file extension without dot when [transcodes] is true (`flac`,
+  /// `m4a` or `mp3`), or `null` when the source file is kept as-is.
   final String? extension;
 
   /// Output MIME type when [transcodes] is true, or `null` when source-bound.
@@ -262,6 +323,90 @@ enum FormatProfile {
     _ => false,
   };
 
+  /// MP3, which a phone's own converter doesn't make.
+  bool get isMp3 => switch (this) {
+    mp3At320 || mp3At256 || mp3At192 => true,
+    _ => false,
+  };
+
+  /// Only a computer makes it: a phone has no encoder for it.
+  bool get byComputer => isOpus || isMp3;
+
+  /// The file type it is chosen by.
+  FormatFamily get family => isOpus
+      ? FormatFamily.opus
+      : isMp3
+      ? FormatFamily.mp3
+      : this == cd
+      ? FormatFamily.cd
+      : isLossy
+      ? FormatFamily.aac
+      : FormatFamily.original;
+
+  /// The codec of the files it makes, as the catalogue names it; null for
+  /// one that makes none.
+  String? get codec => switch (family) {
+    FormatFamily.original => null,
+    FormatFamily.cd => 'FLAC',
+    FormatFamily.opus => 'OPUS',
+    FormatFamily.aac => 'AAC',
+    FormatFamily.mp3 => 'MP3',
+  };
+
+  /// What a smaller copy can be, by type and then bitrate: what the
+  /// household's default is one of ([smaller]).
+  static const List<FormatProfile> smallerFormats = [
+    opus160,
+    opus192,
+    opus256,
+    aac192,
+    aac256,
+    high,
+    mp3At192,
+    mp3At256,
+    mp3At320,
+  ];
+
+  /// The household's default for a smaller copy from what is stored of it:
+  /// [suggested] while nobody chose. An iPhone plays no Opus, and takes the
+  /// AAC that sounds about the same.
+  static FormatProfile smaller(Object? stored, {bool iphone = false}) {
+    final f = tryParse(stored);
+    if (f == null || !smallerFormats.contains(f)) {
+      return suggested(iphone: iphone);
+    }
+    if (!iphone) return f;
+    return switch (f) {
+      opus160 => aac192,
+      opus192 => aac256,
+      opus256 => high,
+      _ => f,
+    };
+  }
+
+  /// What choosing type [to] gives when this one was chosen: [usual] when it
+  /// is of that type, else the nearest bitrate there is.
+  FormatProfile inFamily(
+    FormatFamily to, {
+    FormatProfile? usual,
+    Iterable<FormatProfile> among = smallerFormats,
+  }) {
+    if (to == FormatFamily.original) return original;
+    if (to == FormatFamily.cd) return cd;
+    if (usual != null && usual.family == to && among.contains(usual)) {
+      return usual;
+    }
+    final near = bitrateKbps ?? 256;
+    return among
+        .where((f) => f.family == to)
+        .reduce(
+          (a, b) =>
+              (b.bitrateKbps! - near).abs() < (a.bitrateKbps! - near).abs()
+              ? b
+              : a,
+        );
+  }
+
   /// Whether this profile is one of the three download tiers.
   bool get isDownloadTier => tierKey != null;
 
@@ -294,6 +439,9 @@ enum FormatProfile {
     high,
     aac256,
     aac192,
+    mp3At320,
+    mp3At256,
+    mp3At192,
   ];
 
   /// [deviceFormats] for a device; an iPhone plays no Opus.
@@ -336,6 +484,9 @@ enum FormatProfile {
     'opus_256k': 'Opus 256',
     'opus_192k': 'Opus 192',
     'opus_160k': 'Opus 160',
+    'mp3_320k': 'MP3 320',
+    'mp3_256k': 'MP3 256',
+    'mp3_192k': 'MP3 192',
   };
 
   /// Parse a wire key, download tier key, or common alias. Returns `null`
@@ -354,6 +505,9 @@ enum FormatProfile {
       'opus_256k' => opus256,
       'opus_192k' => opus192,
       'opus_160k' => opus160,
+      'mp3_320k' => mp3At320,
+      'mp3_256k' => mp3At256,
+      'mp3_192k' => mp3At192,
       'aac_192k' => aac192,
       'aac_vbr_max' || 'aac_vbr' => aacVbr,
       _ => null,
@@ -493,8 +647,14 @@ enum FormatProfile {
         ...const ['-frame_duration', '20', '-ar', '48000', '-ac', '2'],
       ];
     }
-    final encoder = hasAacAt ? 'aac_at' : 'aac';
     final cap = maxSampleRate;
+    if (isMp3) {
+      return [
+        ...['-c:a', 'libmp3lame', '-b:a', '${bitrateKbps}k', '-ac', '2'],
+        if (cap != null && (sourceSampleRate ?? 0) > cap) ...['-ar', '$cap'],
+      ];
+    }
+    final encoder = hasAacAt ? 'aac_at' : 'aac';
     return [
       '-c:a',
       encoder,
@@ -516,14 +676,17 @@ enum FormatProfile {
     ];
   }
 
-  /// Muxer/container flags for ffmpeg (MP4 `+faststart` for M4A; empty for
-  /// FLAC or non-transcoding profiles).
+  /// Muxer/container flags for ffmpeg (MP4 `+faststart` for M4A, the tag
+  /// version for MP3; empty for FLAC or non-transcoding profiles).
   List<String> ffmpegContainerArgs() => extension == 'm4a'
       ? [
           // By its name ffmpeg makes an M4A for iPods, which takes no Opus.
           if (isOpus) ...const ['-f', 'mp4'],
           ...const ['-movflags', '+faststart'],
         ]
+      // The tags older players and car stereos read.
+      : isMp3
+      ? const ['-id3v2_version', '3']
       : const [];
 
   /// Complete ffmpeg argument list to convert [src] into [out].
@@ -660,7 +823,8 @@ class ConversionPlan {
       '${reason != null ? ', reason: $reason' : ''})';
 }
 
-const _phoneNoOpusReason = 'Kept as it is: a computer makes the Opus copy';
+const _phoneMakesNoneReason =
+    'Kept as it is: a computer makes the smaller copy';
 
 const _phoneNoFlacResamplerReason =
     'Kept lossless as-is: this phone has no FLAC resampler';
@@ -671,11 +835,14 @@ int _formatCeilingRank(FormatProfile p) => switch (p) {
   FormatProfile.cd => 80,
   FormatProfile.aacVbr => 75,
   FormatProfile.high => 70,
+  FormatProfile.mp3At320 => 68,
   FormatProfile.opus256 => 65,
   FormatProfile.aac256 => 60,
   FormatProfile.opus192 => 58,
+  FormatProfile.mp3At256 => 56,
   FormatProfile.aac192 => 50,
   FormatProfile.opus160 => 48,
+  FormatProfile.mp3At192 => 46,
 };
 
 /// Resolve the effective download target from a device's "Keep files here as"
@@ -739,11 +906,11 @@ ConversionPlan planTransferConversion({
     return ConversionPlan(target: targetFormat, site: ConversionSite.receiver);
   }
   if (receiverIsPhone) {
-    if (targetFormat.isOpus) {
+    if (targetFormat.byComputer) {
       return ConversionPlan(
         target: targetFormat,
         site: ConversionSite.none,
-        reason: _phoneNoOpusReason,
+        reason: _phoneMakesNoneReason,
       );
     }
     if (targetFormat.isLossy) {
@@ -799,11 +966,11 @@ ConversionPlan planLocalDownloadConversion({
   }
   if (isPhone) {
     // It waits for a computer to hold it, which then makes the copy.
-    if (target.isOpus) {
+    if (target.byComputer) {
       return ConversionPlan(
         target: target,
         site: ConversionSite.none,
-        reason: _phoneNoOpusReason,
+        reason: _phoneMakesNoneReason,
       );
     }
     if (target.isLossy) {

@@ -142,14 +142,19 @@ class SongStreamer extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Stream quality (5.3): the switch and the player's pick. It replaces On slow connections (`stream_slow`), read once
-  /// for the switch.
-  StreamQuality get quality => StreamQuality.read(_pref);
+  /// Stream quality (5.3): the one chosen for Wi-Fi and for mobile data,
+  /// the household's default, and the player's pick.
+  StreamQuality get quality =>
+      StreamQuality.read(_pref, iphone: Platform.isIOS);
 
-  /// Switch: Stream originals on metered networks. Changing the setting
-  /// clears the player's pick.
-  Future<void> setOriginalsMetered(bool on) async {
-    await _savePref(StreamQuality.originalsPref, '$on');
+  /// What songs stream in on Wi-Fi, or on mobile data ([metered]). There the
+  /// household's default is followed when it is what was picked. Changing
+  /// the setting clears the player's pick.
+  Future<void> setFormat(FormatProfile f, {required bool metered}) async {
+    await _savePref(
+      metered ? StreamQuality.meteredPref : StreamQuality.unmeteredPref,
+      metered && f == quality.smaller ? StreamQuality.follows : f.wire,
+    );
     await _savePref(StreamQuality.pickPref, '');
     notifyListeners();
   }
@@ -162,7 +167,7 @@ class SongStreamer extends ChangeNotifier {
   /// Set by main.
   void Function(String message)? onPickCleared;
 
-  /// Says songs stream at Optimised because only the relay connects (an
+  /// Says songs stream smaller because only the relay connects (an
   /// OS notification), once each time the path falls back to it. Set by
   /// main.
   void Function(String message)? onRelayOnly;
@@ -184,9 +189,9 @@ class SongStreamer extends ChangeNotifier {
     if (quality.setting(metered: n.metered) != null) return;
     _relaySaid = true;
     onRelayOnly?.call(
-      'Only the relay reaches the computer now, so songs stream at '
-      'Optimised quality. They go back to your setting once a direct '
-      'connection forms.',
+      'Only the relay reaches the computer now, so songs stream as '
+      '${p.label}. They go back to your setting once a direct connection '
+      'forms.',
     );
   }
 
@@ -196,12 +201,8 @@ class SongStreamer extends ChangeNotifier {
       network?.call() ?? (relayed: false, metered: false);
 
   /// What the setting alone gives here now: null for originals.
-  FormatProfile? get settingNow {
-    final q = quality;
-    return StreamQuality(
-      originalsMetered: q.originalsMetered,
-    ).capFor(relayed: _net.relayed, metered: _net.metered);
-  }
+  FormatProfile? get settingNow =>
+      quality.settings.capFor(relayed: _net.relayed, metered: _net.metered);
 
   /// The quality songs stream at here now: the player's pick, else
   /// [settingNow]. Null: originals.
@@ -210,7 +211,7 @@ class SongStreamer extends ChangeNotifier {
     return quality.capFor(relayed: n.relayed, metered: n.metered);
   }
 
-  /// The player's quality list (5.3): Original and Optimised, the one in
+  /// The player's quality list (5.3): the original and smaller copies, the one in
   /// use ticked, each with what it is for the song [uid]; the pick, when
   /// there is one, says so. While a copy is pinned for this play, none is
   /// ticked: the pinned copy plays as it is.
@@ -219,7 +220,7 @@ class SongStreamer extends ChangeNotifier {
     FormatProfile? sends;
     for (final d in devices()) {
       if (d.connected && (from == null || d.uid == from.device)) {
-        sends ??= d.optimised;
+        sends ??= d.makes;
       }
     }
     return quality.menu(
@@ -227,7 +228,11 @@ class SongStreamer extends ChangeNotifier {
       metered: _net.metered,
       pinned: uid != null && pinned(uid) != null,
       copy: from == null || from.here ? null : from,
-      sends: sends ?? StreamQuality.optimised,
+      offers: [
+        for (final f in FormatProfile.smallerFormats)
+          if (!Platform.isIOS || !f.isOpus) f,
+      ],
+      sends: sends,
     );
   }
 
@@ -523,9 +528,9 @@ class SongStreamer extends ChangeNotifier {
     }
     final devs = _reach(fill: true);
     final p = planFill(all, devices: devs, target: format);
-    // This phone makes no Opus file itself: a computer does, or the song
-    // waits for one that can, rather than come many times as large.
-    if (format.isOpus && p.variant == null && copyAbove(p.copy!, format)) {
+    // This phone makes no Opus or MP3 file itself: a computer does, or the
+    // song waits for one that can, rather than come many times as large.
+    if (format.byComputer && p.variant == null && copyAbove(p.copy!, format)) {
       throw StreamNotNow(
         '${p.copy!.deviceName} can\'t make the ${format.shortLabel} copy now',
       );
@@ -533,7 +538,7 @@ class SongStreamer extends ChangeNotifier {
     try {
       return await _fillWith(uid, p, format);
     } on StreamFailed catch (e) {
-      if (p.variant == null || format.isOpus || StreamNotNow.by(e)) rethrow;
+      if (p.variant == null || format.byComputer || StreamNotNow.by(e)) rethrow;
       // The device couldn't make the smaller copy: the file as it is, made
       // smaller here when it is kept.
       debugPrint('Fill: converted copy failed, the original: $e');
@@ -785,7 +790,7 @@ class SongStreamer extends ChangeNotifier {
   }
 
   /// The first part of [copy] is on the way, [got] of [of] bytes here. For
-  /// the song being opened: its Optimised copy is made then, and what is
+  /// the song being opened: its smaller copy is made then, and what is
   /// left of the wait is the connection's.
   void arrives(SongCopy copy, int got, int of) {
     final o = _opening, p = o == null ? null : _plans[o.uid]?.copy;
@@ -889,12 +894,12 @@ class SongStreamer extends ChangeNotifier {
         else if (ch.chosen &&
             _converted.containsKey(uid) &&
             pinned(uid) == null)
-          // Playing as the Optimised copy: ticked, saying so. The file as
+          // Playing as a smaller copy: ticked, saying so. The file as
           // it is comes from Original above (5.3: one way there).
           CopyChoice(
             ch.copy,
             ch.title,
-            '${ch.detail}\nPlaying as ${StreamQuality.words(StreamQuality.optimised)}',
+            '${ch.detail}\nPlaying as ${_converted[uid]}',
             true,
             ch.why,
           )
@@ -1073,10 +1078,10 @@ class SongStreamer extends ChangeNotifier {
         }
         if (as == null || StreamSmaller.by(e)) rethrow;
         asked.add(as);
-        debugPrint('Optimised as $as failed: $e');
+        debugPrint('The copy as $as failed: $e');
         cache.busy.remove(key);
-        // A computer without Opus makes AAC instead; one that can make
-        // neither sends the file as it is, which may pause on this link
+        // A computer without that encoder makes another copy; one that can
+        // make none sends the file as it is, which may pause on this link
         // (5.3 R7).
         var next = (await prepare(uid)).plan;
         if (next.localPath == null &&

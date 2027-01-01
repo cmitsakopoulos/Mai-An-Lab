@@ -1368,7 +1368,7 @@ void main() {
           // Home, an unmetered direct path: the original.
           expect(asked(null), isNull);
           expect(asked(wifi), isNull);
-          // Metered, or only the relay: Optimised.
+          // Metered, or only the relay: a smaller copy.
           expect(asked(data), 'opus_192k');
           expect(asked(relay), 'opus_192k');
           prefs[StreamQuality.originalsPref] = 'true';
@@ -1376,7 +1376,14 @@ void main() {
           expect(asked(relay), 'opus_192k');
           // The player's pick, wherever the phone is.
           prefs[StreamQuality.pickPref] = 'aac_192k';
-          expect(asked(null), 'opus_192k');
+          expect(asked(null), 'aac_192k');
+          // The household's default, as the setting for data follows it.
+          prefs
+            ..remove(StreamQuality.pickPref)
+            ..remove(StreamQuality.originalsPref)
+            ..[StreamQuality.smallerPref] = 'mp3_256k';
+          expect(asked(data), 'mp3_256k');
+          expect(asked(wifi), isNull);
           m.stop();
           async.flushTimers();
         });

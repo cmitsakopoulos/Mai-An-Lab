@@ -2666,7 +2666,7 @@ void main() {
       ];
       expect(ticked(c), ['Original']);
 
-      // Optimised: kept for the songs that follow, and done by the page.
+      // Smaller: kept for the songs that follow, and done by the page.
       expect(
         (await ask({'op': 'quality', 'quality': 'opus_192k'})).status,
         200,
@@ -2678,7 +2678,7 @@ void main() {
       state = await call('GET', '/api/v1/player', token: token);
       expect(state.json['choices'], {'yours': true});
       c = await choices();
-      expect(ticked(c), ['Optimised']);
+      expect(ticked(c), ['Opus 192']);
       expect((await ask({'op': 'quality', 'quality': 'opus_96k'})).status, 400);
       expect(got, hasLength(1));
       expect((await ask({'op': 'quality', 'quality': null})).status, 200);

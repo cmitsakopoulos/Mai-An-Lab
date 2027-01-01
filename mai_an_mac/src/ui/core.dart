@@ -416,6 +416,7 @@ function populateMenu(pop, items, isSub = false) {
     if (it.note) { pop.append(el('div', {class: 'note'}, it.note)); continue; }
     if (it.head) { pop.append(el('div', {class: 'head'}, el('small', {}, it.head), it.label ? el('b', {}, it.label) : null, it.sub || it.live ? el('span', {class: it.live ? 'live' : null}, it.sub || '') : null)); continue; }
     if (it.tiles) { pop.append(tileRow(it)); continue; }
+    if (it.el) { pop.append(it.el); continue; }
     if (it.children) {
       const chev = icon('chev');
       chev.classList.add('sub-chev');

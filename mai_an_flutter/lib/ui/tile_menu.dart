@@ -7,9 +7,16 @@ import 'tokens.dart';
 /// Choices side by side in a [showTileMenu], under [title] when it has one.
 /// [compact]: the icon beside the words instead of over them.
 class TileGroup {
-  const TileGroup(this.tiles, {this.title, this.note, this.compact = false});
+  const TileGroup(this.tiles, {this.title, this.note, this.compact = false})
+    : child = null;
+
+  /// One thing in place of tiles; what it does, it does with the menu open.
+  const TileGroup.of(Widget this.child, {this.title, this.note})
+    : tiles = const [],
+      compact = false;
 
   final List<ChoiceEntry> tiles;
+  final Widget? child;
   final String? title;
 
   /// A line under the tiles.
@@ -22,7 +29,7 @@ class TileGroup {
 /// tap picks it, and it runs after the sheet has closed. A greyed one says
 /// why under the tiles when it is tapped.
 ///
-/// [title] is what plays; [detail] the line under it. [liveText], asked
+/// [title] is what plays, [liveTitle] the same as it changes; [detail] the line under it. [liveText], asked
 /// again whenever [live] changes, takes its place while it has something to
 /// say.
 Future<void> showTileMenu(
@@ -32,6 +39,7 @@ Future<void> showTileMenu(
   String? detail,
   Listenable? live,
   String? Function()? liveText,
+  String? Function()? liveTitle,
 }) async {
   final picked = await showFrostedSheet<VoidCallback>(
     context: context,
@@ -46,14 +54,17 @@ Future<void> showTileMenu(
           children: [
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: _edge),
-              child: Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: sheet.tones.text,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w700,
+              child: ListenableBuilder(
+                listenable: live ?? const AlwaysStoppedAnimation(0),
+                builder: (_, _) => Text(
+                  liveTitle?.call() ?? title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: sheet.tones.text,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
             ),
@@ -114,6 +125,24 @@ class _GroupState extends State<_Group> {
   @override
   Widget build(BuildContext context) {
     final g = widget.group, n = g.tiles.length;
+    if (g.child case final child?) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _Line(g.title, top: Tokens.s16),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s16,
+              Tokens.s12,
+              Tokens.s16,
+              0,
+            ),
+            child: child,
+          ),
+          _Line(g.note, top: Tokens.s8),
+        ],
+      );
+    }
     if (n == 0) return _Line(g.note, top: Tokens.s12);
     // Bigger type gets wider tiles; what doesn't fit is scrolled to.
     final scale = (MediaQuery.textScalerOf(context).scale(12) / 12).clamp(

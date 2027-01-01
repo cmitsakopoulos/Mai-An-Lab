@@ -9,7 +9,6 @@ import 'package:test/test.dart';
 import '../src/ffmpeg.dart';
 import '../src/home.dart';
 import '../src/music_apps.dart';
-import '../src/quick_copies.dart';
 import '../src/server.dart';
 import '../src/subsonic.dart';
 import '../src/ui_server.dart';
@@ -415,7 +414,7 @@ void main() {
         expect(often['albumList2']['album'].single['name'], 'Post');
 
         // ── the drive is away: its quick copy plays ──
-        if (ffmpeg!.makes(QuickCopies.format)) {
+        if (ffmpeg!.makes(FormatProfile.opus192)) {
           await waitFor(
           () => db.select('SELECT 1 FROM files WHERE sha256 IS NULL').isEmpty,
           'the files are hashed',

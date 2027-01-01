@@ -52,12 +52,18 @@ void main() {
       'accent': null,
       'library_sort': null,
       'default_quality': null,
+      'smaller_format': null,
     });
     final (code, reply) = await share('accent', '#2ec4b6');
     expect(code, 200);
     expect((reply['shared'] as Map)['accent'], '#2EC4B6');
     expect((await share('accent', 'teal')).$1, 400);
     expect((await share('theme', 'dark')).$1, 400);
+    expect(server.smallerFormat.wire, 'opus_192k');
+    expect((await share('smaller_format', 'mp3_256k')).$1, 200);
+    expect((await share('smaller_format', 'flac_16')).$1, 400);
+    expect(server.smallerFormat.wire, 'mp3_256k');
+    expect(server.streamQuality.smaller.wire, 'mp3_256k');
     expect((await share('library_sort', 'album')).$1, 200);
 
     // The phone has it after a round, and what it chooses comes back.

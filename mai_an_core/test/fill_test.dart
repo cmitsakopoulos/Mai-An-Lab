@@ -160,7 +160,9 @@ void main() {
     );
     expect(aboveFormat(q('flac'), FormatProfile.aac256), isTrue);
     expect(aboveFormat(q('aac', kbps: 260), FormatProfile.aac256), isFalse);
-    expect(aboveFormat(q('mp3', kbps: 320), FormatProfile.aac256), isTrue);
+    // Never a lossy copy of a lossy file.
+    expect(aboveFormat(q('mp3', kbps: 320), FormatProfile.aac256), isFalse);
+    expect(aboveFormat(q('mp3', kbps: 320), FormatProfile.mp3At192), isFalse);
     expect(aboveFormat(q('flac'), FormatProfile.original), isFalse);
     // Opus is made from lossless files only, and counts as the AAC it
     // sounds like.

@@ -311,18 +311,21 @@ void main() {
     await t.tap(download);
     await settle();
     expect(find.text('Download quality'), findsOneWidget);
-    expect(find.text('549 MB'), findsOneWidget); // the FLACs
-    expect(find.textContaining('Suggested · Opus 192'), findsOneWidget);
+    expect(find.text('Default'), findsOneWidget);
     expect(find.textContaining('200 MB free on this phone'), findsOneWidget);
-    expect(find.text('More than this phone has room for'), findsOneWidget);
+    expect(find.text('More than this phone has room for'), findsNothing);
     await shot(t, 'new-3-quality');
+    await t.tap(find.text('Original'));
+    await settle();
+    expect(find.text('549 MB'), findsOneWidget); // the FLACs
+    expect(find.text('More than this phone has room for'), findsOneWidget);
     await t.tapAt(const Offset(180, 20));
     await settle();
     expect(sync.keepHere.keep, isEmpty);
 
     await t.tap(download);
     await settle();
-    await t.tap(find.text('Saves space'));
+    await t.tap(find.text('Use Opus 192'));
     await settle();
     expect(sync.keepHere.format, FormatProfile.opus192);
     expect(sync.keepHere.keep, hasLength(12));

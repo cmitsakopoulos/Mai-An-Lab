@@ -10,6 +10,7 @@ import '../player/player_controller.dart';
 import '../player/queue_entry.dart';
 import '../stream/stream_path.dart';
 import '../sync/sync_manager.dart';
+import '../ui/format_card.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
 import '../ui/choice_menu.dart';
@@ -80,7 +81,7 @@ BringHere? bringHere(
   required void Function([FormatProfile? as]) download,
 }) {
   BringHere row({bool cancels = false, String? line, VoidCallback? run}) =>
-      (cancels: cancels, line: line, run: run, quality: null, as: const []);
+      (cancels: cancels, line: line, run: run, as: null);
   final uid = t.songUid;
   if (t.onPhone || sync == null || uid == null) return null;
   final why = t.canGet ? null : _whereNot(t.place ?? 'Nowhere');
@@ -106,25 +107,17 @@ BringHere? bringHere(
   if (!keep.qualityPicked || !qualityMatters([t])) {
     return row(line: size(keep.format), run: download);
   }
-  final now = keep.format;
   return (
     cancels: false,
-    line: size(now),
+    line: size(keep.format),
     run: download,
-    quality: now == FormatProfile.original ? 'Original' : now.shortLabel,
-    as: [
-      for (final (f, title, _) in _qualities(now))
-        (
-          title: title,
-          line: [
-            if (f != FormatProfile.original && f.shortLabel != title)
-              f.shortLabel,
-            ?size(f),
-          ].join(' · '),
-          usual: f == now,
-          run: () => download(f),
-        ),
-    ],
+    as: (
+      now: keep.format,
+      usual: keep.automaticFormat,
+      offers: _offers(keep.format),
+      says: (f) => f == FormatProfile.original ? fileLine(t) : size(f),
+      run: (f) => download(f),
+    ),
   );
 }
 
@@ -216,32 +209,40 @@ bool qualityMatters(Iterable<Track> songs) =>
     bytesHere(songs, FormatProfile.original) >
     bytesHere(songs, FormatProfile.suggested(iphone: _iphone));
 
-/// The qualities to choose from, each with a name and a line: [now] too, when
-/// it was picked elsewhere.
-List<(FormatProfile, String, String)> _qualities(FormatProfile? now) {
-  final best = FormatProfile.suggested(iphone: _iphone);
+/// What a song can come in: its own file or a smaller copy, and [now] when
+/// that is another, picked in Devices & Sync.
+List<FormatProfile> _offers([FormatProfile? now]) => [
+  FormatProfile.original,
+  if (now == FormatProfile.cd) FormatProfile.cd,
+  for (final f in FormatProfile.smallerFormats)
+    if (!_iphone || !f.isOpus) f,
+];
+
+/// What file [t] is: "FLAC 16/44.1 · 950 kbps · 24.4 MB".
+String fileLine(Track t) {
+  final depth = t.bitDepth ?? 0, rate = t.sampleRate ?? 0;
+  final kHz = (rate / 1000).toStringAsFixed(rate % 1000 == 0 ? 0 : 1);
   return [
-    (best, 'Saves space', 'Sounds the same to nearly everyone'),
-    if (!_iphone) (FormatProfile.opus256, 'Higher quality', 'A little larger'),
-    (FormatProfile.original, 'Original files', 'Nothing left out'),
-    if (now != null &&
-        !{best, FormatProfile.opus256, FormatProfile.original}.contains(now))
-      (now, now.shortLabel, 'Picked in Devices & Sync'),
-  ];
+    [
+      if (t.format.isNotEmpty) t.format.toUpperCase(),
+      if (rate > 0) depth > 0 ? '$depth/$kHz' : '$kHz kHz',
+    ].join(' '),
+    if ((t.bitrate ?? 0) > 0) '${t.bitrate} kbps',
+    if ((t.size ?? 0) > 0) sizeLabel(t.size!),
+  ].where((s) => s.isNotEmpty).join(' · ');
 }
 
 /// Asks how [songs] are kept on this phone, each choice with what they weigh
-/// in it. One tap picks. Asked by itself once, with the first download; the
+/// in it. Asked by itself once, with the first download; the
 /// download card opens it again. False when it was put away unanswered.
 Future<bool> pickQuality(
   BuildContext context,
   CompanionSyncManager sync,
   List<Track> songs,
 ) async {
-  final best = FormatProfile.suggested(iphone: _iphone);
-  final keep = sync.keepHere;
+  final keep = sync.keepHere, usual = keep.automaticFormat;
   final now = keep.qualityPicked ? keep.format : null;
-  final choices = _qualities(now);
+  var as = now ?? usual;
   final free = await freeRoom();
   if (!context.mounted) return false;
   final picked = await showFrostedSheet<FormatProfile>(
@@ -249,8 +250,6 @@ Future<bool> pickQuality(
     showDragHandle: true,
     isScrollControlled: true,
     builder: (sheet) {
-      final accent = sheet.palette.accent;
-      final danger = sheet.danger;
       return SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
@@ -275,55 +274,42 @@ Future<bool> pickQuality(
                 style: TextStyle(color: sheet.tones.dim, fontSize: 13),
               ),
               const SizedBox(height: 14),
-              for (final (f, title, line) in choices)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Material(
-                    color: f == (now ?? best)
-                        ? accent.withValues(alpha: .12)
-                        : sheet.tones.surface,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(Tokens.radiusCard),
-                      side: BorderSide(
-                        color: f == (now ?? best)
-                            ? accent
-                            : sheet.tones.borderSubtle,
+              StatefulBuilder(
+                builder: (sheet, set) {
+                  final n = bytesHere(songs, as),
+                      full = free != null && n > free;
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      FormatCard(
+                        value: as,
+                        offers: _offers(now),
+                        usual: usual,
+                        says: (f) =>
+                            f == FormatProfile.original && songs.length == 1
+                            ? fileLine(songs.single)
+                            : sizeLabel(bytesHere(songs, f)),
+                        onPick: (f) => set(() => as = f!),
                       ),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: ListTile(
-                      title: Text(
-                        title,
-                        style: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                      subtitle: Text(
-                        [
-                          if (now == null && f == best) 'Suggested',
-                          if (title != f.shortLabel &&
-                              f != FormatProfile.original)
-                            f.shortLabel,
-                          free != null && bytesHere(songs, f) > free
-                              ? 'More than this phone has room for'
-                              : line,
-                        ].join(' · '),
-                        style: TextStyle(color: sheet.tones.dim, fontSize: 12),
-                      ),
-                      trailing: Text(
-                        sizeLabel(bytesHere(songs, f)),
-                        style: TextStyle(
-                          // More than there is room for.
-                          color: free != null && bytesHere(songs, f) > free
-                              ? danger
-                              : sheet.tones.text,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                          fontFeatures: const [FontFeature.tabularFigures()],
+                      if (full)
+                        Text(
+                          'More than this phone has room for',
+                          style: TextStyle(color: sheet.danger, fontSize: 12),
+                        ),
+                      const SizedBox(height: 8),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(sheet, as),
+                        child: Text(
+                          as == FormatProfile.original
+                              ? 'Use the original files'
+                              : 'Use ${as.shortLabel}',
                         ),
                       ),
-                      onTap: () => Navigator.pop(sheet, f),
-                    ),
-                  ),
-                ),
+                    ],
+                  );
+                },
+              ),
+              const SizedBox(height: 12),
               Text(
                 'MP3 and AAC songs come as they are. Change it any time in '
                 'Hub → Devices & Sync.',

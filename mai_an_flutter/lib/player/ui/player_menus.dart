@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show CopyChoice, FormatProfile, QualityMenu, sizeLabel;
+    show CopyChoice, FormatProfile, QualityMenu, QualityPick, sizeLabel;
 
 import '../../library/playlist_actions.dart';
 import '../../settings/friend_cards_ui.dart' show cardFriends, sendToFriend;
@@ -10,6 +10,7 @@ import '../../stream/stream_path.dart' show streamedSong;
 import '../../sync/friends_phone.dart' show PhoneFriends;
 import '../../ui/choice_menu.dart';
 import '../../ui/frost.dart';
+import '../../ui/format_card.dart';
 import '../../ui/tile_menu.dart';
 import '../../ui/tokens.dart';
 import '../computer_remote.dart';
@@ -25,7 +26,7 @@ import 'stream_says.dart';
 /// if that varies. Opens the copies: on this phone, or streamed from a device
 /// that has one, each with its size and where it is; one that can't play
 /// greyed with why. A copy holds for this play only. A streamed song shows
-/// first what plays now, then Original and Optimised (5.3): a pick there
+/// first what plays now, then the card of types and bitrates (5.3): a pick there
 /// holds for the songs that follow, and the pill is marked while it does.
 /// While a copy is made the pill itself turns from the one into the other
 /// ([QualityMorph]); what goes on is in words at the top of the menu.
@@ -40,13 +41,6 @@ class QualityButton extends StatefulWidget {
   @override
   State<QualityButton> createState() => _QualityButtonState();
 }
-
-typedef _QualityPick = ({
-  FormatProfile quality,
-  String title,
-  String? detail,
-  bool chosen,
-});
 
 typedef _Menus = ({List<CopyChoice> copies, QualityMenu? quality});
 
@@ -161,35 +155,25 @@ class _QualityButtonState extends State<QualityButton> {
     _menuUp = true;
   });
 
-  /// Auto, Original and Optimised side by side; [choose] picks one, null
+  /// The card of types and bitrates, Auto in front; [choose] takes one, null
   /// being Auto. [until]: how long a pick holds.
   static TileGroup _qualities(
     QualityMenu q,
-    VoidCallback? Function(FormatProfile? f) choose, {
+    void Function(FormatProfile? f) choose, {
     required String until,
   }) {
-    final picked = q.picks.any((e) => e.chosen);
-    return TileGroup(
-      [
-        ChoiceEntry(
-          title: 'Auto',
-          detail: q.auto.isEmpty ? null : 'Now ${q.auto}',
-          icon: Icons.auto_mode_rounded,
-          chosen: picked && !q.yours,
-          onChoose: choose(null),
-        ),
-        for (final e in q.picks)
-          ChoiceEntry(
-            title: e.title,
-            detail: e.detail,
-            icon: e.quality == FormatProfile.original
-                ? Icons.graphic_eq_rounded
-                : Icons.bolt_rounded,
-            chosen: e.chosen && q.yours,
-            onChoose: choose(e.quality),
-          ),
-      ],
-      note: picked && q.yours
+    final on = q.picks.where((e) => e.chosen).firstOrNull;
+    return TileGroup.of(
+      FormatCard(
+        value: q.yours ? on?.quality : null,
+        offers: [for (final e in q.picks) e.quality],
+        usual: q.picks.where((e) => e.usual).firstOrNull?.quality,
+        says: (f) => q.picks.where((e) => e.quality == f).firstOrNull?.detail,
+        auto: (label: 'Auto', says: q.auto.isEmpty ? null : 'Now ${q.auto}'),
+        wait: const Duration(milliseconds: 700),
+        onPick: choose,
+      ),
+      note: on != null && q.yours
           ? 'For the next songs too, $until.'
           : '${q.setting}.',
     );
@@ -250,7 +234,7 @@ class _QualityButtonState extends State<QualityButton> {
           ? _says.value.full
           : null,
       title: [
-        if (n?['optimised'] == true) 'Optimised' else if (streams) 'Original',
+        if (streams && n?['optimised'] != true) 'Original',
         ?label,
       ].join(' · '),
       detail: ['Playing on $name', ?from].join(', '),
@@ -258,8 +242,7 @@ class _QualityButtonState extends State<QualityButton> {
         if (q != null)
           _qualities(
             q,
-            (f) =>
-                () => unawaited(computer.pickQuality(f)),
+            (f) => unawaited(computer.pickQuality(f)),
             until: 'until the network changes',
           ),
         if (others)
@@ -286,12 +269,12 @@ class _QualityButtonState extends State<QualityButton> {
     final menus = await _load(again: true);
     if (!mounted) return;
     final q = menus.quality, pick = p.pickQuality, copies = menus.copies;
-    VoidCallback? choose(FormatProfile? f) => pick == null
-        ? null
-        : () async {
-            await pick(path, f);
-            if (mounted) setState(() => _menus = null);
-          };
+    Future<void> choose(FormatProfile? f) async {
+      // The next song may play by now: the pick is for that one then.
+      await pick?.call(p.currentPath, f);
+      if (mounted) setState(() => _menus = null);
+    }
+
     final now = copies.where((c) => c.chosen).firstOrNull;
     final as = p.streamsAs?.call(path);
     // One copy, already playing, is no choice.
@@ -304,18 +287,18 @@ class _QualityButtonState extends State<QualityButton> {
       liveText: () => p.currentPath == path ? _says.value.full : null,
       title: now == null
           ? 'Quality'
-          : as != null
-          ? 'Optimised · $as'
-          : now.copy.here || q == null
-          ? now.title
-          : 'Original · ${now.title}',
+          : as ??
+                (now.copy.here || q == null
+                    ? now.title
+                    : 'Original · ${now.title}'),
       detail: now == null
           ? null
           : now.copy.here
           ? 'From this phone'
           : 'From ${now.copy.deviceName}',
+      liveTitle: () => p.currentPath == path ? p.streamsAs?.call(path) : null,
       groups: [
-        if (q != null)
+        if (q != null && pick != null)
           _qualities(
             q,
             choose,
@@ -398,7 +381,7 @@ class _QualityButtonState extends State<QualityButton> {
         if (c.chosen) now = c;
       }
       String? streamsAt;
-      for (final e in q?.picks ?? const <_QualityPick>[]) {
+      for (final e in q?.picks ?? const <QualityPick>[]) {
         if (e.chosen) streamsAt = e.title;
       }
       final yours = q != null && q.yours && streamsAt != null;

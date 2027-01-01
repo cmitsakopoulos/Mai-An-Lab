@@ -1383,7 +1383,7 @@ class UiServer {
         final v = (await _body(req))['quality'];
         final f = v == null ? null : StreamQuality.pickOf(v);
         if (v != null && f == null) {
-          return _bad(req, 'Pick Original or Optimised');
+          return _bad(req, 'That isn\'t a streaming quality');
         }
         server.setStreamPick(f);
         return _ok(req, server.streamQualityMenu());

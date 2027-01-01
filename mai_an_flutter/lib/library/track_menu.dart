@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:mai_an_core/catalogue.dart' show FormatProfile;
 
 import '../data/library_repository.dart';
 import '../player/ui/artwork.dart';
@@ -11,6 +12,7 @@ import '../ui/reveal.dart';
 import '../ui/tokens.dart';
 import 'song_cover.dart';
 import 'track_row.dart';
+import '../ui/format_card.dart';
 import '../ui/frost.dart';
 
 /// What the long-press menu can do; what is null is left out, or for a quick
@@ -34,19 +36,25 @@ typedef InPlaylistActions = ({
 });
 
 /// Getting a song onto this phone, or with [cancels] stopping it; greyed when
-/// [run] is null. [line] says what it weighs, or why not. [as] are the
-/// qualities it can come in instead, behind the button that says [quality];
-/// empty when there is nothing to choose.
+/// [run] is null. [line] says what it weighs, or why not. [as] is the choice
+/// of another quality, behind a button; null when there is nothing to
+/// choose.
 typedef BringHere = ({
   bool cancels,
   String? line,
   VoidCallback? run,
-  String? quality,
-  List<BringAs> as,
+  BringAs? as,
 });
 
-/// One quality a song can come in, with what it weighs in it.
-typedef BringAs = ({String title, String line, bool usual, VoidCallback run});
+/// The qualities a song can come in: [now] is what a tap takes, [usual] the
+/// household's default, [says] what it weighs in one, [run] fetches it so.
+typedef BringAs = ({
+  FormatProfile now,
+  FormatProfile usual,
+  List<FormatProfile> offers,
+  String? Function(FormatProfile f) says,
+  void Function(FormatProfile f) run,
+});
 
 /// The long-press menu, the same for every song wherever its file is: the
 /// track card, quick buttons (Play next, Queue, Playlist, and Radio for a song
@@ -107,8 +115,7 @@ Future<void> showTrackMenu(
             bring.run,
             subtitle: bring.line,
             iconColor: bring.run == null ? dim.withValues(alpha: .38) : null,
-            choice: bring.quality,
-            choices: bring.as,
+            choice: bring.as,
           ),
         if (keep != null)
           _MenuEntry(
@@ -251,7 +258,6 @@ class _MenuEntry {
     this.subtitle,
     this.iconColor,
     this.choice,
-    this.choices = const [],
   });
   final IconData icon;
   final String title;
@@ -259,9 +265,8 @@ class _MenuEntry {
   final String? subtitle;
   final Color? iconColor;
 
-  /// What a tap takes, on a button at the end that opens [choices].
-  final String? choice;
-  final List<BringAs> choices;
+  /// What a tap takes, on a button at the end that opens the others.
+  final BringAs? choice;
 }
 
 class _MenuGroup {
@@ -314,49 +319,42 @@ class _TrackMenuBodyState extends State<_TrackMenuBody> {
   String? _open;
 
   Widget _row(_MenuEntry e, {double indent = 0}) {
-    final open = _open == e.title;
+    final open = _open == e.title, choice = e.choice;
     final accent = context.palette.accent;
+    // In big type the quality goes under the title, which needs the width.
+    final big = MediaQuery.textScalerOf(context).scale(10) > 13;
     final row = Padding(
       padding: EdgeInsets.only(left: indent),
       child: MenuRow(
         icon: e.icon,
         title: e.title,
-        subtitle: e.subtitle,
+        subtitle: choice != null && big
+            ? [choice.now.shortLabel, ?e.subtitle].join(' · ')
+            : e.subtitle,
         iconColor: e.iconColor ?? accent,
-        trailing: e.choices.isEmpty
+        trailing: choice == null
             ? null
             : _ChoiceButton(
-                label: e.choice ?? '',
+                label: big ? null : choice.now.shortLabel,
                 open: open,
                 onTap: () => setState(() => _open = open ? null : e.title),
               ),
         onTap: widget.close(e.run),
       ),
     );
-    if (e.choices.isEmpty) return row;
+    if (choice == null) return row;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         row,
         Reveal(
           child: open
-              ? Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (final c in e.choices)
-                      Padding(
-                        padding: EdgeInsets.only(left: indent + 16),
-                        child: MenuRow(
-                          icon: c.usual
-                              ? Icons.check_circle_rounded
-                              : Icons.circle_outlined,
-                          title: c.title,
-                          subtitle: c.line,
-                          iconColor: c.usual ? accent : context.tones.dim,
-                          onTap: widget.close(c.run),
-                        ),
-                      ),
-                  ],
+              ? Padding(
+                  padding: EdgeInsets.fromLTRB(indent + 16, 0, 16, 8),
+                  child: _ChooseAs(
+                    choice,
+                    run: (f) => widget.close(() => choice.run(f))?.call(),
+                  ),
                 )
               : null,
         ),
@@ -429,6 +427,47 @@ class _TrackMenuBodyState extends State<_TrackMenuBody> {
   );
 }
 
+/// The card of a download's quality, and the button that fetches it so.
+class _ChooseAs extends StatefulWidget {
+  const _ChooseAs(this.choice, {required this.run});
+  final BringAs choice;
+  final void Function(FormatProfile f) run;
+
+  @override
+  State<_ChooseAs> createState() => _ChooseAsState();
+}
+
+class _ChooseAsState extends State<_ChooseAs> {
+  late FormatProfile _as = widget.choice.now;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.choice;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        FormatCard(
+          value: _as,
+          offers: c.offers,
+          usual: c.usual,
+          says: c.says,
+          onPick: (f) => setState(() => _as = f!),
+        ),
+        const SizedBox(height: 4),
+        FilledButton.icon(
+          onPressed: () => widget.run(_as),
+          icon: const Icon(Icons.download_rounded, size: 18),
+          label: Text(
+            _as == FormatProfile.original
+                ? 'Download the original'
+                : 'Download as ${_as.shortLabel}',
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 /// The dropdown at the end of a row: what a tap on the row takes.
 class _ChoiceButton extends StatelessWidget {
   const _ChoiceButton({
@@ -436,7 +475,7 @@ class _ChoiceButton extends StatelessWidget {
     required this.open,
     required this.onTap,
   });
-  final String label;
+  final String? label;
   final bool open;
   final VoidCallback onTap;
 
@@ -458,8 +497,10 @@ class _ChoiceButton extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(label, style: TextStyle(color: accent, fontSize: 13)),
-                const SizedBox(width: 4),
+                if (label case final label?) ...[
+                  Text(label, style: TextStyle(color: accent, fontSize: 13)),
+                  const SizedBox(width: 4),
+                ],
                 ExpandChevron(expanded: open, accent: accent),
               ],
             ),

@@ -89,13 +89,14 @@ bool clearlyAbove(int a, int b) {
 }
 
 /// Whether converting a file with facts [q] to [f] makes it smaller:
-/// [f] converts, and the file is clearly above what [f] makes. Opus is made
-/// from lossless files only: from an MP3 or an AAC it would lose twice.
+/// [f] converts, and the file is clearly above what [f] makes. A lossy copy
+/// is made from lossless files only: from an MP3 or an AAC it would lose
+/// twice, so such a file plays and is kept as it is.
 /// A lossless file whose bit depth or sample rate isn't known yet counts
 /// as above a lossless [f]: converting one that wasn't costs time, not
 /// quality.
 bool aboveFormat(Map<String, Object?> q, FormatProfile f) {
-  if (!f.transcodes || (f.isOpus && !isLosslessFile(q))) return false;
+  if (!f.transcodes || (f.isLossy && !isLosslessFile(q))) return false;
   if (!f.isLossy &&
       isLosslessFile(q) &&
       (q['bit_depth'] == null || q['sample_rate'] == null)) {
@@ -106,8 +107,7 @@ bool aboveFormat(Map<String, Object?> q, FormatProfile f) {
 
 /// Whether a device that keeps its songs as [f] has a file with facts [q]
 /// converted: a lossless one above [f]. An MP3 or AAC is kept as it is,
-/// whatever [f]: a second conversion loses what the first left. (Streaming
-/// may still make one smaller, for the moment it plays: [aboveFormat].)
+/// whatever [f]: a second conversion loses what the first left.
 bool convertsToKeep(Map<String, Object?> q, FormatProfile f) =>
     isLosslessFile(q) && aboveFormat(q, f);
 
@@ -251,11 +251,7 @@ SongCopy convertedCopy(SongCopy c, FormatProfile f) {
     locationKind: c.locationKind,
     locationUid: c.locationUid,
     root: c.root,
-    codec: f.isOpus
-        ? 'OPUS'
-        : f.isLossy
-        ? 'AAC'
-        : 'FLAC',
+    codec: f.codec ?? 'FLAC',
     bitrate: f.isLossy ? f.bitrateKbps : null,
     sampleRate: f.isOpus || rate == null || cap == null || rate <= cap
         ? (f.isOpus ? cap : rate)

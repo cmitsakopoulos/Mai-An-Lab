@@ -8,11 +8,11 @@ import '../settings/config_controller.dart';
 import '../core/haptics.dart' show HapticsConfig;
 import '../settings/groups.dart' show HapticsGroup;
 import '../ui/tokens.dart';
-import 'package:mai_an_core/catalogue.dart' show FormatProfile;
+import 'package:mai_an_core/catalogue.dart' show FormatProfile, StreamQuality;
 
 import '../library/track_query.dart' show LibrarySort;
 import '../stream/streamer.dart' show StreamMode;
-import 'keep_here.dart' show KeepHere, SyncChoice;
+import 'keep_here.dart' show SyncChoice;
 import 'reachability.dart';
 import 'rpc.dart';
 import 'settings_meta.dart';
@@ -257,7 +257,9 @@ class RemoteSettingsService {
               'help':
                   'Made from the lossless file as a song comes to the phone; an MP3 or AAC stays as it is.',
               'value': s.keepHere.format.wire,
-              'default': KeepHere.automaticFormat.wire,
+              'default': s.keepHere.automaticFormat.wire,
+              'formats': true,
+              'usual': s.keepHere.automaticFormat.wire,
               'options': [
                 for (final f in FormatProfile.keepable(iphone: Platform.isIOS))
                   {'value': f.wire, 'label': f.shortLabel},
@@ -277,14 +279,32 @@ class RemoteSettingsService {
                 ],
               },
             if (s.streamer case final st?)
-              {
-                'key': 'companion.stream_originals_metered',
-                'type': 'bool',
-                'label': 'Full quality on mobile data',
-                'help':
-                    'Off: songs are Optimised on mobile data and metered Wi-Fi.',
-                'value': st.quality.originalsMetered,
-              },
+              for (final metered in [false, true])
+                {
+                  'key': metered
+                      ? 'companion.stream_mobile'
+                      : 'companion.stream_wifi',
+                  'type': 'enum',
+                  'label': metered
+                      ? 'Streams on mobile data as'
+                      : 'Streams on Wi-Fi as',
+                  'help': metered
+                      ? 'Also on metered Wi-Fi, and over the relay.'
+                      : 'Opus starts soonest: AAC and MP3 are made whole first.',
+                  'value':
+                      (st.quality.setting(metered: metered) ??
+                              FormatProfile.original)
+                          .wire,
+                  'formats': true,
+                  'usual': st.quality.smaller.wire,
+                  'options': [
+                    for (final f in FormatProfile.keepable(
+                      iphone: Platform.isIOS,
+                    ))
+                      if (f != FormatProfile.cd)
+                        {'value': f.wire, 'label': f.shortLabel},
+                  ],
+                },
             if (s.streamer case final st?)
               {
                 'key': 'companion.play_originals',
@@ -1030,8 +1050,10 @@ class RemoteSettingsService {
       await sync!.streamer!.setMode(StreamMode.parse(value));
       return;
     }
-    if (key == 'companion.stream_originals_metered') {
-      await sync!.streamer!.setOriginalsMetered(value == true);
+    if (key == 'companion.stream_wifi' || key == 'companion.stream_mobile') {
+      if (StreamQuality.pickOf(value) case final f?) {
+        await sync!.streamer!.setFormat(f, metered: key.endsWith('_mobile'));
+      }
       return;
     }
     if (key == 'companion.play_originals') {

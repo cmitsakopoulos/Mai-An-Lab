@@ -615,7 +615,7 @@ void main() {
     await tester.tap(find.text('What it keeps'));
     await tester.pumpAndSettle();
     // Automatic is the quality until another is picked.
-    expect(find.text('Automatic'), findsOneWidget);
+    expect(find.text('Auto'), findsOneWidget);
     // None of the old words are left.
     for (final old in [
       'Local',
@@ -639,6 +639,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(f);
       await tester.pumpAndSettle();
+      // A quality stands a moment before it counts.
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
     }
 
     await choose('Every song');
@@ -655,12 +658,18 @@ void main() {
     await choose('Original');
     expect(m.keepHere.format, FormatProfile.original);
     expect(find.text('Shrink songs already here'), findsNothing);
-    await choose('Quality');
-    for (final f in FormatProfile.deviceFormats) {
-      expect(find.text(f.shortLabel), findsWidgets, reason: f.wire);
+    for (final t in ['Original', 'CD', 'Opus', 'AAC', 'MP3']) {
+      expect(find.text(t), findsWidgets, reason: t);
     }
-    expect(find.textContaining('Suggested'), findsOneWidget);
-    await choose('Opus 192');
+    expect(find.text('Default'), findsNothing);
+    // A type starts at the default when that is of it.
+    await choose('Opus');
+    expect(find.text('Default'), findsOneWidget);
+    await choose('256');
+    expect(m.keepHere.format, FormatProfile.opus256);
+    await choose('MP3');
+    expect(m.keepHere.format, FormatProfile.mp3At256);
+    await choose('Opus');
     expect(m.keepHere.format, FormatProfile.opus192);
     expect(host.prefs[KeepHere.qualityPref], 'opus_192k');
     expect(streamPrefs[StreamMode.pref], 'always');
@@ -679,8 +688,7 @@ void main() {
     expect(m.keepHere.format, FormatProfile.opus192);
 
     // Back to Automatic, a quality like the others.
-    await choose('Quality');
-    await choose('Automatic');
+    await choose('Auto');
     expect(m.keepHere.choice, SyncChoice.automatic);
     expect(find.text('Shrink songs already here'), findsNothing);
 

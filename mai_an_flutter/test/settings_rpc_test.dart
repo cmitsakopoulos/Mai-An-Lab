@@ -512,7 +512,8 @@ research_mode = "hybrid"
         'companion.reachable_battery',
         // Only with a streamer, which this test doesn't build.
         'companion.stream_songs',
-        'companion.stream_originals_metered',
+        'companion.stream_wifi',
+        'companion.stream_mobile',
         'companion.play_originals',
       });
 

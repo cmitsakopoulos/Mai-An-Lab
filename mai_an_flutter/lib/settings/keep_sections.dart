@@ -3,17 +3,18 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show FormatProfile, KeepLook, KeepMode;
+    show FormatProfile, KeepLook, KeepMode, StreamQuality;
 
 import '../convert/transcoder.dart';
 import '../library/free_up.dart';
 import '../library/grey_actions.dart' show sizeLabel;
 import '../library/library_dialogs.dart' show confirmDelete;
 import '../stream/streamer.dart';
-import '../sync/keep_here.dart' show KeepHere, SyncChoice;
+import '../sync/keep_here.dart' show SyncChoice;
 import '../sync/sync_manager.dart';
 import '../ui/reveal.dart';
 import '../ui/tokens.dart';
+import 'format_tile.dart';
 import 'settings_kit.dart';
 
 /// What "metered" covers on iPhone (5.3 stream quality), in the words of
@@ -65,24 +66,26 @@ class _KeepSectionsState extends State<KeepSections> {
     unawaited(m.lookAgain());
   }
 
-  String _qualityLine(FormatProfile f, KeepLook? look) {
+  /// What the songs take in [f], or how this iPhone comes by it.
+  String? _qualityLine(FormatProfile f, KeepLook? look) {
     final size = switch (look?.sizes[f.wire]) {
-      final b? when b > 0 => 'about ${sizeLabel(b)}',
+      final b? when b > 0 => '~${sizeLabel(b)}',
       _ => null,
     };
-    final parts = [
-      if (f == FormatProfile.suggested(iphone: _iphone)) 'Suggested',
+    final line = [
       if (Platform.isIOS)
-        TranscodeCapabilities.forPlatform().deviceOptionSubtitle(f)
-      else if (!f.transcodes)
-        'The files as they are'
-      else if (size == null)
-        f.subtitle,
+        TranscodeCapabilities.forPlatform().deviceOptionSubtitle(f),
       ?size,
-    ];
-    final line = parts.join(' · ');
-    return '${line[0].toUpperCase()}${line.substring(1)}';
+    ].join(' · ');
+    return line.isEmpty ? null : line;
   }
+
+  /// [chosen] as a line: whose choice it is.
+  String _formatLine(FormatProfile f, FormatProfile usual) => f == usual
+      ? 'The default on all your devices'
+      : f.transcodes
+      ? 'Made from the lossless file'
+      : 'The files as they are';
 
   Future<void> _setQuality(FormatProfile? f) async {
     if (f == null) return m.setSyncChoice(SyncChoice.automatic);
@@ -191,7 +194,7 @@ class _KeepSectionsState extends State<KeepSections> {
 
   Widget _keeps() {
     final keep = m.keepHere, look = m.keepLook;
-    final format = keep.format;
+    final format = keep.format, usual = keep.automaticFormat;
     return SettingsDisclosure(
       key: const ValueKey('keeps'),
       leading: const SettingsIcon(Icons.download_done_rounded),
@@ -204,7 +207,7 @@ class _KeepSectionsState extends State<KeepSections> {
           'only, never over mobile data. Changing this never deletes a '
           'song.\n\n'
           'Automatic keeps the songs you download from your other devices as '
-          '${KeepHere.automaticFormat.shortLabel}, made from the lossless file '
+          '${usual.shortLabel}, made from the lossless file '
           'by the computer that holds it. The computer\'s own file is not '
           'touched. A song this phone downloads itself stays as it is, and so '
           'does an MP3 or AAC: converted again it would lose a second time.',
@@ -213,29 +216,20 @@ class _KeepSectionsState extends State<KeepSections> {
         _choice(SyncChoice.mirror),
         _with(
           // Null: Automatic, which goes with the songs one chooses.
-          SettingsPickerTile<FormatProfile?>(
-            leading: const SettingsIcon(Icons.high_quality_rounded),
+          SettingsFormatTile(
+            key: const ValueKey('keep-quality'),
+            icon: Icons.high_quality_rounded,
             title: 'Quality',
             subtitle: keep.automatic
-                ? '${format.shortLabel}, to save space'
-                : _qualityLine(format, look),
+                ? '${format.shortLabel}, the default on all your devices'
+                : _formatLine(format, usual),
             value: keep.automatic ? null : format,
-            options: [
-              if (keep.choice != SyncChoice.mirror)
-                SettingsOption(
-                  null,
-                  'Automatic',
-                  subtitle:
-                      '${KeepHere.automaticFormat.shortLabel} for what comes '
-                      'from your devices',
-                ),
-              for (final f in FormatProfile.keepable(iphone: _iphone))
-                SettingsOption(
-                  f,
-                  f.shortLabel,
-                  subtitle: _qualityLine(f, look),
-                ),
-            ],
+            auto: keep.choice == SyncChoice.mirror
+                ? null
+                : (label: 'Auto', says: '${usual.shortLabel}, to save space'),
+            offers: FormatProfile.keepable(iphone: _iphone),
+            usual: usual,
+            says: (f) => _qualityLine(f, look),
             onChanged: (f) => unawaited(_setQuality(f)),
           ),
           keep.automatic || !format.transcodes || _iphone
@@ -257,13 +251,39 @@ class _KeepSectionsState extends State<KeepSections> {
     );
   }
 
+  static String _as(SongStreamer st, {required bool metered}) =>
+      StreamQuality.words(st.quality.setting(metered: metered));
+
+  /// What songs stream in on one network.
+  Widget _streamAs(
+    SongStreamer st, {
+    required bool metered,
+    required IconData icon,
+    required String title,
+  }) {
+    final f = st.quality.setting(metered: metered) ?? FormatProfile.original;
+    return SettingsFormatTile(
+      key: ValueKey(metered ? 'stream-mobile' : 'stream-wifi'),
+      icon: icon,
+      title: title,
+      subtitle: _formatLine(f, st.quality.smaller),
+      value: f,
+      offers: [
+        for (final x in FormatProfile.keepable(iphone: _iphone))
+          if (x != FormatProfile.cd) x,
+      ],
+      usual: st.quality.smaller,
+      onChanged: (x) => unawaited(st.setFormat(x!, metered: metered)),
+    );
+  }
+
   /// How the rest streams, without opening it.
   static String _streamLine(SongStreamer st) => switch (st.mode) {
     StreamMode.off => 'Off: songs must be downloaded first',
-    StreamMode.wifi => 'Automatic: full quality, on Wi-Fi',
-    StreamMode.always when st.quality.originalsMetered =>
-      'Mobile data too, as the original files',
-    StreamMode.always => 'Mobile data too, made smaller there',
+    StreamMode.wifi => 'On Wi-Fi: ${_as(st, metered: false)}',
+    StreamMode.always =>
+      'On Wi-Fi: ${_as(st, metered: false)} · '
+          'Mobile data: ${_as(st, metered: true)}',
   };
 
   /// Streaming (5.0 D2.5): whether songs this phone hasn't got play from
@@ -277,10 +297,10 @@ class _KeepSectionsState extends State<KeepSections> {
         'Songs this phone hasn\'t got play from the computer that has them: '
         'those have a cloud, and a tap plays them. What streamed is kept for '
         'a while, so the next play needs no network.\n\n'
-        '${Platform.isIOS ? iosMeteredWords : _meteredWords} On other networks songs '
-        'stream as the original. On a metered one, or when only the relay '
-        'connects the two, they stream Optimised: made smaller by the '
-        'computer, so they start sooner and don\'t pause.\n\n'
+        '${Platform.isIOS ? iosMeteredWords : _meteredWords} What is chosen for '
+        'mobile data holds there, and when only the relay connects the two. '
+        'A smaller copy is made by the computer. Opus starts soonest: AAC and '
+        'MP3 are made whole first.\n\n'
         'Stream songs alone decides whether songs stream over mobile '
         'data, to this phone and from it to a computer. A song kept whole '
         'plays even when streaming is off.',
@@ -297,19 +317,22 @@ class _KeepSectionsState extends State<KeepSections> {
           ],
           onChanged: (x) => unawaited(st.setMode(x)),
         ),
-        // Only then does anything stream there.
-        st.mode != StreamMode.always
+        st.mode == StreamMode.off
             ? null
-            : SettingsTile.toggle(
-                leading: const SettingsIcon(Icons.signal_cellular_alt_rounded),
-                title: 'Full quality on mobile data',
-                subtitle: st.quality.originalsMetered
-                    ? 'The original files, there too'
-                    : 'Songs are made smaller there',
-                value: st.quality.originalsMetered,
-                onChanged: (on) => unawaited(st.setOriginalsMetered(on)),
+            : _streamAs(
+                st,
+                metered: false,
+                icon: Icons.high_quality_rounded,
+                title: 'On Wi-Fi',
               ),
       ),
+      if (st.mode == StreamMode.always)
+        _streamAs(
+          st,
+          metered: true,
+          icon: Icons.signal_cellular_alt_rounded,
+          title: 'On mobile data',
+        ),
       if (st.mode != StreamMode.off)
         SettingsTile.toggle(
           leading: const SettingsIcon(Icons.graphic_eq_rounded),

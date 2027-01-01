@@ -1271,7 +1271,7 @@ class CompanionServer {
     }
   }
 
-  /// What the phone linked now makes for Optimised ([MacPlayback.phoneMakes]).
+  /// The smaller copy the phone linked now makes ([MacPlayback.phoneMakes]).
   FormatProfile? _phoneMakes() {
     final can = [for (final p in live.peers) p.can['file.range'] ?? 0];
     return can.any((v) => v >= 3)
@@ -1317,7 +1317,7 @@ class CompanionServer {
                 uid: p.uid,
                 name: p.name,
                 connected: p.rtt != null && p.lastError == null,
-                optimised: QuickCopies.format,
+                optimised: smallerFormat,
                 fetch: (c, start, length) async {
                   final r = await _peerRange(
                     p,
@@ -1451,6 +1451,7 @@ class CompanionServer {
     server: () => role == DeviceRole.server,
     room: room,
     away: locations.away,
+    format: () => smallerFormat,
     ffmpeg: ffmpeg,
     turn: songs.turn,
     onChange: _changed,
@@ -1518,15 +1519,30 @@ class CompanionServer {
 
   /// Stream quality (5.3): the switch and the player's pick, as on the
   /// phone. Replaces On slow connections (`stream_slow`).
-  StreamQuality get streamQuality => StreamQuality.read(settings.get);
+  StreamQuality get streamQuality => StreamQuality.read(
+    (key) => key == StreamQuality.smallerPref
+        ? smallerFormat.wire
+        : settings.get(key),
+  );
+
+  /// The household's default for a smaller copy, where nobody picks another
+  /// ([SharedSetting.smallerFormat]).
+  FormatProfile get smallerFormat {
+    if (!home.catalogueOpen || home.catalogue.sync == null) {
+      return FormatProfile.suggested();
+    }
+    return FormatProfile.smaller(
+      SharedSettings(home.catalogue).read(SharedSetting.smallerFormat),
+    );
+  }
 
   /// [streamQuality] for the page: the switch and the player's pick.
   Map<String, Object?> streamQualityJson() {
     final q = streamQuality;
     return {
-      'originals_metered': q.originalsMetered,
+      'originals_metered': q.onMetered == FormatProfile.original,
       'pick': q.pick?.wire,
-      // The player's label while the pick holds: "OPTIMISED · YOUR CHOICE".
+      // The player's label while the pick holds.
       'pick_label': q.pick == null ? null : StreamQuality.words(q.pick),
     };
   }
@@ -1560,7 +1576,7 @@ class CompanionServer {
 
   bool _relaySaid = false;
 
-  /// A song from the phone streams at Optimised because only the relay
+  /// A song from the phone streams smaller because only the relay
   /// reaches it: said once each time the path falls back to the relay
   /// (5.3, the same as on the phone).
   void sayRelayOnly(StreamPlan p) {
@@ -1574,8 +1590,8 @@ class CompanionServer {
     post(
       Notice(
         'Streaming',
-        'Only the relay reaches the phone now, so its songs stream at '
-            'Optimised quality. They go back to your setting once a direct connection forms.',
+        'Only the relay reaches the phone now, so its songs stream as '
+            '${p.label}. They go back to your setting once a direct connection forms.',
         kind: NoticeKind.done,
         key: 'streaming:relay',
       ),
@@ -1609,7 +1625,7 @@ class CompanionServer {
     if (was.isEmpty || was == '$metered') return;
     settings.set(StreamQuality.pickPref, '');
     settings.set(_pickMeteredPref, '');
-    final set = StreamQuality.read(settings.get).setting(metered: metered);
+    final set = streamQuality.setting(metered: metered);
     _notify(
       'Streaming',
       metered
@@ -1627,20 +1643,21 @@ class CompanionServer {
   /// from the phone; [pinned] while a copy is chosen for this play.
   /// [ref]: the song it is about.
   Map<String, Object?> streamQualityMenu({bool pinned = false, String? ref}) {
-    final n = phoneNet;
+    final n = phoneNet, makes = _phoneMakes() ?? StreamQuality.optimised;
     return streamQuality
         .menu(
           relayed: n.relayed,
           metered: n.metered,
           pinned: pinned,
           copy: ref == null ? null : playback.phoneCopy(ref),
-          sends: _phoneMakes() ?? StreamQuality.optimised,
+          offers: [makes],
+          sends: makes,
         )
         .toJson();
   }
 
   /// What the page's player can play the song [ref] in: its copies, and the
-  /// two streaming qualities while it comes from the phone ([from]). [loc]
+  /// streaming qualities while it comes from the phone ([from]). [loc]
   /// and [path] name the copy playing, [chosen] when it was picked for this
   /// play (then no quality is ticked). [here]: this computer, to who asks.
   Map<String, Object?> playChoices(
@@ -1699,7 +1716,10 @@ class CompanionServer {
 
   /// Sets the switch, which clears the player's pick.
   void setStreamOriginals(bool onMetered) {
-    settings.set(StreamQuality.originalsPref, onMetered);
+    settings.set(
+      StreamQuality.meteredPref,
+      onMetered ? FormatProfile.original.wire : StreamQuality.follows,
+    );
     settings.set(StreamQuality.pickPref, '');
   }
 
@@ -3318,16 +3338,16 @@ class CompanionServer {
     final near = c == null || q['bg'] == '1' ? null : quick.of(c);
     final asNear = near == null
         ? false
-        : near.asIs
+        : near.as == null
         ? wants == null || !_worth(c!, asked!, wants)
-        : wants == QuickCopies.format;
+        : wants == near.as;
     // Else what is on the drive, when it answers: one that has to spin up
     // first takes many seconds, in which the smaller copy plays.
     if (!asNear && f != null && !await _answers(f, near != null && !app)) {
       f = null;
     }
     if (f == null && c != null && (near != null || _isAway(c))) {
-      if (near == null || (wants == null && !near.asIs && !app)) {
+      if (near == null || (wants == null && near.as != null && !app)) {
         return _json(req, {'error': _driveAway}, kFileAway);
       }
       f = near.file;
@@ -3389,17 +3409,19 @@ class CompanionServer {
         }, 409);
       } else if (worth) {
         final from = f.path;
+        // One made from the smaller copy isn't the one the file would give.
+        final name = '${streamKey(c)}${f == near?.file ? '-away' : ''}';
         try {
           final sw = Stopwatch()..start();
           // A device filling itself can wait; a listener can't.
           if (q['bg'] == '1') {
             await songs.turn(atMost: const Duration(seconds: 10));
             copy = LiteCopy.whole(
-              await _lite.get(streamKey(c), from, ff.background, format: conv),
+              await _lite.get(name, from, ff.background, format: conv),
             );
           } else {
             final made = await songs.during(
-              () => _lite.stream(streamKey(c), from, ff, format: conv),
+              () => _lite.stream(name, from, ff, format: conv),
             );
             copy = made;
             // The part asked for; the rest comes as it is sent.
@@ -4255,7 +4277,7 @@ class CompanionServer {
           final v = body['quality'];
           final f = v == null ? null : StreamQuality.pickOf(v);
           if (v != null && f == null) {
-            throw const FormatException('Pick Original or Optimised');
+            throw const FormatException('That isn\'t a streaming quality');
           }
           if (pagePlayer.open) setStreamPick(f);
           pagePlayer.send({'op': 'quality'});
@@ -5196,7 +5218,9 @@ class CompanionServer {
   /// Chooses [value] on every device. Throws [FormatException] when it isn't
   /// one of the setting's choices.
   void shareSetting(SharedSetting s, String value) {
-    if (SharedSettings(home.catalogue).write(s, value)) _changed();
+    if (!SharedSettings(home.catalogue).write(s, value)) return;
+    if (s == SharedSetting.smallerFormat) quick.soon();
+    _changed();
   }
 
   /// Why this computer has no Soulseek login it can open: none set for the

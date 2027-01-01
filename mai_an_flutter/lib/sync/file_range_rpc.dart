@@ -181,7 +181,7 @@ class FileRangeService {
     if (as != null &&
         (asOpus
             ? copies == null || as != StreamQuality.optimised
-            : make == null)) {
+            : as.byComputer || make == null)) {
       throw const RpcException(
         RpcException.unavailable,
         'This phone sends songs only as they are',

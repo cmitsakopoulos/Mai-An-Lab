@@ -401,9 +401,10 @@ const uiHtml = r'''<!doctype html>
         <div class="head"><div><h2>Logins</h2><div class="sub">One login for all your devices.</div></div><div class="right" id="loginsRight"></div></div>
         <div id="loginsCard"></div>
       </div>
-      <div class="card" data-block="quality" data-group="online" data-keywords="default quality download flac mp3 hi-res hires cd bitrate tier format">
+      <div class="card" data-block="quality" data-group="online" data-keywords="default quality download flac mp3 aac opus hi-res hires cd bitrate tier format smaller stream streaming">
         <div class="head"><h2>Downloads</h2></div>
         <div class="opt" style="border-top:0"><div><div class="t">Default quality</div><div class="x">Used for every download, on all your devices.</div></div><select id="shQuality" aria-label="Default quality"></select></div>
+        <div class="opt fc-opt"><div><div class="t">Default format</div><div class="x">For smaller copies and streaming, on all your devices.</div></div><div id="shFormat"></div></div>
       </div>
       <div class="card" data-block="sharing" data-group="online" data-keywords="soulseek share shared sharing folder files upload uploads rescan">
         <div class="head"><div><h2>Soulseek sharing</h2><div class="sub">Shared while this computer is online on Soulseek. Your phone has its own folder.</div></div></div>
@@ -468,7 +469,7 @@ const uiHtml = r'''<!doctype html>
 
   <!-- ── Now playing on the phone (v3): only while the link is live ── -->
   <div class="mini" id="mini" hidden aria-label="Now playing">
-    <div class="np-say" id="miniSay" role="status" hidden><i aria-hidden="true"></i><span id="miniSayT"></span><button type="button" id="miniGo" hidden>Switch to Optimised</button></div>
+    <div class="np-say" id="miniSay" role="status" hidden><i aria-hidden="true"></i><span id="miniSayT"></span><button type="button" id="miniGo" hidden>Use a smaller copy</button></div>
     <div class="who-np">
       <button class="art-btn" id="miniOpen" title="Now playing and up next" aria-label="Open Now playing" aria-controls="qd"><span class="art" id="miniArt"></span></button>
       <div class="meta"><button class="ttl ell" id="miniTitle" title="Now playing and up next" aria-controls="qd"></button><div class="sub ell" id="miniSub"></div></div>

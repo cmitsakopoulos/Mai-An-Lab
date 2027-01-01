@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:mai_an_core/formats.dart';
 import 'package:mai_an_core/search_result.dart';
+import 'package:mai_an_core/shared_settings.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -17,6 +18,9 @@ void main() {
         FormatProfile.opus192,
         FormatProfile.opus160,
         FormatProfile.aac192,
+        FormatProfile.mp3At320,
+        FormatProfile.mp3At256,
+        FormatProfile.mp3At192,
         FormatProfile.aacVbr,
       ]);
       final wires = FormatProfile.values.map((p) => p.wire).toSet();
@@ -39,6 +43,9 @@ void main() {
         FormatProfile.high,
         FormatProfile.aac256,
         FormatProfile.aac192,
+        FormatProfile.mp3At320,
+        FormatProfile.mp3At256,
+        FormatProfile.mp3At192,
       ]);
       expect(FormatProfile.conversionProfiles, [
         FormatProfile.cd,
@@ -166,6 +173,9 @@ void main() {
         'opus_256k': 'Opus 256',
         'opus_192k': 'Opus 192',
         'opus_160k': 'Opus 160',
+        'mp3_320k': 'MP3 320',
+        'mp3_256k': 'MP3 256',
+        'mp3_192k': 'MP3 192',
       });
       for (final p in FormatProfile.conversionProfiles) {
         expect(FormatProfile.qualityLabels[p.wire], p.transferLabel);
@@ -485,7 +495,50 @@ void main() {
     expect(iphone, contains(FormatProfile.suggested(iphone: true)));
   });
 
-  test('a phone makes no Opus: the copy waits for a computer', () {
+  test('MP3: a constant bitrate, with the cover', () {
+    for (final f in FormatProfile.values.where((f) => f.isMp3)) {
+      final said = f
+          .ffmpegArgs('a.flac', 'b.mp3', sourceSampleRate: 96000)
+          .join(' ');
+      expect(said, contains('-c:a libmp3lame -b:a ${f.bitrateKbps}k'));
+      expect(said, contains('-ar 48000'));
+      expect(said, contains('attached_pic'));
+      expect((f.extension, f.codec, f.byComputer), ('mp3', 'MP3', true));
+    }
+    // The download tier of that name is still AAC 320.
+    expect(FormatProfile.tryParse('mp3'), FormatProfile.high);
+  });
+
+  test('the default for a smaller copy, and what an iPhone takes for it', () {
+    expect(FormatProfile.smaller(null), FormatProfile.opus192);
+    expect(FormatProfile.smaller('flac_16'), FormatProfile.opus192);
+    expect(FormatProfile.smaller('mp3_320k'), FormatProfile.mp3At320);
+    for (final f in FormatProfile.smallerFormats) {
+      final there = FormatProfile.smaller(f.wire, iphone: true);
+      expect(there.isOpus, isFalse);
+      if (!f.isOpus) expect(there, f);
+      expect(SharedSetting.smallerFormat.parse(f.wire), f.wire);
+    }
+    expect(SharedSetting.smallerFormat.choices, {
+      for (final f in FormatProfile.smallerFormats) f.wire,
+    });
+  });
+
+  test('another type starts at the default, else the nearest bitrate', () {
+    const from = FormatProfile.opus160;
+    expect(
+      from.inFamily(FormatFamily.mp3, usual: FormatProfile.mp3At320),
+      FormatProfile.mp3At320,
+    );
+    expect(from.inFamily(FormatFamily.mp3), FormatProfile.mp3At192);
+    expect(
+      FormatProfile.high.inFamily(FormatFamily.opus),
+      FormatProfile.opus256,
+    );
+    expect(from.inFamily(FormatFamily.original), FormatProfile.original);
+  });
+
+  test('a phone makes no Opus or MP3: the copy waits for a computer', () {
     final p = planLocalDownloadConversion(
       source: const AudioQuality(lossless: true),
       deviceFormat: FormatProfile.opus192,
@@ -493,7 +546,7 @@ void main() {
       isPhone: true,
     );
     expect(p.site, ConversionSite.none);
-    expect(p.reason, contains('a computer makes the Opus copy'));
+    expect(p.reason, contains('a computer makes the smaller copy'));
   });
 
   test('toJson serializes cleanly for every profile', () {
