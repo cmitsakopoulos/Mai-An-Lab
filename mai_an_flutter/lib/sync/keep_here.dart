@@ -163,8 +163,49 @@ class KeepHere {
 
   bool isKept(String? uid) => uid != null && keep.contains(uid);
 
-  /// Marks [uids], or unmarks them; how many changed.
+  static const pickedPref = 'library_song_quality';
+
+  /// The songs downloaded in a quality picked for them alone, by uid, as the
+  /// wire of it. It goes before [format], now and in every later round.
+  Map<String, String> get picked {
+    final v = _read(pickedPref);
+    if (v is! String || v.isEmpty) return const {};
+    try {
+      final m = jsonDecode(v);
+      return m is Map
+          ? {for (final e in m.entries) '${e.key}': '${e.value}'}
+          : const {};
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  /// The quality the song [uid] is kept in.
+  FormatProfile formatOf(String? uid) => switch (picked[uid]) {
+    final v? => parseDeviceKeepFormat(v),
+    _ => format,
+  };
+
+  /// Keeps [uids] in [f]; null, or the quality all songs have: as the rest.
+  Future<void> pick(Iterable<String> uids, FormatProfile? f) async {
+    final all = {...picked};
+    final own = f != null && !(qualityPicked && f == format);
+    var changed = false;
+    for (final u in uids) {
+      if (own) {
+        changed |= all[u] != f.wire;
+        all[u] = f.wire;
+      } else {
+        changed |= all.remove(u) != null;
+      }
+    }
+    if (changed) await _write(pickedPref, jsonEncode(all));
+  }
+
+  /// Marks [uids], or unmarks them, which ends a quality of their own; how
+  /// many changed.
   Future<int> mark(Iterable<String> uids, {required bool on}) async {
+    if (!on) await pick(uids, null);
     final k = keep;
     var n = 0;
     for (final u in uids) {

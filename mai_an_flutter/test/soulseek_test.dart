@@ -2584,11 +2584,8 @@ void main() {
     final track = set.tracks.single;
     expect(resultFormat(track), 'FLAC');
     expect(resultSeconds(track), 245);
-    expect(
-      resultSubtitle(track),
-      'Artist  ·  Album  ·  1 source  ·  FLAC  ·  3.0 MB',
-    );
-    expect(resultSubtitle(set.albums.single), 'Artist  ·  1 file  ·  1 source');
+    expect(resultSubtitle(track), 'Artist · Album · FLAC · 3.0 MB');
+    expect(resultSubtitle(set.albums.single), 'Artist · 1 file');
     final details = {
       for (final (k, v) in SearchResultCard.details(track)) k: v,
     };

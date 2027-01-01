@@ -340,9 +340,13 @@ void main() {
       find.textContaining('The Box holds the very same file'),
       findsOneWidget,
     );
+    // The phone stops wanting it, or it would come straight back.
+    final letGo = <String>[];
+    lib.onLetGo = (uid) async => letGo.add(uid);
     await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
     await settle();
     await settle(); // the delete, then the two reads of the library
+    expect(letGo, hasLength(1));
     expect(second.existsSync(), isFalse);
     expect(find.text('Second'), findsOneWidget);
     expect(notices, noticed(LibraryController.removedFromPhone));

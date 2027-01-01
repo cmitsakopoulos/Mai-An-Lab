@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show md5;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:mai_an_core/song_match.dart' show ArtWeb, LibraryArt;
@@ -134,6 +136,25 @@ abstract final class LibraryPictures {
         w.close();
       }
     });
+  }
+
+  /// The small copy of a cover online, for a search result. Kept with the
+  /// others, so the next search has it at once.
+  static Future<String?> online(String url) {
+    final web = _web;
+    if (web == null) return Future.value();
+    final name = 'web_${md5.convert(utf8.encode(url))}.jpg';
+    return _at[name] ??=
+        _file(name, () async {
+          final w = web();
+          try {
+            return (await w.small(url))?.bytes;
+          } finally {
+            w.close();
+          }
+        }).whenComplete(() {
+          _at.remove(name);
+        });
   }
 
   static int _n = 0;

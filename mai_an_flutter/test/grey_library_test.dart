@@ -6,6 +6,7 @@ import 'dart:io';
 import 'notice_log.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_core/catalogue.dart' show FormatProfile;
 import 'package:mai_an_lab/core/haptics.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/library/browse_controller.dart';
@@ -52,10 +53,12 @@ class _Host implements SyncHost {
 class _Spy extends CompanionSyncManager {
   _Spy() : super(_Host(), listenerFactory: (f) => FakeListener(f, []));
   final asked = <({List<String> uids})>[];
+  FormatProfile? as;
 
   @override
-  Future<KeepWhen> keepSongs(List<String> uids) async {
+  Future<KeepWhen> keepSongs(List<String> uids, {FormatProfile? as}) async {
     asked.add((uids: uids));
+    this.as = as;
     return KeepWhen.freePath;
   }
 }
@@ -279,7 +282,7 @@ void main() {
     BringHere? bring(String title) => bringHere(
       spy,
       lib.rows.firstWhere((t) => t.title == title),
-      download: () {},
+      download: ([as]) {},
     );
     expect(bring('Here'), isNull);
     expect(bring('On the computer')!.line, '29.6 MB');

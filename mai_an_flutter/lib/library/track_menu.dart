@@ -34,8 +34,19 @@ typedef InPlaylistActions = ({
 });
 
 /// Getting a song onto this phone, or with [cancels] stopping it; greyed when
-/// [run] is null. [line] says what it weighs, or why not.
-typedef BringHere = ({bool cancels, String? line, VoidCallback? run});
+/// [run] is null. [line] says what it weighs, or why not. [as] are the
+/// qualities it can come in instead, behind the button that says [quality];
+/// empty when there is nothing to choose.
+typedef BringHere = ({
+  bool cancels,
+  String? line,
+  VoidCallback? run,
+  String? quality,
+  List<BringAs> as,
+});
+
+/// One quality a song can come in, with what it weighs in it.
+typedef BringAs = ({String title, String line, bool usual, VoidCallback run});
 
 /// The long-press menu, the same for every song wherever its file is: the
 /// track card, quick buttons (Play next, Queue, Playlist, and Radio for a song
@@ -96,6 +107,8 @@ Future<void> showTrackMenu(
             bring.run,
             subtitle: bring.line,
             iconColor: bring.run == null ? dim.withValues(alpha: .38) : null,
+            choice: bring.quality,
+            choices: bring.as,
           ),
         if (keep != null)
           _MenuEntry(
@@ -237,12 +250,18 @@ class _MenuEntry {
     this.run, {
     this.subtitle,
     this.iconColor,
+    this.choice,
+    this.choices = const [],
   });
   final IconData icon;
   final String title;
   final VoidCallback? run;
   final String? subtitle;
   final Color? iconColor;
+
+  /// What a tap takes, on a button at the end that opens [choices].
+  final String? choice;
+  final List<BringAs> choices;
 }
 
 class _MenuGroup {
@@ -294,16 +313,56 @@ class _TrackMenuBody extends StatefulWidget {
 class _TrackMenuBodyState extends State<_TrackMenuBody> {
   String? _open;
 
-  Widget _row(_MenuEntry e, {double indent = 0}) => Padding(
-    padding: EdgeInsets.only(left: indent),
-    child: MenuRow(
-      icon: e.icon,
-      title: e.title,
-      subtitle: e.subtitle,
-      iconColor: e.iconColor ?? context.palette.accent,
-      onTap: widget.close(e.run),
-    ),
-  );
+  Widget _row(_MenuEntry e, {double indent = 0}) {
+    final open = _open == e.title;
+    final accent = context.palette.accent;
+    final row = Padding(
+      padding: EdgeInsets.only(left: indent),
+      child: MenuRow(
+        icon: e.icon,
+        title: e.title,
+        subtitle: e.subtitle,
+        iconColor: e.iconColor ?? accent,
+        trailing: e.choices.isEmpty
+            ? null
+            : _ChoiceButton(
+                label: e.choice ?? '',
+                open: open,
+                onTap: () => setState(() => _open = open ? null : e.title),
+              ),
+        onTap: widget.close(e.run),
+      ),
+    );
+    if (e.choices.isEmpty) return row;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        row,
+        Reveal(
+          child: open
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final c in e.choices)
+                      Padding(
+                        padding: EdgeInsets.only(left: indent + 16),
+                        child: MenuRow(
+                          icon: c.usual
+                              ? Icons.check_circle_rounded
+                              : Icons.circle_outlined,
+                          title: c.title,
+                          subtitle: c.line,
+                          iconColor: c.usual ? accent : context.tones.dim,
+                          onTap: widget.close(c.run),
+                        ),
+                      ),
+                  ],
+                )
+              : null,
+        ),
+      ],
+    );
+  }
 
   Widget _group(_MenuGroup g) {
     if (g.entries.length == 1) return _row(g.entries.single);
@@ -368,6 +427,47 @@ class _TrackMenuBodyState extends State<_TrackMenuBody> {
       ],
     ],
   );
+}
+
+/// The dropdown at the end of a row: what a tap on the row takes.
+class _ChoiceButton extends StatelessWidget {
+  const _ChoiceButton({
+    required this.label,
+    required this.open,
+    required this.onTap,
+  });
+  final String label;
+  final bool open;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = context.palette.accent;
+    return Semantics(
+      button: true,
+      expanded: open,
+      label: 'Quality',
+      child: Tooltip(
+        message: 'Choose the quality',
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(Tokens.radiusControl),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 44),
+            padding: const EdgeInsets.only(left: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(label, style: TextStyle(color: accent, fontSize: 13)),
+                const SizedBox(width: 4),
+                ExpandChevron(expanded: open, accent: accent),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// One of the quick buttons: icon over a short label, in an outlined tile.

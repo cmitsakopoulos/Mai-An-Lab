@@ -72,36 +72,59 @@ String? cannotGet(Track t) {
 /// The one row of a song's menu about having it on this phone, for a song
 /// that is not: Download with what it weighs, Cancel while it is on its way,
 /// or greyed with why it can't come. Null for a song that is here, and
-/// without a computer to get it from. [download] starts it.
+/// without a computer to get it from. [download] starts it, in the quality
+/// picked in the row's dropdown; without one as every other song.
 BringHere? bringHere(
   CompanionSyncManager? sync,
   Track t, {
-  required VoidCallback download,
+  required void Function([FormatProfile? as]) download,
 }) {
+  BringHere row({bool cancels = false, String? line, VoidCallback? run}) =>
+      (cancels: cancels, line: line, run: run, quality: null, as: const []);
   final uid = t.songUid;
   if (t.onPhone || sync == null || uid == null) return null;
   final why = t.canGet ? null : _whereNot(t.place ?? 'Nowhere');
   // Every song comes: there is nothing to ask for, or to cancel.
   if (sync.coming.all) {
-    return (
-      cancels: false,
-      line: why ?? 'Comes by itself: this phone keeps every song',
-      run: null,
-    );
+    return row(line: why ?? 'Comes by itself: this phone keeps every song');
   }
   if (sync.keepHere.isKept(uid)) {
-    return (
+    return row(
       cancels: true,
       line: why ?? 'On its way to this phone',
       run: () => sync.stopComing([uid]),
     );
   }
-  if (why != null) return (cancels: false, line: why, run: null);
-  final bytes = bytesHere([t], sync.keepHere.format);
+  if (why != null) return row(line: why);
+  final keep = sync.keepHere;
+  String? size(FormatProfile f) => switch (bytesHere([t], f)) {
+    0 => null,
+    final n => sizeLabel(n),
+  };
+  // An MP3 or AAC comes as it is: nothing to choose. Nor before the first
+  // download, which asks for the quality of all of them.
+  if (!keep.qualityPicked || !qualityMatters([t])) {
+    return row(line: size(keep.format), run: download);
+  }
+  final now = keep.format;
   return (
     cancels: false,
-    line: bytes > 0 ? sizeLabel(bytes) : null,
+    line: size(now),
     run: download,
+    quality: now == FormatProfile.original ? 'Original' : now.shortLabel,
+    as: [
+      for (final (f, title, _) in _qualities(now))
+        (
+          title: title,
+          line: [
+            if (f != FormatProfile.original && f.shortLabel != title)
+              f.shortLabel,
+            ?size(f),
+          ].join(' · '),
+          usual: f == now,
+          run: () => download(f),
+        ),
+    ],
   );
 }
 
@@ -128,13 +151,15 @@ String keepWhenLabel(KeepWhen w) => switch (w) {
 /// connected computer holds and starts the fill. Those that can't come are
 /// left out and said so. [say] shows the outcome; with [quiet] only what the
 /// screen doesn't show already: that they don't come now, or not all of them.
-/// With [ask] the first download asks for the quality ([pickQuality]).
+/// With [ask] the first download asks for the quality ([pickQuality]); with
+/// [as] these songs come in that one, and the others as before.
 Future<void> keepGrey(
   CompanionSyncManager? sync,
   List<Track> songs, {
   required void Function(String) say,
   bool quiet = false,
   BuildContext? ask,
+  FormatProfile? as,
 }) async {
   final missing = [
     for (final t in songs)
@@ -157,19 +182,20 @@ Future<void> keepGrey(
     );
     return;
   }
-  if (ask != null &&
+  if (as == null &&
+      ask != null &&
       ask.mounted &&
       !sync.keepHere.qualityPicked &&
       qualityMatters(can) &&
       !await pickQuality(ask, sync, can)) {
     return;
   }
-  final when = await sync.keepSongs([for (final t in can) t.songUid!]);
+  final when = await sync.keepSongs([for (final t in can) t.songUid!], as: as);
   final left = missing.length - can.length;
   if (quiet && when == KeepWhen.now && left == 0) return;
   final what = can.length == 1
       ? "'${can.single.title}'"
-      : songsLabel(can, sync.keepHere.format);
+      : songsLabel(can, as ?? sync.keepHere.format);
   say(
     'Downloading $what · ${keepWhenLabel(when)}'
     '${left > 0 ? ' · $left can not come now' : ''}',
@@ -190,6 +216,20 @@ bool qualityMatters(Iterable<Track> songs) =>
     bytesHere(songs, FormatProfile.original) >
     bytesHere(songs, FormatProfile.suggested(iphone: _iphone));
 
+/// The qualities to choose from, each with a name and a line: [now] too, when
+/// it was picked elsewhere.
+List<(FormatProfile, String, String)> _qualities(FormatProfile? now) {
+  final best = FormatProfile.suggested(iphone: _iphone);
+  return [
+    (best, 'Saves space', 'Sounds the same to nearly everyone'),
+    if (!_iphone) (FormatProfile.opus256, 'Higher quality', 'A little larger'),
+    (FormatProfile.original, 'Original files', 'Nothing left out'),
+    if (now != null &&
+        !{best, FormatProfile.opus256, FormatProfile.original}.contains(now))
+      (now, now.shortLabel, 'Picked in Devices & Sync'),
+  ];
+}
+
 /// Asks how [songs] are kept on this phone, each choice with what they weigh
 /// in it. One tap picks. Asked by itself once, with the first download; the
 /// download card opens it again. False when it was put away unanswered.
@@ -201,14 +241,7 @@ Future<bool> pickQuality(
   final best = FormatProfile.suggested(iphone: _iphone);
   final keep = sync.keepHere;
   final now = keep.qualityPicked ? keep.format : null;
-  final choices = [
-    (best, 'Saves space', 'Sounds the same to nearly everyone'),
-    if (!_iphone) (FormatProfile.opus256, 'Higher quality', 'A little larger'),
-    (FormatProfile.original, 'Original files', 'Nothing left out'),
-    if (now != null &&
-        !{best, FormatProfile.opus256, FormatProfile.original}.contains(now))
-      (now, now.shortLabel, 'Picked in Devices & Sync'),
-  ];
+  final choices = _qualities(now);
   final free = await freeRoom();
   if (!context.mounted) return false;
   final picked = await showFrostedSheet<FormatProfile>(

@@ -20,6 +20,7 @@ class LibrarySyncer {
     required this.deviceName,
     this.keepFormat,
     this.onChanged,
+    this.onDownloads,
     this.page = kSyncDefaultLimit,
   });
 
@@ -35,6 +36,10 @@ class LibrarySyncer {
 
   /// Something arrived from the Mac: the screens read the library again.
   final Future<void> Function()? onChanged;
+
+  /// Only the household's downloads moved on, several times a second while
+  /// one runs: the library needn't be read again. Unset, [onChanged] it is.
+  final Future<void> Function()? onDownloads;
 
   final int page;
 
@@ -131,8 +136,9 @@ class LibrarySyncer {
         if (repo == null || !repo.writable) break;
         final name = await deviceName();
         final fmt = keepFormat ?? this.keepFormat?.call();
+        final here = _PhoneStore(repo, name, keepFormat: fmt?.wire);
         final one = await syncWith(
-          _PhoneStore(repo, name, keepFormat: fmt?.wire),
+          here,
           RemoteStore(
             (op, body) => c.syncCall(op, body),
             device: await deviceUid(),
@@ -146,7 +152,8 @@ class LibrarySyncer {
         lastAt = DateTime.now();
         if (one.changedHere) {
           try {
-            await onChanged?.call();
+            await (here.onlyDownloads ? onDownloads ?? onChanged : onChanged)
+                ?.call();
           } catch (e) {
             debugPrint('library sync: refreshing the screens failed: $e');
           }
@@ -172,6 +179,9 @@ class _PhoneStore implements SyncStore {
   final String name;
   final String? keepFormat;
 
+  /// Nothing but the progress of download jobs has arrived.
+  bool onlyDownloads = true;
+
   static Map<String, int> _vec(Object? v) => {
     if (v is Map)
       for (final e in v.entries) '${e.key}': (e.value as num).toInt(),
@@ -189,6 +199,10 @@ class _PhoneStore implements SyncStore {
   Future<Map<String, int>> accept(
     List<SyncRow> rows, {
     Map<String, int>? seen,
-  }) async =>
-      _vec(await repo.syncAccept([for (final r in rows) r.toJson()], seen));
+  }) async {
+    if (rows.any((r) => r.entity != 'download_job')) onlyDownloads = false;
+    return _vec(
+      await repo.syncAccept([for (final r in rows) r.toJson()], seen),
+    );
+  }
 }

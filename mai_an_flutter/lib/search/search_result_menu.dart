@@ -8,6 +8,7 @@ import '../ui/frost.dart';
 import '../ui/tokens.dart';
 import '../settings/settings_kit.dart';
 import 'local_search.dart';
+import 'result_cover.dart';
 import 'search_cards.dart';
 import 'search_messages.dart';
 import 'search_result_adapter.dart';
@@ -147,6 +148,11 @@ class SearchResultCard extends StatelessWidget {
       final path =
           '${item['folder'] ?? _folderOf('${item['filename'] ?? ''}')}';
       if (path.isNotEmpty) out.add(('Folder', path));
+      // The row shows the names read out of it.
+      final file = '${item['filename'] ?? ''}'.split(RegExp(r'[\\/]')).last;
+      if (mType == 'track' && file.isNotEmpty && item['about'] != null) {
+        out.add(('File', file));
+      }
     } else {
       final album = stripMarkup('${item['album'] ?? ''}');
       if (mType == 'track' && album.isNotEmpty) out.add(('Album', album));
@@ -192,9 +198,8 @@ class SearchResultCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final mType = '${item['media_type'] ?? 'track'}';
-    final title = stripMarkup(
-      '${item['ui_title'] ?? item['name'] ?? 'Unknown'}',
-    );
+    final title = resultTitle(item);
+    final about = resultAbout(item);
     final sub = resultSubtitle(item);
     final format = mType == 'track' ? resultFormat(item) : null;
     final lines = details(item);
@@ -207,7 +212,13 @@ class SearchResultCard extends StatelessWidget {
             children: [
               Padding(
                 padding: const EdgeInsets.only(top: 2),
-                child: format != null
+                child: about != null
+                    ? ResultCover(
+                        artist: about.artist,
+                        album: about.album,
+                        icon: searchTypeIcon(mType),
+                      )
+                    : format != null
                     ? FormatBadge(label: format)
                     : SizedBox(
                         width: 42,
@@ -274,6 +285,7 @@ class SearchResultCard extends StatelessWidget {
                     Expanded(
                       child: SelectableText(
                         value,
+                        minLines: 1,
                         maxLines: label == 'Folder' ? 3 : 1,
                         style: TextStyle(
                           color: context.tones.text,

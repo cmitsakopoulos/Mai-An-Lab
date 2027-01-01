@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:mai_an_core/catalogue.dart' show FormatProfile;
 
 import '../core/notify.dart';
 import '../data/library_repository.dart';
@@ -491,11 +492,12 @@ class _PlaylistPageState extends State<PlaylistPage> {
         ),
       );
 
-  Future<void> _download(List<Track> songs) => keepGrey(
+  Future<void> _download(List<Track> songs, [FormatProfile? as]) => keepGrey(
     actions.sync,
     songs,
     say: PlaylistActions.sayer(context),
     ask: context,
+    as: as,
   );
 
   Widget _row(int i, String? playing, {required bool moves}) {
@@ -625,7 +627,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
         removeFromDevice: null,
         deleteFromLibrary: null,
       ),
-      bring: bringHere(sync, t, download: () => _download([t])),
+      bring: bringHere(sync, t, download: ([as]) => _download([t], as)),
       playlistFrom: here && actions.canWrite
           ? () => actions.createSmart(context, kind: SmartKind.walk, seed: t)
           : null,

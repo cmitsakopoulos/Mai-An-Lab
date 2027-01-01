@@ -35,6 +35,7 @@ class MediaRow extends StatelessWidget {
     this.dimmed = false,
     this.selected,
     this.leading,
+    this.tag,
     this.trailing,
     this.onTap,
     this.onLongPress,
@@ -88,6 +89,9 @@ class MediaRow extends StatelessWidget {
 
   /// In place of the format badge.
   final Widget? leading;
+
+  /// A small mark before the subtitle: a result's format.
+  final Widget? tag;
   final Widget? trailing;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
@@ -118,7 +122,8 @@ class MediaRow extends StatelessWidget {
                   final ticked? => SizedBox(
                     // The switcher drops the old child at once without keys.
                     key: const ValueKey('tick'),
-                    width: 42,
+                    // A result's cover is wider; the text stays where it is.
+                    width: isSearch && leading != null && depth == 0 ? 48 : 42,
                     child: Checkbox(
                       value: ticked,
                       onChanged: onTap == null ? null : (_) => onTap!(),
@@ -153,13 +158,16 @@ class MediaRow extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: playing ? accent : context.tones.dim,
-                        fontSize: isSearch ? 13 : 12,
+                    TaggedLine(
+                      tag: tag,
+                      line: Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: playing ? accent : context.tones.dim,
+                          fontSize: isSearch ? 13 : 12,
+                        ),
                       ),
                     ),
                   ],
@@ -179,4 +187,24 @@ class MediaRow extends StatelessWidget {
       child: row,
     );
   }
+}
+
+/// A row's second line, after its [tag] where it has one.
+class TaggedLine extends StatelessWidget {
+  const TaggedLine({super.key, required this.tag, required this.line});
+
+  final Widget? tag;
+  final Widget line;
+
+  @override
+  Widget build(BuildContext context) => switch (tag) {
+    null => line,
+    final tag => Row(
+      children: [
+        tag,
+        const SizedBox(width: 7),
+        Expanded(child: line),
+      ],
+    ),
+  };
 }

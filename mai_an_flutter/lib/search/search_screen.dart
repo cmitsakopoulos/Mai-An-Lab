@@ -2,6 +2,7 @@ import 'soulseek_query.dart';
 import 'soulseek_query_ui.dart';
 import 'package:mai_an_core/formats.dart';
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -18,6 +19,7 @@ import '../metadata/song_facts.dart';
 import '../metadata/song_facts_view.dart' show FactsHomeCard;
 import '../settings/settings_search.dart';
 import '../ui/frost.dart';
+import '../ui/arrive.dart';
 import '../ui/page_header.dart';
 import '../ui/glass_search_bar.dart';
 import '../ui/choice_menu.dart';
@@ -744,7 +746,7 @@ class _SearchScreenState extends State<SearchScreen> {
               onPlayTrack: widget.onPlayTrack,
               onOpenInLibrary: widget.onOpenInLibrary,
             ),
-          for (var i = 0; i < 8; i++) const SearchSkeletonRow(),
+          const SearchSkeleton(),
         ],
       );
     }
@@ -924,19 +926,16 @@ class _SearchScreenState extends State<SearchScreen> {
             itemBuilder: (context, gi) {
               final g = groups[gi];
               final rk = ctrl.resultKey(g.root.item);
-              final isFresh =
-                  _seenRowKeys.add(rk) && hadSeenBefore && animateStreamed;
-              Widget wrapFresh(Widget w) => isFresh
-                  ? TweenAnimationBuilder<double>(
-                      key: ValueKey('fresh:$rk'),
-                      tween: Tween(begin: 0, end: 1),
-                      duration: const Duration(milliseconds: 180),
-                      curve: Curves.easeOut,
-                      builder: (_, v, child) =>
-                          Opacity(opacity: v, child: child),
-                      child: w,
-                    )
-                  : w;
+              final isFresh = _seenRowKeys.add(rk) && animateStreamed;
+              // The first ones come one after the other, down the page.
+              Widget wrapFresh(Widget w) => Arrive(
+                key: ValueKey('row:$rk'),
+                moves: isFresh,
+                delay: Duration(
+                  milliseconds: hadSeenBefore ? 0 : 35 * math.min(gi, 10),
+                ),
+                child: w,
+              );
               final rootWidget = _buildResultRow(
                 ctrl,
                 g.startIndex,
@@ -956,47 +955,52 @@ class _SearchScreenState extends State<SearchScreen> {
                     ctrl,
                     idx,
                     child.item,
+                    parent: g.root.item,
                     depth: child.depth,
                     transfers: transfers,
                     job: job,
                   ),
               ];
-              return AnimatedContainer(
-                duration: noMotion
-                    ? Duration.zero
-                    : const Duration(milliseconds: 220),
-                curve: Curves.easeOutCubic,
-                margin: EdgeInsets.symmetric(vertical: open ? 6 : 0),
-                decoration: open
-                    ? BoxDecoration(
-                        color: context.tones.surface.withValues(alpha: 0.72),
-                        borderRadius: BorderRadius.circular(Tokens.radiusCard),
-                        border: Border.all(color: context.tones.edge),
-                      )
-                    : const BoxDecoration(),
-                clipBehavior: open ? Clip.antiAlias : Clip.none,
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      rootWidget,
-                      Reveal(
-                        child: open
-                            ? Padding(
-                                padding: const EdgeInsets.only(
-                                  left: 8,
-                                  right: 8,
-                                  bottom: 6,
-                                ),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: childWidgets,
-                                ),
-                              )
-                            : null,
-                      ),
-                    ],
+              return wrapFresh(
+                AnimatedContainer(
+                  duration: noMotion
+                      ? Duration.zero
+                      : const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  margin: EdgeInsets.symmetric(vertical: open ? 6 : 0),
+                  decoration: open
+                      ? BoxDecoration(
+                          color: context.tones.surface.withValues(alpha: 0.72),
+                          borderRadius: BorderRadius.circular(
+                            Tokens.radiusCard,
+                          ),
+                          border: Border.all(color: context.tones.edge),
+                        )
+                      : const BoxDecoration(),
+                  clipBehavior: open ? Clip.antiAlias : Clip.none,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        rootWidget,
+                        Reveal(
+                          child: open
+                              ? Padding(
+                                  padding: const EdgeInsets.only(
+                                    left: 8,
+                                    right: 8,
+                                    bottom: 6,
+                                  ),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: childWidgets,
+                                  ),
+                                )
+                              : null,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               );
@@ -1129,6 +1133,7 @@ class _SearchScreenState extends State<SearchScreen> {
     required int depth,
     required Map<String, SoulseekTransfer> transfers,
     required DownloadJob? job,
+    Map<String, Object?>? parent,
   }) {
     final mType = '${item['media_type'] ?? 'track'}';
     if (mType == 'track' &&
@@ -1176,6 +1181,7 @@ class _SearchScreenState extends State<SearchScreen> {
     };
     return SearchResultRow(
       item: item,
+      parent: parent,
       depth: depth,
       selectionMode: ctrl.selectionMode,
       selected: ctrl.isSelected(item),

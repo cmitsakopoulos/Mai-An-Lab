@@ -280,15 +280,13 @@ class HouseholdDownloads extends ChangeNotifier {
     if (j.cancelRequested && !j.phase.terminal) {
       return 'Stop requested on $host';
     }
-    final done = j.progress.items
-        .where((i) => i.state == DownloadItemState.done)
-        .length;
     return switch (j.phase) {
       DownloadJobPhase.queued =>
         waiting(j) ? 'Waiting for $host to come online' : 'Queued on $host',
       DownloadJobPhase.waitingForHandover => 'Waiting for Soulseek on $host',
-      DownloadJobPhase.transferring =>
-        '$host is downloading · $done of ${j.items.length}',
+      DownloadJobPhase.transferring when j.fraction == null =>
+        'Starting on $host',
+      DownloadJobPhase.transferring => '$host is downloading · ${j.howFar}',
       DownloadJobPhase.pausedInUse =>
         'Soulseek is in use on your phone. Paused on $host.',
       DownloadJobPhase.cancelled => 'Stopped on $host',
@@ -333,6 +331,12 @@ class HouseholdDownloads extends ChangeNotifier {
           onCancel: () => unawaited(stop(job.uid)),
         ),
       );
+      if (job.phase == DownloadJobPhase.transferring && !job.cancelRequested) {
+        if (job.percent case final percent?) {
+          card.update(percent, 100, line(job));
+          continue;
+        }
+      }
       card.stage(line(job));
     }
     notifyListeners();

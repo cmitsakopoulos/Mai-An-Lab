@@ -406,7 +406,7 @@ class SongFacts extends ChangeNotifier {
     return (await repo.factsElsewhere())?.on ?? enabled();
   }
 
-  /// A whole cover may be fetched for the player.
+  /// A cover may be fetched: whole for the player, or beside a search result.
   Future<bool> mayFetchCover() async =>
       await _mayRead() && !(await _metered?.call() ?? false);
 

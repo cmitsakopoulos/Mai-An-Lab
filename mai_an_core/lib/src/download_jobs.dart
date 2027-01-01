@@ -176,6 +176,41 @@ class DownloadJob {
   final bool cancelRequested;
 
   DownloadJobPhase get phase => progress.phase;
+
+  int get filesDone =>
+      progress.items.where((i) => i.state == DownloadItemState.done).length;
+
+  /// How much of it has come, 0 to 1, by size where every file's is known.
+  /// Null until the first part is here: the other person may still be busy.
+  double? get fraction {
+    int size(int i) => progress.items[i].bytesTotal ?? items[i].size;
+    final sized = [for (var i = 0; i < items.length; i++) size(i)];
+    final bySize = sized.every((s) => s > 0);
+    var came = 0.0, all = 0.0;
+    for (final (i, item) in progress.items.indexed) {
+      final weight = bySize ? sized[i].toDouble() : 1.0;
+      all += weight;
+      if (item.state == DownloadItemState.done) {
+        came += weight;
+      } else if (sized[i] > 0) {
+        came += weight * (item.bytesReceived / sized[i]).clamp(0.0, 1.0);
+      }
+    }
+    return came == 0 ? null : (came / all).clamp(0.0, 1.0);
+  }
+
+  /// [fraction] in whole percent; 100 only once every file is filed.
+  int? get percent => switch (fraction) {
+    null => null,
+    final f when filesDone < items.length => (f * 100).floor().clamp(0, 99),
+    _ => 100,
+  };
+
+  /// "3 of 12 · 41%", or "41%" for one file; empty before anything came.
+  String get howFar => [
+    if (items.length > 1) '$filesDone of ${items.length}',
+    if (percent case final p?) '$p%',
+  ].join(' · ');
 }
 
 /// Durable snapshots for display and addressed work for the local runner.

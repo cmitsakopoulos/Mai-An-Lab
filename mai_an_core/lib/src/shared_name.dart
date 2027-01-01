@@ -85,8 +85,12 @@ final _number = RegExp(r'^\d{1,3}[-.]?\s+(?=\S)');
 final _spaces = RegExp(r'\s+');
 final _edges = RegExp(r'^[\s\-–—_.]+|[\s\-–—_]+$');
 
-/// `Pink_Floyd` as it is said.
-String _spaced(String s) => s.contains(' ') ? s : s.replaceAll('_', ' ').trim();
+/// `Pink_Floyd` as it is said, and `Radio 1968_ Live`, whose colon a file name
+/// can't have.
+String _spaced(String s) => s.contains(' ')
+    ? s.replaceAll(' _ ', ' / ').replaceAll(_colon, ': ')
+    : s.replaceAll('_', ' ').trim();
+final _colon = RegExp(r'(?<=[\p{L}\p{N}])_ (?=[\p{L}\p{N}])', unicode: true);
 
 /// Whether brackets around [s] only say how it was ripped.
 bool _onlyFormat(String s) {

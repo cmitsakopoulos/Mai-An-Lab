@@ -63,6 +63,7 @@ void main() {
     }
     expect(starts, 1, reason: 'a kicked job never runs again by itself');
 
+    expect(downloadJobPage(job, 'Mac')['percent'], 65);
     final say = downloadJobPage(job, 'Mac')['say'] as Map;
     expect(say['line'], 'Soulseek signed in elsewhere: this job is paused');
     expect(say['tone'], 'problem');

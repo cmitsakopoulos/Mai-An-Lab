@@ -8,14 +8,8 @@ Map<String, Object?> downloadJobPage(
   bool resumed = false,
 }) {
   final items = job.progress.items;
-  final done = items
-      .where((item) => item.state == DownloadItemState.done)
-      .length;
+  final done = job.filesDone;
   final total = items.length;
-  final bytes = items.fold(0, (sum, item) => sum + item.bytesReceived);
-  final totalBytes = items.every((item) => item.bytesTotal != null)
-      ? items.fold(0, (sum, item) => sum + item.bytesTotal!)
-      : 0;
   final firstTitle = job.items.first.title.trim();
   final title = firstTitle.isEmpty ? 'Download' : firstTitle;
   final formats = <String>{
@@ -30,8 +24,12 @@ Map<String, Object?> downloadJobPage(
       'Waiting for the phone to hand over to $deviceName',
       'waiting',
     ),
+    DownloadJobPhase.transferring when job.fraction == null => (
+      'Starting on $deviceName',
+      'working',
+    ),
     DownloadJobPhase.transferring => (
-      'Downloading on $deviceName — $done of $total',
+      'Downloading on $deviceName · ${job.howFar}',
       'working',
     ),
     DownloadJobPhase.pausedInUse => (
@@ -73,7 +71,7 @@ Map<String, Object?> downloadJobPage(
     'phase': phase.wire,
     'done': done,
     'total': total,
-    if (totalBytes > 0) 'percent': (bytes * 100 / totalBytes).round(),
+    'percent': ?job.percent,
     'cancelRequested': job.cancelRequested,
     'say': {
       'line': stopping ? 'Stop requested on $deviceName' : line,

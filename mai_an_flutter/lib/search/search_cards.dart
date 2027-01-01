@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../core/notification_health.dart';
@@ -10,6 +12,7 @@ import '../ui/media_row.dart';
 import '../ui/selection_bar.dart';
 import '../ui/tokens.dart';
 import 'local_search.dart';
+import 'result_cover.dart';
 import 'search_result_adapter.dart';
 import 'search_controller.dart';
 
@@ -31,29 +34,92 @@ IconData searchTypeIcon(String mediaType) => switch (mediaType) {
   _ => CategoryIcons.track,
 };
 
-/// Compact skeleton placeholder row shown while remote search runs.
-class SearchSkeletonRow extends StatelessWidget {
-  const SearchSkeletonRow({super.key});
+/// Rows in the shape of results while the first are on their way: a soft
+/// wave of light runs down them.
+class SearchSkeleton extends StatefulWidget {
+  const SearchSkeleton({super.key, this.rows = 8});
+
+  final int rows;
+
+  @override
+  State<SearchSkeleton> createState() => _SearchSkeletonState();
+}
+
+class _SearchSkeletonState extends State<SearchSkeleton>
+    with SingleTickerProviderStateMixin {
+  late final _wave = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1500),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _wave.stop();
+    } else if (!_wave.isAnimating) {
+      _wave.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _wave.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: RepaintBoundary(
+      child: Column(
+        children: [
+          for (var i = 0; i < widget.rows; i++)
+            FadeTransition(
+              opacity: _wave.drive(_Glow(i * .09)),
+              child: _SkeletonRow(i),
+            ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _Glow extends Animatable<double> {
+  _Glow(this.late);
+  final double late;
+
+  @override
+  double transform(double t) => .7 + .3 * math.cos((t - late) * 2 * math.pi);
+}
+
+class _SkeletonRow extends StatelessWidget {
+  const _SkeletonRow(this.at);
+  final int at;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      height: MediaRow.heightFor(context, look: RowLook.search),
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: context.tones.surface.withValues(alpha: 0.6),
-        borderRadius: BorderRadius.circular(Tokens.radiusCard),
-        border: Border.all(color: context.tones.edge),
+    Widget bar(double height, double share) => FractionallySizedBox(
+      widthFactor: share,
+      child: Container(
+        height: height,
+        decoration: BoxDecoration(
+          color: context.tones.surface2,
+          borderRadius: BorderRadius.circular(height / 2),
+        ),
       ),
+    );
+    return SizedBox(
+      height: MediaRow.heightFor(context, look: RowLook.search),
       child: Row(
         children: [
           Container(
-            width: 24,
-            height: 24,
+            width: ResultCover.size,
+            height: ResultCover.size,
             decoration: BoxDecoration(
               color: context.tones.surface2,
-              borderRadius: BorderRadius.circular(Tokens.tileRadius(24)),
+              borderRadius: BorderRadius.circular(
+                Tokens.tileRadius(ResultCover.size),
+              ),
             ),
           ),
           const SizedBox(width: 12),
@@ -62,23 +128,9 @@ class SearchSkeletonRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Container(
-                  height: 11,
-                  width: 160,
-                  decoration: BoxDecoration(
-                    color: context.tones.surface2,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Container(
-                  height: 9,
-                  width: 100,
-                  decoration: BoxDecoration(
-                    color: context.tones.surface2.withValues(alpha: 0.7),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                ),
+                bar(12, const [.62, .44, .71, .53][at % 4]),
+                const SizedBox(height: 8),
+                bar(9, const [.38, .5, .33, .45][at % 4]),
               ],
             ),
           ),
@@ -403,18 +455,61 @@ int? resultSeconds(Map<String, Object?> item) {
   return d is num && d > 0 ? d.round() : null;
 }
 
+/// The names read out of the folder a Soulseek result is shared in
+/// (core `shared_name.dart`), or null.
+({String title, String album, String artist, String year})? resultAbout(
+  Map<String, Object?> item,
+) {
+  final about = item['about'];
+  if (about is! Map) return null;
+  String text(String key) => stripMarkup('${about[key] ?? ''}').trim();
+  final album = text('album'), disc = text('disc');
+  return (
+    title: item['media_type'] == 'album'
+        ? album.isEmpty || disc.isEmpty
+              ? album
+              : '$album\u00a0· CD\u00a0$disc'
+        : text('title'),
+    album: album,
+    artist: text('artist'),
+    year: text('year'),
+  );
+}
+
+/// What a result is called: as an album or a song, else as it is shared.
+String resultTitle(Map<String, Object?> item) =>
+    switch (resultAbout(item)?.title) {
+      final title? when title.isNotEmpty => title,
+      _ => stripMarkup('${item['ui_title'] ?? item['name'] ?? 'Unknown'}'),
+    };
+
+// A song's place in its album, as its file says.
+final _trackNo = RegExp(r'^\s*[A-Da-d]?(\d{1,3})(?!\d)');
+final _trackNoWithin = RegExp(r' - (\d{1,3}) - ');
+
+/// The number of a shared song, without zeros before it; empty without one.
+String resultTrackNo(Map<String, Object?> item) {
+  final name = '${item['filename'] ?? ''}'.split(RegExp(r'[\\/]')).last;
+  final n = _trackNo.firstMatch(name) ?? _trackNoWithin.firstMatch(name);
+  return n == null ? '' : '${int.parse(n[1]!)}';
+}
+
 /// The row's second line, Library style: "artist · album" for a track,
-/// "artist · 12 tracks" for an album or folder.
-String resultSubtitle(Map<String, Object?> item) {
+/// "artist · 12 tracks" for an album or folder. Without its [format] where
+/// that is drawn beside it.
+String resultSubtitle(Map<String, Object?> item, {bool format = true}) {
   final mType = '${item['media_type'] ?? 'track'}';
-  final title = stripMarkup('${item['ui_title'] ?? item['name'] ?? ''}');
+  final title = resultTitle(item);
+  final about = resultAbout(item);
+  final dot = about == null ? '  ·  ' : ' · ';
   bool keep(String v) =>
       v.trim().isNotEmpty &&
       v != 'Unknown' &&
       v.trim().toLowerCase() != title.trim().toLowerCase();
   final soulseek = item['source'] == 'soulseek';
   final sourceCount = item['source_count'] as int? ?? 1;
-  final sourcesLabel = soulseek
+  // Beside names there is little room: one source goes without saying.
+  final sourcesLabel = soulseek && (about == null || sourceCount > 1)
       ? '$sourceCount ${sourceCount == 1 ? 'source' : 'sources'}'
       : null;
   switch (mType) {
@@ -426,28 +521,34 @@ String resultSubtitle(Map<String, Object?> item) {
             ? file.size
             : (item['size'] as num?)?.toInt();
         return [
-          ...stripMarkup('${item['ui_subtitle'] ?? ''}').split(' — '),
+          if (about != null) ...[
+            about.artist,
+            about.album,
+          ] else
+            ...stripMarkup('${item['ui_subtitle'] ?? ''}').split(' — '),
           ?sourcesLabel,
-          ?resultFormat(item),
+          if (format) ?resultFormat(item),
           if (bytes != null && bytes > 0) SoulseekResultSet.formatSize(bytes),
-        ].where(keep).join('  ·  ');
+        ].where(keep).join(dot);
       }
       return [
         stripMarkup('${item['artist'] ?? item['ui_subtitle'] ?? ''}'),
         stripMarkup('${item['album'] ?? ''}'),
-      ].where(keep).join('  ·  ');
+      ].where(keep).join(dot);
     case 'album':
       final n = (item['num_tracks'] as num?)?.toInt() ?? 0;
       final year = '${item['year'] ?? ''}';
       return [
-        stripMarkup('${item['artist'] ?? item['ui_subtitle'] ?? ''}'),
+        about?.artist ??
+            stripMarkup('${item['artist'] ?? item['ui_subtitle'] ?? ''}'),
+        ?about?.year,
         if (!soulseek && year.isNotEmpty && year != 'N/A') year,
         if (n > 0) '$n ${soulseek ? 'file' : 'track'}${n == 1 ? '' : 's'}',
-        if (resultFormat(item) case final format? when soulseek) format,
+        if (format && soulseek) ?resultFormat(item),
         ?sourcesLabel,
         if (item['missing'] case final List<Object?> missing)
           'Missing track ${missing.join(', ')}',
-      ].where(keep).join('  ·  ');
+      ].where(keep).join(dot);
     default:
       return stripMarkup('${item['ui_subtitle'] ?? ''}');
   }
@@ -469,9 +570,14 @@ class SearchResultRow extends StatelessWidget {
     this.downloadProgress,
     this.online = true,
     this.onRetry,
+    this.parent,
   });
 
   final Map<String, Object?> item;
+
+  /// The album it is shown in: the song then has its number in place of the
+  /// cover, and its format only where that differs.
+  final Map<String, Object?>? parent;
   final int depth;
   final bool selectionMode;
   final bool selected;
@@ -502,9 +608,8 @@ class SearchResultRow extends StatelessWidget {
     }
 
     final accent = searchRowAccent(mType, primary, palette: context.palette);
-    final title = stripMarkup(
-      '${item['ui_title'] ?? item['name'] ?? 'Unknown'}',
-    );
+    final title = resultTitle(item);
+    final about = resultAbout(item);
     final file = item['slsk_file'];
     final subtitle = depth > 0 && file is SoulseekFile
         ? [
@@ -512,9 +617,32 @@ class SearchResultRow extends StatelessWidget {
               fmtTime(Duration(seconds: seconds)),
             SoulseekResultSet.formatSize(file.size),
           ].join(' · ')
-        : resultSubtitle(item);
+        : resultSubtitle(item, format: about == null);
     final soulseek = item['source'] == 'soulseek';
     final owned = ownershipFromResult(item).isInLibrary;
+    final format = resultFormat(item);
+    final quality = readResult(item).quality;
+    final tone = quality.hiRes
+        ? FormatBadgeTone.hiRes
+        : quality.lossless
+        ? FormatBadgeTone.lossless
+        : FormatBadgeTone.lossy;
+    final inAlbum = depth > 0 && parent != null;
+    final tag =
+        about == null ||
+            format == null ||
+            inAlbum && format == resultFormat(parent!)
+        ? null
+        : FormatBadge(label: format, tone: tone, compact: true);
+    final cover = about == null || inAlbum
+        ? null
+        : ResultCover(
+            key: const ValueKey('cover'),
+            artist: about.artist,
+            album: about.album,
+            icon: searchTypeIcon(mType),
+            owned: owned,
+          );
     final selecting = selectionMode && SearchTabController.isSelectable(item);
     final available = online && item['offline'] != true;
     final free = item['free_slot'] == true;
@@ -555,8 +683,12 @@ class SearchResultRow extends StatelessWidget {
         expanded: expanded,
         look: RowLook.search,
         leading: selecting
-            ? Checkbox(value: selected, onChanged: (_) => onTap())
-            : null,
+            ? SizedBox(
+                width: cover == null ? null : ResultCover.size,
+                child: Checkbox(value: selected, onChanged: (_) => onTap()),
+              )
+            : cover,
+        tag: tag,
         trailing: [
           if (loadingChildren) loading,
           if (!selectionMode && soulseek) ...sourceWidgets,
@@ -566,19 +698,29 @@ class SearchResultRow extends StatelessWidget {
       );
     }
 
-    final quality = readResult(item).quality;
     final progress = downloadProgress;
     return SizedBox(
       height: MediaRow.heightFor(context, look: RowLook.search),
       child: MediaRow(
         look: RowLook.search,
-        badge:
-            resultFormat(item) ?? sourceDisplayName('${item['source'] ?? ''}'),
-        badgeTone: quality.hiRes
-            ? FormatBadgeTone.hiRes
-            : quality.lossless
-            ? FormatBadgeTone.lossless
-            : FormatBadgeTone.lossy,
+        badge: format ?? sourceDisplayName('${item['source'] ?? ''}'),
+        badgeTone: tone,
+        leading: about != null && inAlbum
+            ? SizedBox(
+                key: const ValueKey('number'),
+                width: 34,
+                child: Text(
+                  resultTrackNo(item),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: context.tones.dim,
+                    fontSize: 14,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              )
+            : cover,
+        tag: tag,
         title: title,
         subtitle: subtitle,
         depth: depth,
@@ -588,7 +730,7 @@ class SearchResultRow extends StatelessWidget {
             : Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (owned)
+                  if (owned && cover == null)
                     Tooltip(
                       message: 'In your library',
                       child: Icon(

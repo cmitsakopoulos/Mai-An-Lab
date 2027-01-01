@@ -56,6 +56,21 @@ void main() {
       0,
       reason: 'Three is an AAC already: a second conversion loses twice',
     );
+    // A song with a quality of its own stays in it: Two at 192 although the
+    // others are kept as they are, Three as the original although they aren't.
+    List<String> own(FormatProfile all, Map<String, FormatProfile> picked) => [
+      for (final w in fillWanted(
+        b.cat,
+        device: b.uid,
+        mode: KeepMode.all,
+        target: all,
+        picked: picked,
+        kept: area,
+      ))
+        w.uid,
+    ];
+    expect(own(FormatProfile.original, {u2: FormatProfile.aac192}), [u1, u3]);
+    expect(own(FormatProfile.aac192, {u3: FormatProfile.original}), [u1, u3]);
     // Without the area nothing is weighed for quality.
     expect(
       fillWanted(

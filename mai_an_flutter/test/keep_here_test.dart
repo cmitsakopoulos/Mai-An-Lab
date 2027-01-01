@@ -50,6 +50,24 @@ void main() {
     },
   );
 
+  test('a quality picked for one song goes before the one for all', () async {
+    final prefs = <String, Object?>{};
+    final k = KeepHere((key) => prefs[key], (key, v) async => prefs[key] = v);
+    await k.pick(['a'], FormatProfile.original);
+    await k.mark(['a', 'b'], on: true);
+    expect(k.automatic, isTrue, reason: 'it is for that song alone');
+    expect(k.formatOf('a'), FormatProfile.original);
+    expect(k.formatOf('b'), FormatProfile.opus192);
+    // The one all songs have is no pick: it goes with them when it changes.
+    await k.pick(['b'], FormatProfile.opus192);
+    expect(k.picked.keys, ['a']);
+    // Not wanted here any more: the next time is as any song's.
+    await k.mark(['a'], on: false);
+    expect(k.picked, isEmpty);
+    prefs[KeepHere.pickedPref] = 'not json';
+    expect(k.formatOf('a'), FormatProfile.opus192);
+  });
+
   test('Automatic: never makes a file here smaller, and forgets old picks', () {
     final prefs = <String, Object?>{};
     final k = KeepHere((key) => prefs[key], (key, v) async => prefs[key] = v);

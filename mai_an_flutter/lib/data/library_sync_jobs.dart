@@ -143,14 +143,18 @@ List<Map<String, Object?>> fillWantedJob(
   List<String> keep,
   String target,
   String? keptPrefix,
-  int limit,
-) => [
+  int limit, [
+  Map<String, String> picked = const {},
+]) => [
   for (final w in fillWanted(
     catalogueOf(db),
     device: syncEngineOf(db).deviceUid,
     mode: KeepMode.parse(mode),
     keep: keep.toSet(),
     target: FormatProfile.tryParse(target) ?? FormatProfile.original,
+    picked: {
+      for (final e in picked.entries) e.key: parseDeviceKeepFormat(e.value),
+    },
     kept: keptPrefix == null ? null : KeptArea(phoneLocation(db), keptPrefix),
     limit: limit,
   ))

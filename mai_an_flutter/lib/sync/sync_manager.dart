@@ -912,13 +912,14 @@ class CompanionSyncManager extends ChangeNotifier {
     SongStreamer st,
     Set<String> later,
   ) async {
-    final format = keepHere.format;
+    final picked = keepHere.picked;
     final root = Platform.isIOS ? null : await st.receiveDir?.call();
     final want = [
       for (final w in await repo.fillWanted(
         keepHere.mode.name,
         keepHere.keep.toList(),
-        target: format.wire,
+        target: keepHere.format.wire,
+        picked: picked,
         keptPrefix: root == null ? null : '$root/',
         limit: 1 << 30,
       ))
@@ -932,7 +933,14 @@ class CompanionSyncManager extends ChangeNotifier {
       for (final w in want)
         if (w['why'] == FillWhy.missing.name) w['uid']! as String,
     ];
-    final fromCache = await st.keep(missing, format: format);
+    final byFormat = <FormatProfile, List<String>>{};
+    for (final uid in missing) {
+      (byFormat[keepHere.formatOf(uid)] ??= []).add(uid);
+    }
+    final fromCache = {
+      for (final e in byFormat.entries)
+        ...await st.keep(e.value, format: e.key),
+    };
     var kept = fromCache.length;
     coming.arrived(fromCache);
     if (!isConnected) return kept;
@@ -972,6 +980,7 @@ class CompanionSyncManager extends ChangeNotifier {
       coming.begin(uid, done: _fillDone, total: total);
       _showFill();
       final again = w['why'] == FillWhy.better.name;
+      final format = keepHere.formatOf(uid);
       try {
         if (!await st.fill(uid, format: format, again: again)) continue;
         kept++;
@@ -1095,6 +1104,8 @@ class CompanionSyncManager extends ChangeNotifier {
     final want = [
       for (final w in reach.isEmpty ? <SwapWant>[] : (await _look(repo)).swap)
         if (w.from.any(reach.contains) &&
+            // Picked larger, for this song.
+            !keepHere.picked.containsKey(w.uid) &&
             !_swapFailed.contains(w.uid) &&
             !later.contains(w.uid))
           w,
@@ -1181,9 +1192,11 @@ class CompanionSyncManager extends ChangeNotifier {
   /// Download on a grey song (5.3 H4):
   /// marks [uids] and starts the fill, which brings them now over Wi-Fi or
   /// the cable, else when one comes; until then they play by streaming.
+  /// With [as] they are kept in that quality, whatever the others are in.
   /// Returns when they come.
-  Future<KeepWhen> keepSongs(List<String> uids) async {
+  Future<KeepWhen> keepSongs(List<String> uids, {FormatProfile? as}) async {
     if (uids.isEmpty) return keepWhen;
+    await keepHere.pick(uids, as);
     await keepHere.mark(uids, on: true);
     _fillLater.removeAll(uids);
     coming

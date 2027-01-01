@@ -7,7 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:mai_an_core/soulseek/notifier.dart' show soulseekLog;
 import 'package:mai_an_core/friends.dart' show PresetKind, sendablePresets;
 import 'package:mai_an_core/song_match.dart'
-    show ArtWeb, DeezerSource, MusicBrainzSource, PictureSource;
+    show AlbumCovers, ArtWeb, DeezerSource, MusicBrainzSource, PictureSource;
 import 'package:maian_native/maian_native.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -98,6 +98,7 @@ import 'settings/folder_browser.dart' show showFolderBrowser;
 import 'soulseek/soulseek_store.dart';
 import 'search/landing_controller.dart';
 import 'search/new_releases.dart';
+import 'search/result_cover.dart';
 import 'search/search_controller.dart';
 import 'search/search_history.dart';
 import 'settings/config_controller.dart';
@@ -910,6 +911,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     soulseek.isIPhone ? null : downloads.soulseek,
   );
   sync.householdDownloads = householdDownloads;
+  library.onLetGo = (uid) => sync.keepHere.mark([uid], on: false);
   sync.onFilled = (songs) => unawaited(householdDownloads.recordCame(songs));
   downloads.household = householdDownloads;
   unawaited(householdDownloads.importLegacyHistory(dataDir));
@@ -982,6 +984,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   sync.librarySync = LibrarySyncer(
     repository: () => library.repository,
     deviceName: deviceName,
+    onDownloads: householdDownloads.refresh,
     onChanged: () async {
       await library.reload();
       await householdDownloads.refresh();
@@ -1173,6 +1176,13 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
       repository: () => library.repository,
       web: () => ArtWeb(userAgent: factsAgent),
       mayFetch: songFacts.mayFetchCover,
+    );
+    ResultCovers.setUp(
+      AlbumCovers(
+        own: () async => await library.repository?.coveredAlbums() ?? const [],
+        mayAsk: songFacts.mayFetchCover,
+        source: () => pictures.first,
+      ),
     );
     // Each reload may have brought covers and pictures: a sync, or a pass.
     var seen = library.dataGeneration;

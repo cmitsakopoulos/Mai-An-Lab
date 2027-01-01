@@ -172,15 +172,10 @@ class _SourceCapsuleState extends State<SourceCapsule> {
         .where((j) => j.phase == remote.DownloadJobPhase.transferring)
         .toList();
     if (activeRemote != null && activeRemote.isNotEmpty) {
-      var done = 0;
-      var total = 0;
-      for (final j in activeRemote) {
-        total += j.items.length;
-        done += j.progress.items
-            .where((i) => i.state == remote.DownloadItemState.done)
-            .length;
+      final came = [for (final j in activeRemote) ?j.fraction];
+      if (came.isNotEmpty) {
+        return came.fold(0.0, (a, f) => a + f) / activeRemote.length;
       }
-      if (total > 0) return (done / total).clamp(0.0, 1.0);
     }
     return null;
   }

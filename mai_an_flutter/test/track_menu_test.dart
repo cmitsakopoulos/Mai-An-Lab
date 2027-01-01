@@ -150,8 +150,25 @@ void main() {
         ),
         bring: (
           cancels: downloading,
-          line: canGet ? '29.6 MB' : 'Archive (not connected)',
+          line: canGet ? '4.6 MB' : 'Archive (not connected)',
           run: canGet ? () => ran.add('download') : null,
+          quality: canGet && !downloading ? 'Opus 192' : null,
+          as: [
+            if (canGet && !downloading) ...[
+              (
+                title: 'Saves space',
+                line: 'Opus 192 · 4.6 MB',
+                usual: true,
+                run: () => ran.add('small'),
+              ),
+              (
+                title: 'Original files',
+                line: '29.6 MB',
+                usual: false,
+                run: () => ran.add('original'),
+              ),
+            ],
+          ],
         ),
         edit: () => ran.add('edit'),
       );
@@ -164,7 +181,8 @@ void main() {
       'Queue',
       'Playlist',
       'Download to this phone',
-      '29.6 MB',
+      '4.6 MB',
+      'Opus 192',
       'Select',
       'Edit',
       'Delete from library',
@@ -179,7 +197,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(ran, ['download']);
 
+    // The dropdown at its end: another quality for this song.
+    await menu();
+    expect(find.text('Original files'), findsNothing);
+    await tester.tap(find.text('Opus 192'));
+    await tester.pumpAndSettle();
+    expect(ran, ['download'], reason: 'opening it downloads nothing');
+    await tester.tap(find.text('Original files'));
+    await tester.pumpAndSettle();
+    expect(ran, ['download', 'original']);
+    ran.removeLast();
+
     await menu(downloading: true);
+    expect(find.text('Opus 192'), findsNothing);
     expect(find.text('Cancel download'), findsOneWidget);
     await tester.tap(find.text('Edit'));
     await tester.pumpAndSettle();

@@ -775,7 +775,7 @@ class RemoteSettingsService {
             'type': 'bool',
             'label': 'Fill in missing details',
             'help':
-                'Looks songs up by name on MusicBrainz, Deezer and iTunes, and fills in missing details, covers and artist pictures. Music files are not changed. Left to a computer that does it.',
+                'Looks songs up by name on MusicBrainz, Deezer and iTunes, and fills in missing details, covers and artist pictures, and covers for search results. Music files are not changed. Left to a computer that does it.',
             'value': c.fillSongDetails,
           },
         ],

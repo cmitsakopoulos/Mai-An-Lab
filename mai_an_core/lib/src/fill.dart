@@ -131,13 +131,15 @@ FormatProfile? variantFormat(String? as) {
 /// the songs it has no file of ([wantedHere]), then, when [kept] says
 /// where its kept copies are, the songs it holds only as kept copies
 /// clearly below the goal (the target, or the best another device holds
-/// when that is lower). At most [limit].
+/// when that is lower). [picked] are the songs with a quality of their own,
+/// which goes before [target]. At most [limit].
 List<FillWant> fillWanted(
   Catalogue cat, {
   required String device,
   required KeepMode mode,
   Set<String> keep = const {},
   FormatProfile target = FormatProfile.original,
+  Map<String, FormatProfile> picked = const {},
   KeptArea? kept,
   int limit = 200,
 }) {
@@ -169,7 +171,6 @@ List<FillWant> fillWanted(
   for (final r in rows) {
     (bySong[r['uid'] as String] ??= []).add(r);
   }
-  final goalCap = formatTier(target);
   for (final MapEntry(key: uid, value: files) in bySong.entries) {
     if (out.length >= limit) break;
     if (mode == KeepMode.picked && !keep.contains(uid)) continue;
@@ -194,6 +195,7 @@ List<FillWant> fillWanted(
     }
     // The device's own file stays as it is; nothing better elsewhere: done.
     if (own || replaces.isEmpty || thereTier < 0) continue;
+    final goalCap = formatTier(picked[uid] ?? target);
     final goal = thereTier < goalCap ? thereTier : goalCap;
     if (clearlyAbove(goal, hereTier)) {
       out.add(FillWant(uid, FillWhy.better, replaces: replaces));

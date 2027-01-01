@@ -559,6 +559,9 @@ DbJob<LibraryArt?> libraryCoverJob(String path) => (db) {
   return uid == null ? null : coverOfSong(db, uid);
 };
 
+List<CoveredAlbum> coveredAlbumsJob(Database db) =>
+    coveredAlbums(db, small: true);
+
 DbJob<Uint8List?> artThumbJob(String hash) =>
     (db) => artThumb(db, hash);
 

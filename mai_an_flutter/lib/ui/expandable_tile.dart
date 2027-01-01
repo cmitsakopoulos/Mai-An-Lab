@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import 'media_row.dart' show RowLook;
+import 'media_row.dart' show RowLook, TaggedLine;
 import 'press_wave.dart';
 import 'tokens.dart';
 
@@ -131,6 +131,7 @@ class ExpandableTile extends StatelessWidget {
     required this.title,
     this.titleLines = 1,
     required this.subtitle,
+    this.tag,
     required this.expanded,
     this.trailing = const [],
     required this.onTap,
@@ -145,6 +146,9 @@ class ExpandableTile extends StatelessWidget {
   final String title;
   final int titleLines;
   final String subtitle;
+
+  /// A small mark before the subtitle, which then takes one line.
+  final Widget? tag;
   final bool expanded;
 
   final List<Widget> trailing;
@@ -162,6 +166,7 @@ class ExpandableTile extends StatelessWidget {
           left: (isSearch ? (expanded ? 12.0 : 0.0) : 16.0) + indent,
           right: isSearch ? (expanded ? 8.0 : 0.0) : 12.0,
         ),
+        horizontalTitleGap: isSearch ? 12 : null,
         // Neutral at rest, the category colour once open: a long list stays
         // calm and the open branch stands out.
         leading:
@@ -184,13 +189,16 @@ class ExpandableTile extends StatelessWidget {
             fontWeight: FontWeight.w600,
           ),
         ),
-        subtitle: Text(
-          subtitle,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: context.tones.dim,
-            fontSize: isSearch ? 13 : 12,
+        subtitle: TaggedLine(
+          tag: tag,
+          line: Text(
+            subtitle,
+            maxLines: tag == null ? 2 : 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: context.tones.dim,
+              fontSize: isSearch ? 13 : 12,
+            ),
           ),
         ),
         trailing: Row(

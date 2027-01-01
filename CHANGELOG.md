@@ -19,14 +19,18 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
   with covers, synced lyrics and similar songs from Mai An's own analysis. What
   you hear there counts as a play. Each app gets a password of its own that you
   can remove. Home network or your own VPN only; the apps can't change anything.
-- **Soulseek search looks like music** (Companion). Results show their album's
-  cover, taken from your library or looked up on Deezer while "Fill in missing
-  details" is on. `1975 - Album [FLAC 24-96]` reads as the album, its artist and
-  its year; hover to see the name it is shared under. Rows wait, arrive and
-  change places smoothly, unless your system asks for less motion.
+- **Soulseek search looks like music**. Results show their album's cover, taken
+  from your library or looked up on Deezer while "Fill in missing details" is
+  on. `1975 - Album [FLAC 24-96]` reads as the album, its artist and its year;
+  the name it is shared under is in its details. Songs in an open album have
+  their number. Rows wait, arrive and change places smoothly, unless your
+  system asks for less motion.
 - **A common Soulseek search no longer freezes the page** (Companion). It was
   sent every file of every answer, close to 30 MB at a time; now only what it
   shows.
+- **Choose the quality of one download** (phone). Hold a song that streams:
+  "Download to this phone" has a dropdown with each quality and its size. A tap
+  on the row takes your usual one, and a song keeps what you picked for it.
 - **Pin what you use to the menu** (Companion). Metadata, Sound, Updates and
   Diagnostics each have a "Pin to menu" button. Right-click a pin to take it out.
 - **Search is not empty before you search** (Companion): your last searches, new
@@ -872,6 +876,9 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- A song removed from the phone no longer shows as waiting, or downloads again.
+- A download on your computer shows on the phone how far it is, in percent. A
+  single song said "0 of 1" until it was done.
 - **The Companion remembers when each device last synced** after it restarts. It
   said it was waiting for a phone that was connected.
 - **Auto-Play and stations work with songs you stream** (phone). They only knew the

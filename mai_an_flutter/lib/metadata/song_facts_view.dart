@@ -192,7 +192,8 @@ class _FactsHomeCardState extends State<FactsHomeCard> {
                 'nothing you have changes, your music files stay as they are, '
                 'and all of it can be undone.',
             'Song and artist names are sent to MusicBrainz, Deezer and '
-                'iTunes. Pictures come from Deezer and the Cover Art Archive. '
+                'iTunes. Pictures come from Deezer and the Cover Art Archive, for '
+                'search results too. '
                 'It works only while the app is open and off mobile data, so '
                 'a big library takes days. After the first 20 songs it stops '
                 'and shows you what it found.',

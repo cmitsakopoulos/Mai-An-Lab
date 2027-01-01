@@ -912,8 +912,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _snack(await controller.deleteGreyFromLibrary(t.songUid!));
   }
 
-  Future<void> _keepGrey(List<Track> songs) =>
-      keepGrey(widget.sync, songs, say: _snack, quiet: true, ask: context);
+  Future<void> _keepGrey(List<Track> songs, [FormatProfile? as]) => keepGrey(
+    widget.sync,
+    songs,
+    say: _snack,
+    quiet: true,
+    ask: context,
+    as: as,
+  );
 
   /// The menu of a song, here or streamed.
   void _trackMenu(Track t) {
@@ -947,7 +953,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ? null
             : () => _deleteGrey(t),
       ),
-      bring: bringHere(sync, t, download: () => _keepGrey([t])),
+      bring: bringHere(sync, t, download: ([as]) => _keepGrey([t], as)),
       redownload: !here || widget.onRedownloadTrack == null
           ? null
           : () => widget.onRedownloadTrack!(t),

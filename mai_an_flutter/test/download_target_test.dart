@@ -3,12 +3,19 @@
 // device is named, never "Server" or "Computer".
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mai_an_core/catalogue.dart' show DeviceRecord, DeviceRole;
+import 'package:mai_an_core/catalogue.dart'
+    show Catalogue, DeviceRecord, DeviceRole, SyncEngine;
+import 'package:mai_an_core/download_jobs.dart' as remote;
 import 'package:mai_an_core/search_result.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
+import 'package:mai_an_lab/downloads/download_dock.dart';
+import 'package:mai_an_lab/downloads/download_queue.dart';
 import 'package:mai_an_lab/downloads/household_downloads.dart';
 import 'package:mai_an_lab/sync/sync_manager.dart';
+import 'package:mai_an_lab/ui/tokens.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 import 'sync_fakes.dart';
 
@@ -157,4 +164,66 @@ void main() {
     // Never twice: a second move finds nothing left to stop.
     expect(await h.cancelWaiting(uid), isFalse);
   });
+
+  testWidgets('a song coming to a computer shows how far it is', (t) async {
+    final host = Catalogue(sqlite3.openInMemory());
+    addTearDown(host.db.close);
+    SyncEngine.attach(host, deviceUid: 'mac');
+    final jobs = remote.DownloadJobs(host);
+    final uid = jobs
+        .enqueue(
+          targetDevice: 'mac',
+          source: 'soulseek',
+          tier: 'cd',
+          items: const [
+            SearchResult(
+              source: 'soulseek',
+              kind: SearchKind.track,
+              id: 'ann|Song.flac',
+              title: 'Song',
+              filename: 'Song.flac',
+              peer: PeerOffer(username: 'ann'),
+              size: 500,
+            ),
+          ],
+        )
+        .uid;
+    jobs.tryStart(uid);
+    final queue = DownloadQueue(_NoHost())..household = h;
+    Future<void> show() => t.pumpWidget(
+      MaterialApp(
+        theme: Tokens.theme(),
+        home: Scaffold(body: RemoteDownloadJobRow(queue, jobs.get(uid)!)),
+      ),
+    );
+    double? bar() => t
+        .widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator))
+        .value;
+
+    await show();
+    expect(find.text('Starting on Studio Mac'), findsOneWidget);
+    expect(bar(), isNull);
+
+    jobs.reportProgress(
+      uid,
+      remote.DownloadJobProgress(
+        phase: remote.DownloadJobPhase.transferring,
+        items: const [
+          remote.DownloadItemProgress(
+            state: remote.DownloadItemState.transferring,
+            bytesReceived: 215,
+            bytesTotal: 500,
+          ),
+        ],
+      ),
+    );
+    await show();
+    expect(find.text('Studio Mac is downloading · 43%'), findsOneWidget);
+    expect(bar(), closeTo(0.43, 0.001));
+  });
+}
+
+class _NoHost implements DownloadHost {
+  @override
+  dynamic noSuchMethod(Invocation i) => null;
 }

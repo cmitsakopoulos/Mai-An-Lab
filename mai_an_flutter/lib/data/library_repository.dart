@@ -17,6 +17,7 @@ import 'package:mai_an_core/song_match.dart'
     show
         ArtPicture,
         CoverCheck,
+        CoveredAlbum,
         EditKind,
         FillPlan,
         LibraryArt,
@@ -375,6 +376,7 @@ class LibraryRepository {
   Future<LibraryArt?> libraryCover(String path) =>
       _db.run(libraryCoverJob(path));
   Future<Uint8List?> artThumb(String hash) => _db.run(artThumbJob(hash));
+  Future<List<CoveredAlbum>> coveredAlbums() => _db.run(coveredAlbumsJob);
   Future<LibraryArtNow> libraryArt() => _db.run(libraryArtJob);
 
   Future<void> endBulkImport() => _write(endBulkImportJob);
@@ -421,10 +423,12 @@ class LibraryRepository {
     String mode,
     List<String> keep, {
     required String target,
+    Map<String, String> picked = const {},
     String? keptPrefix,
     int limit = 200,
-  }) =>
-      _db.run((db) => fillWantedJob(db, mode, keep, target, keptPrefix, limit));
+  }) => _db.run(
+    (db) => fillWantedJob(db, mode, keep, target, keptPrefix, limit, picked),
+  );
 
   /// What this phone holds, what [mode] and [keep] ask for as [target], and
   /// the room each of [formats] would take.

@@ -67,6 +67,60 @@ void main() {
     expect(there.defaults['soulseek'], '');
   });
 
+  test('how far a job is goes by the bytes, not only by whole files', () {
+    final phone = device('a'), host = device('b');
+    final there = DownloadJobs(host.cat);
+    final uid = there
+        .enqueue(
+          targetDevice: host.uid,
+          source: 'soulseek',
+          tier: 'mp3',
+          items: [files[1], album],
+        )
+        .uid;
+    expect(there.get(uid)!.fraction, isNull);
+    expect(there.get(uid)!.howFar, '0 of 2');
+    there.tryStart(uid);
+    void say(DownloadItemProgress a, DownloadItemProgress b) {
+      there.reportProgress(
+        uid,
+        DownloadJobProgress(
+          phase: DownloadJobPhase.transferring,
+          items: [a, b],
+        ),
+      );
+      pull(phone, host);
+    }
+
+    say(
+      const DownloadItemProgress(
+        state: DownloadItemState.transferring,
+        bytesReceived: 300,
+        bytesTotal: 500,
+      ),
+      const DownloadItemProgress(),
+    );
+    // The other device sees the same: 300 of 500 + 700 bytes.
+    expect(DownloadJobs(phone.cat).get(uid)!.howFar, '0 of 2 · 25%');
+    const filed = DownloadItemProgress(
+      state: DownloadItemState.done,
+      bytesReceived: 500,
+      bytesTotal: 500,
+      resultFormat: 'FLAC',
+      resultDevice: 'b',
+    );
+    say(
+      filed,
+      const DownloadItemProgress(
+        state: DownloadItemState.transferring,
+        bytesReceived: 700,
+        bytesTotal: 700,
+      ),
+    );
+    // All here, not yet filed: never 100 before it is.
+    expect(DownloadJobs(phone.cat).get(uid)!.howFar, '1 of 2 · 99%');
+  });
+
   test('addressing, stable submission and exact typed Soulseek files', () {
     final phone = device('a'), host = device('b'), relay = device('c');
     final job = enqueue(phone, host);

@@ -679,6 +679,10 @@ class LibraryController extends ChangeNotifier
     }
   }
 
+  /// Told the song whose last file here is about to go, so that this phone
+  /// stops wanting it: marked still, it would come straight back.
+  Future<void> Function(String uid)? onLetGo;
+
   /// What [removeFromDevice] says when it worked.
   static const removedFromPhone = 'Removed from this phone.';
 
@@ -845,6 +849,11 @@ class LibraryController extends ChangeNotifier
     final failed = await _deleteFile(path);
     if (failed != null) return failed;
     try {
+      final uid = await repo.songUidAt(path);
+      if (uid != null &&
+          !allTracks.any((t) => t.path != path && t.songUid == uid)) {
+        await onLetGo?.call(uid);
+      }
       await repo.deleteTracksByPaths([path]);
     } catch (e) {
       return 'File deleted but database update failed: '

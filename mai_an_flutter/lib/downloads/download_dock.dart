@@ -211,13 +211,6 @@ class RemoteDownloadJobRow extends StatelessWidget {
     final transferring = job.phase == remote.DownloadJobPhase.transferring;
     final srcColor = context.source(job.source);
     final tint = failed ? context.warning : (transferring ? accent : tones.dim);
-    final total = job.items.length;
-    final done = job.progress.items
-        .where((i) => i.state == remote.DownloadItemState.done)
-        .length;
-    final fraction = transferring && total > 0
-        ? (done / total).clamp(0.0, 1.0)
-        : null;
 
     final actions = <Widget>[
       if (job.requestedBy == household.self && job.otherPeerFiles().isNotEmpty)
@@ -384,7 +377,7 @@ class RemoteDownloadJobRow extends StatelessWidget {
             ClipRRect(
               borderRadius: BorderRadius.circular(2),
               child: LinearProgressIndicator(
-                value: fraction,
+                value: job.fraction,
                 color: accent,
                 backgroundColor: tones.surface2,
                 minHeight: 3,
