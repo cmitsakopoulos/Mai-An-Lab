@@ -25,7 +25,6 @@ class HubNetwork extends StatefulWidget {
     this.onOpenDevices,
     this.lens = GraphLens.links,
     this.show = kAlwaysCompleteAnimation,
-    this.streams,
     this.asks,
   });
 
@@ -37,9 +36,6 @@ class HubNetwork extends StatefulWidget {
 
   /// Opens the graph, and folds it away ([HouseholdGraph.show]).
   final Animation<double> show;
-
-  /// Told what streams between the devices now, for the page to say.
-  final ValueNotifier<List<ActiveStream>>? streams;
 
   /// Whether to keep asking the computer: while the page is on screen, even
   /// when it shows the friends instead. Null: while this is on screen.
@@ -90,7 +86,6 @@ class HubNetworkState extends State<HubNetwork> {
 
   void _changed() {
     if (!mounted) return;
-    if (!m.isConnected) widget.streams?.value = const [];
     setState(() {});
   }
 
@@ -124,9 +119,6 @@ class HubNetworkState extends State<HubNetwork> {
         _selfUid = self;
         if (n != null) m.graphMemory.remember(n, self: c.deviceName);
         setState(() => _net = n);
-        widget.streams?.value = n == null
-            ? const []
-            : _streamsOf(n).values.toList();
       }
     } catch (e) {
       if (mounted && identical(m.client, c) && revision == _revision) {

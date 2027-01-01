@@ -971,6 +971,8 @@ the household. Plan: docs/archive/PLAN_FRIENDS.md.
 
 ### Fixed
 
+- **The phone's Hub no longer shows a card for a song that streams.** It could stay
+  after the stream had ended. Friends' requests and listening along keep theirs.
 - **Albums are counted like tracks and artists.** With one song on the phone, Health
   & Charts in the Companion and the numbers in the phone's Search said 670 albums:
   those of the whole household. They now count only albums with a song on the phone.

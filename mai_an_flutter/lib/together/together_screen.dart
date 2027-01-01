@@ -2,17 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderProxyBox;
-import 'package:mai_an_core/catalogue.dart' show ActiveStream;
 import 'package:mai_an_core/friends.dart' show FriendActionRefused;
 import 'package:mai_an_core/hub_lines.dart';
 
 import '../assistant/assistant_controller.dart';
 import '../assistant/assistant_screen.dart';
 import '../core/notify.dart';
-import '../library/grey_actions.dart' show sizeLabel;
 import '../network/household_graph.dart' show GraphLens;
 import '../network/hub_network.dart';
-import '../network/hub_stage.dart' show HubDisc;
 import '../settings/friends_page.dart' show FriendsGroup, friendAddItems;
 import '../settings/settings_search.dart' show SettingsPage;
 import '../sync/friends_phone.dart';
@@ -80,7 +77,6 @@ class TogetherScreenState extends State<TogetherScreen>
     with SingleTickerProviderStateMixin {
   final _network = GlobalKey<HubNetworkState>();
   final _sync = GlobalKey<SyncPillState>();
-  final _streams = ValueNotifier<List<ActiveStream>>(const []);
 
   /// The devices fold into the middle while the friends open out of it;
   /// back the other way. They overlap, so it is one move, not two. The
@@ -174,7 +170,6 @@ class TogetherScreenState extends State<TogetherScreen>
     f?.removeListener(_changed);
     _chatsRev.dispose();
     _fold.dispose();
-    _streams.dispose();
     super.dispose();
   }
 
@@ -316,12 +311,7 @@ class TogetherScreenState extends State<TogetherScreen>
 
   @override
   Widget build(BuildContext context) {
-    final listen = Listenable.merge([
-      ?f,
-      ?widget.sync,
-      ?widget.sync?.party,
-      _streams,
-    ]);
+    final listen = Listenable.merge([?f, ?widget.sync, ?widget.sync?.party]);
     return PageHeader(
       title: 'Hub',
       actions: [
@@ -507,7 +497,6 @@ class TogetherScreenState extends State<TogetherScreen>
                       ? GraphLens.music
                       : GraphLens.links,
                   show: _devicesShow,
-                  streams: _streams,
                   asks: TickerMode.valuesOf(this.context).enabled,
                   onOpenDevices: widget.onOpenPage == null
                       ? null
@@ -582,7 +571,6 @@ class TogetherScreenState extends State<TogetherScreen>
           if (x is Map && x['state'] == 'pendingIn') x.cast<String, Object?>(),
       ]),
       ..._listening(s),
-      ..._streaming(),
     ];
     final sync = widget.sync;
     return [
@@ -961,31 +949,6 @@ class TogetherScreenState extends State<TogetherScreen>
       ],
     );
   }
-
-  /// What streams between the devices, for the activity card.
-  List<HubActivity> _streaming() => [
-    for (final r in _streams.value)
-      HubActivity(
-        id: 'stream:${r.id}',
-        avatar: Builder(
-          builder: (context) => SizedBox.square(
-            dimension: 40,
-            child: HubDisc(
-              icon: Icons.graphic_eq_rounded,
-              r: 20,
-              tint: Theme.of(context).colorScheme.primary,
-            ),
-          ),
-        ),
-        title: r.song,
-        subtitle: [
-          '${r.from} → ${r.to}',
-          ?r.format,
-          '${r.rate < 1024 ? '${r.rate} B' : sizeLabel(r.rate)}/s',
-        ].join(' · '),
-        onTap: () => _page(SettingsPage.companion),
-      ),
-  ];
 
   Widget _jarvisTile() {
     final accent = Theme.of(context).colorScheme.primary;

@@ -268,16 +268,10 @@ void main() {
     await end(t);
   });
 
-  testWidgets('a stream that ends leaves the card on the friends view too', (
-    t,
-  ) async {
+  testWidgets('a song that streams has no card, on either view', (t) async {
     await page(t, const Size(412, 915));
-    expect(find.textContaining('Isobel'), findsOneWidget);
+    expect(find.textContaining('Isobel'), findsNothing);
     await t.tap(find.text('Friends'));
-    await _settle(t);
-    expect(find.textContaining('Isobel'), findsOneWidget);
-    mac.networkInfo = _net(streaming: false);
-    await t.pump(const Duration(seconds: 5));
     await _settle(t);
     expect(find.textContaining('Isobel'), findsNothing);
     await end(t);
