@@ -3,9 +3,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/adopt.dart';
 import 'package:mai_an_core/catalogue.dart';
 import 'package:mai_an_lab/data/browse_queries.dart';
+import 'package:mai_an_lab/data/landing_queries.dart' show libraryCountsJob;
 import 'package:mai_an_lab/data/library_compat.dart';
 import 'package:mai_an_lab/data/library_schema.dart';
 import 'package:mai_an_lab/data/metadata_queries.dart' show moveArtistFacts;
+import 'package:mai_an_lab/sync/companion_library.dart' show libraryStatsJob;
 import 'package:sqlite3/sqlite3.dart';
 
 /// What the app's readers ask of the library, as rows, in a fixed order.
@@ -221,6 +223,18 @@ void main() {
         [4, 2],
       );
       consistent();
+    });
+
+    test('an album with no song on this phone is not counted as on it', () {
+      final stats = libraryStatsJob(db), counts = libraryCountsJob(db);
+      // The household's library holds albums of which nothing is here.
+      db.execute(
+        "INSERT INTO albums (uid, artist_id, title, fold) "
+        "SELECT 'elsewhere', artist_id, 'Elsewhere', 'elsewhere' FROM albums LIMIT 1",
+      );
+      expect(libraryStatsJob(db)['albums'], stats['albums']);
+      expect(libraryCountsJob(db).albums, counts.albums);
+      expect(stats['albums'], isNot(0));
     });
 
     test(

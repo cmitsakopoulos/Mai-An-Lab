@@ -155,7 +155,8 @@ LibraryCounts libraryCountsJob(Database db) {
   final r = db
       .select(
         'SELECT (SELECT COUNT(*) FROM tracks), '
-        '(SELECT COUNT(*) FROM albums al JOIN artists ar ON ar.id = al.artist_id), '
+        '(SELECT COUNT(*) FROM albums al JOIN artists ar ON ar.id = al.artist_id '
+        'WHERE al.track_count > 0), '
         '(SELECT COUNT(*) FROM artists WHERE album_count > 0), '
         '(SELECT COUNT(*) FROM playlists)',
       )

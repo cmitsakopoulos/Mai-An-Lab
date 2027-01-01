@@ -281,7 +281,8 @@ Map<String, Object?> libraryStatsJob(Database db) {
   } catch (_) {}
   return {
     'tracks': one('SELECT COUNT(*) FROM tracks'),
-    'albums': one('SELECT COUNT(*) FROM albums'),
+    // As the artists: the table also has the albums of which nothing is here.
+    'albums': one('SELECT COUNT(*) FROM albums WHERE track_count > 0'),
     'artists': one('SELECT COUNT(*) FROM artists WHERE album_count > 0'),
     'playlists': one('SELECT COUNT(*) FROM playlists'),
     'seconds': secs,
